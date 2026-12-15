@@ -57,8 +57,8 @@ class LiveTab extends ConsumerWidget {
                 children: [
                   Text(
                     'See the force as you pull, with the highest one marked. '
-                    'Tare the Crimpdeq unloaded first. Once finished, export '
-                    'every sample as CSV.',
+                    'Once started, tare the Crimpdeq unloaded. Once finished, '
+                    'export every sample as CSV.',
                     style: textTheme.bodySmall,
                   ),
                   const SizedBox(height: 16),

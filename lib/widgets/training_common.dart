@@ -10,7 +10,11 @@ import '../providers/training_provider.dart';
 import '../providers/warmup_provider.dart';
 import '../providers/workout_feedback_provider.dart';
 
-String formatKg(double kg) => '${kg.toStringAsFixed(1)} kg';
+String formatKg(double kg) {
+  final text = kg.toStringAsFixed(1);
+  // A reading just below zero, such as after a tare, would show as "-0.0".
+  return '${text == '-0.0' ? '0.0' : text} kg';
+}
 
 /// [forceKg] as a share of [bodyKg]: "64% BW".
 String formatBodyWeightShare(double forceKg, double bodyKg) =>
