@@ -15,9 +15,13 @@ A Flutter app for calibrating, testing and communicating with [Crimpdeq](https:/
 - Battery voltage and estimated state of charge, with a low battery warning
 - Data visualization with charts
 - Live force, from the app bar menu: a graph of the last 15 s with the current force and the
-  maximum marked, a button to reset the maximum, and the screen kept on until you finish. The
-  finished recording shows its whole graph, and exports every sample as CSV (`time_s,force_kg`)
-  through the share sheet, or as a download in a browser that cannot share files
+  maximum marked, a button to reset the maximum, and the screen kept on until you finish. Each
+  pull above the hold threshold is an attempt, ending once released for a second, with its peak
+  and time. The finished recording shows its whole graph, with every 0.1 s as its lowest and
+  highest force so the peaks stay, and its attempts with the best and average, and exports every
+  sample as CSV (`time_s,force_kg`) through the share sheet, or as a download in a browser that
+  cannot share files. Finished recordings are kept on the device, to open, export or delete
+  later; the web keeps only the latest, until the page closes
 - Training, following [OpenGrips](https://opengrips.xyz) with the Crimpdeq as the weight, on the
   navigation bar:
   - Warm-up: before climbing (Spark, then Photon) or before gripper training (a ramp on one
@@ -185,6 +189,7 @@ test/                  # Unit and widget tests
 - `flutter_riverpod`: State management
 - `fl_chart`: Data visualization
 - `share_plus`: Exporting a live force recording as CSV
+- `path_provider`: Keeping the live force recordings on the device
 - `permission_handler`: Opening the app settings
 - `shared_preferences`: Storing the training benchmarks, workouts, readiness checks and body
   weights

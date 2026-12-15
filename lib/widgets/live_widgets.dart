@@ -1,12 +1,16 @@
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../analysis/attempts.dart';
 import '../analysis/force_trace.dart';
+import '../models/live_models.dart';
 import '../providers/live_provider.dart';
 import '../providers/progressor_provider.dart';
+import '../providers/recordings_provider.dart';
 import '../providers/training_provider.dart';
 import '../providers/warmup_provider.dart';
 import 'connection_widgets.dart';
@@ -15,15 +19,15 @@ import 'training_common.dart';
 
 const _tall = Size.fromHeight(56);
 
-/// The force as it is applied, with its maximum, recorded until finished,
-/// then exported as CSV.
+/// The force as it is applied, with its maximum and attempts, recorded until
+/// finished, then saved to export.
 class LiveTab extends ConsumerWidget {
   const LiveTab({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final recording = ref.watch(liveRecorderProvider);
-    if (recording.recording) {
+    final live = ref.watch(liveRecorderProvider);
+    if (live.recording) {
       return const TimerLayout(child: _LiveRecordingCard());
     }
     final isConnected = watchConnected(ref);
@@ -37,8 +41,9 @@ class LiveTab extends ConsumerWidget {
     final start = blocked == null
         ? ref.read(liveRecorderProvider.notifier).start
         : null;
-    final finished = recording.samples.isNotEmpty;
-    final textTheme = Theme.of(context).textTheme;
+    final current = live.current;
+    final saveError = live.saveError;
+    final theme = Theme.of(context);
     return ScrollingPage(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -47,8 +52,8 @@ class LiveTab extends ConsumerWidget {
             const ConnectCard(),
             const SizedBox(height: 16),
           ],
-          if (finished)
-            _RecordingResult(recording: recording, onNewRecording: start)
+          if (current != null && current.samples.isNotEmpty)
+            _RecordingResult(recording: current, onNewRecording: start)
           else
             TitledCard(
               title: 'Live force',
@@ -57,9 +62,10 @@ class LiveTab extends ConsumerWidget {
                 children: [
                   Text(
                     'See the force as you pull, with the highest one marked. '
-                    'Once started, tare the Crimpdeq unloaded. Once finished, '
-                    'export every sample as CSV.',
-                    style: textTheme.bodySmall,
+                    'Each pull above ${formatKg(watchHoldThreshold(ref))} '
+                    'counts as an attempt. Once started, tare the Crimpdeq '
+                    'unloaded. Once finished, export every sample as CSV.',
+                    style: theme.textTheme.bodySmall,
                   ),
                   const SizedBox(height: 16),
                   FilledButton.icon(
@@ -72,8 +78,8 @@ class LiveTab extends ConsumerWidget {
                     const SizedBox(height: 8),
                     Text(
                       blocked,
-                      style: textTheme.bodyMedium?.copyWith(
-                        color: Theme.of(context).colorScheme.primary,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: theme.colorScheme.primary,
                       ),
                       textAlign: TextAlign.center,
                     ),
@@ -81,26 +87,42 @@ class LiveTab extends ConsumerWidget {
                 ],
               ),
             ),
+          if (saveError != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              'Could not save the recording: $saveError. Export it to keep '
+              'it.',
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: theme.colorScheme.error,
+              ),
+            ),
+          ],
+          const _SavedRecordings(),
         ],
       ),
     );
   }
 }
 
-/// The force of the latest seconds and its maximum, readable from the
-/// hangboard, then the controls. Fills the height, the graph taking what is
-/// left.
+String _formatAttempt(Attempt attempt) =>
+    '${formatKg(attempt.peakKg)} · ${formatHeld(attempt.seconds)}';
+
+/// The force of the latest seconds, its maximum and the attempt, readable
+/// from the hangboard, then the controls. Fills the height, the graph taking
+/// what is left.
 class _LiveRecordingCard extends ConsumerWidget {
   const _LiveRecordingCard();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final recording = ref.watch(liveRecorderProvider);
+    final recording = ref.watch(liveRecorderProvider).current!;
     final currentKg = ref.watch(
       progressorProvider.select((state) => state.measurement.currentKg),
     );
     final notifier = ref.read(liveRecorderProvider.notifier);
     final peak = recording.peak;
+    final attempt = recording.attempt;
+    final last = attempt ?? recording.attempts.lastOrNull;
     final colorScheme = Theme.of(context).colorScheme;
     return Card(
       child: Padding(
@@ -130,30 +152,42 @@ class _LiveRecordingCard extends ConsumerWidget {
               ),
             ),
             const SizedBox(height: 16),
+            StatRow([
+              StatTile(
+                label: 'Max',
+                value: peak == null ? '—' : formatKg(peak.y),
+              ),
+              StatTile(
+                label: attempt != null
+                    ? 'Attempt ${recording.attempts.length + 1}'
+                    : last != null
+                    ? 'Attempt ${recording.attempts.length}'
+                    : 'Attempts',
+                value: last == null ? '—' : _formatAttempt(last),
+                color: attempt == null ? null : gainColor,
+              ),
+            ]),
+            const SizedBox(height: 16),
             Row(
               children: [
                 Expanded(
-                  child: StatTile(
-                    label: 'Max',
-                    value: peak == null ? '—' : formatKg(peak.y),
+                  child: OutlinedButton.icon(
+                    onPressed: notifier.resetPeak,
+                    icon: const Icon(Icons.restart_alt),
+                    label: const Text('Reset Max'),
+                    style: OutlinedButton.styleFrom(minimumSize: _tall),
                   ),
                 ),
-                OutlinedButton.icon(
-                  onPressed: notifier.resetPeak,
-                  icon: const Icon(Icons.restart_alt),
-                  label: const Text('Reset Max'),
-                  style: OutlinedButton.styleFrom(
-                    minimumSize: const Size(0, 48),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: FilledButton.icon(
+                    onPressed: notifier.finish,
+                    icon: const Icon(Icons.stop),
+                    label: const Text('Finish'),
+                    style: FilledButton.styleFrom(minimumSize: _tall),
                   ),
                 ),
               ],
-            ),
-            const SizedBox(height: 16),
-            FilledButton.icon(
-              onPressed: notifier.finish,
-              icon: const Icon(Icons.stop),
-              label: const Text('Finish'),
-              style: FilledButton.styleFrom(minimumSize: _tall),
             ),
           ],
         ),
@@ -162,7 +196,7 @@ class _LiveRecordingCard extends ConsumerWidget {
   }
 }
 
-/// A finished recording: its force, maximum and length, to export.
+/// A finished recording: its force, maximum, attempts and length, to export.
 class _RecordingResult extends StatelessWidget {
   const _RecordingResult({
     required this.recording,
@@ -182,7 +216,7 @@ class _RecordingResult extends StatelessWidget {
     return TitledCard(
       title: 'Recording',
       trailing: Text(
-        formatDate(recording.startedAt!),
+        formatDate(recording.startedAt),
         style: Theme.of(context).textTheme.bodySmall,
       ),
       child: Column(
@@ -201,6 +235,13 @@ class _RecordingResult extends StatelessWidget {
           ]),
           const SizedBox(height: 16),
           RecordedForceGraph(trace: recording.trace, peak: peak),
+          if (recording.attempts.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            _AttemptsTable(
+              attempts: recording.attempts,
+              thresholdKg: recording.thresholdKg,
+            ),
+          ],
           const SizedBox(height: 16),
           // Its own context, where the share sheet points on a tablet.
           Builder(
@@ -227,7 +268,7 @@ class _RecordingResult extends StatelessWidget {
   Future<void> _export(BuildContext context) async {
     final messenger = ScaffoldMessenger.of(context);
     final box = context.findRenderObject() as RenderBox?;
-    final started = recording.startedAt!;
+    final started = recording.startedAt;
     String two(int value) => value.toString().padLeft(2, '0');
     final name =
         'crimpdeq-${started.year}-${two(started.month)}-${two(started.day)}-'
@@ -253,6 +294,161 @@ class _RecordingResult extends StatelessWidget {
         ..removeCurrentSnackBar()
         ..showSnackBar(
           SnackBar(content: Text('Could not export the recording: $e')),
+        );
+    }
+  }
+}
+
+/// Each attempt's start, time above the threshold and highest force, with
+/// the best and average of them.
+class _AttemptsTable extends StatelessWidget {
+  const _AttemptsTable({required this.attempts, required this.thresholdKg});
+
+  /// At least one.
+  final List<Attempt> attempts;
+  final double thresholdKg;
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    final bestKg = attempts.map((attempt) => attempt.peakKg).reduce(max);
+    final averageKg =
+        attempts.map((attempt) => attempt.peakKg).reduce((a, b) => a + b) /
+        attempts.length;
+    TableRow row(List<String> cells, {TextStyle? style}) => TableRow(
+      children: [
+        for (final (column, cell) in cells.indexed)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Text(
+              cell,
+              style: style,
+              textAlign: column == 0 ? TextAlign.start : TextAlign.end,
+            ),
+          ),
+      ],
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        StatRow([
+          StatTile(label: 'Attempts', value: '${attempts.length}'),
+          StatTile(label: 'Best', value: formatKg(bestKg)),
+          StatTile(label: 'Average', value: formatKg(averageKg)),
+        ]),
+        const SizedBox(height: 4),
+        Text(
+          'Pulls above ${formatKg(thresholdKg)}: the time above it and the '
+          'highest force.',
+          style: textTheme.bodySmall,
+        ),
+        const SizedBox(height: 8),
+        Table(
+          children: [
+            row(['', 'Start', 'Time', 'Max'], style: textTheme.bodySmall),
+            for (final (index, attempt) in attempts.indexed)
+              row(
+                [
+                  '#${index + 1}',
+                  formatClock(attempt.startSeconds.floor()),
+                  formatHeld(attempt.seconds),
+                  formatKg(attempt.peakKg),
+                ],
+                style: attempt.peakKg == bestKg
+                    ? textTheme.bodyMedium?.copyWith(
+                        fontWeight: FontWeight.w800,
+                        color: gainColor,
+                      )
+                    : textTheme.bodyMedium,
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+/// The recordings kept on the device, to open or delete. Nothing on the
+/// web, which does not keep them.
+class _SavedRecordings extends ConsumerWidget {
+  const _SavedRecordings();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final saved = ref.watch(savedRecordingsProvider);
+    final live = ref.watch(liveRecorderProvider);
+    final notifier = ref.read(liveRecorderProvider.notifier);
+    final textTheme = Theme.of(context).textTheme;
+    return switch (saved) {
+      AsyncData(value: final saved) when saved.isNotEmpty => Padding(
+        padding: const EdgeInsets.only(top: 16),
+        child: TitledCard(
+          title: 'Saved recordings',
+          child: Column(
+            children: [
+              for (final recording in saved)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  selected: live.current?.id == recording.id,
+                  title: Text(formatDate(recording.startedAt)),
+                  subtitle: Text(
+                    '${formatDuration(recording.seconds.round())} · '
+                    'Max ${switch (recording.peak) {
+                      final peak? => formatKg(peak.y),
+                      null => '—',
+                    }}',
+                  ),
+                  onTap: live.starting
+                      ? null
+                      : () => _open(context, notifier, recording),
+                  trailing: IconButton(
+                    tooltip: 'Delete recording',
+                    icon: const Icon(Icons.delete_outline),
+                    onPressed: () async {
+                      if (await confirm(
+                        context,
+                        title: 'Delete the recording?',
+                        content:
+                            '${formatDate(recording.startedAt)}, '
+                            '${formatDuration(recording.seconds.round())}. '
+                            'Its samples cannot be exported after.',
+                        action: 'Delete',
+                      )) {
+                        await notifier.delete(recording);
+                      }
+                    },
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+      AsyncError(:final error) => Padding(
+        padding: const EdgeInsets.only(top: 16),
+        child: Text(
+          'Could not load the saved recordings: $error',
+          style: textTheme.bodyMedium?.copyWith(
+            color: Theme.of(context).colorScheme.error,
+          ),
+        ),
+      ),
+      _ => const SizedBox.shrink(),
+    };
+  }
+
+  Future<void> _open(
+    BuildContext context,
+    LiveRecorder notifier,
+    SavedRecording recording,
+  ) async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await notifier.open(recording);
+    } catch (e) {
+      messenger
+        ..removeCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(content: Text('Could not open the recording: $e')),
         );
     }
   }

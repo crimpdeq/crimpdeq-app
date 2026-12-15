@@ -1,10 +1,12 @@
 import 'package:crimpdeq/analysis/calibration_curve.dart';
 import 'package:crimpdeq/analysis/opengrips_curve.dart';
+import 'package:crimpdeq/models/live_models.dart';
 import 'package:crimpdeq/models/progressor_models.dart';
 import 'package:crimpdeq/models/training_models.dart';
 import 'package:crimpdeq/protocol/progressor_protocol.dart';
 import 'package:crimpdeq/providers/live_provider.dart';
 import 'package:crimpdeq/providers/progressor_provider.dart';
+import 'package:crimpdeq/providers/recordings_provider.dart';
 import 'package:crimpdeq/providers/schedule_provider.dart';
 import 'package:crimpdeq/providers/theme_mode_provider.dart';
 import 'package:crimpdeq/providers/training_provider.dart';
@@ -91,23 +93,42 @@ class _Recorded extends BenchmarkRecorder {
   );
 }
 
-/// A live recording in a fixed state that records its resets and finishes.
+/// A live recording in a fixed state that records its resets, finishes,
+/// openings and deletions.
 class _FixedLive extends LiveRecorder {
-  _FixedLive(this.initialState);
+  _FixedLive([this.initialState = const LiveState()]);
 
-  final LiveRecording initialState;
+  final LiveState initialState;
   final calls = <String>[];
 
   @override
-  LiveRecording build() => initialState;
+  LiveState build() => initialState;
 
-  void set(LiveRecording recording) => state = recording;
+  void set(LiveState live) => state = live;
 
   @override
   void resetPeak() => calls.add('resetPeak');
 
   @override
   Future<void> finish() async => calls.add('finish');
+
+  @override
+  Future<void> open(SavedRecording saved) async =>
+      calls.add('open ${saved.id}');
+
+  @override
+  Future<void> delete(SavedRecording saved) async =>
+      calls.add('delete ${saved.id}');
+}
+
+/// Saved live recordings, fixed.
+class _FixedSavedRecordings extends SavedRecordingsNotifier {
+  _FixedSavedRecordings(this.saved);
+
+  final List<SavedRecording> saved;
+
+  @override
+  Future<List<SavedRecording>> build() async => saved;
 }
 
 const _deviceId = '00:11:22:33:44:55';
@@ -210,6 +231,8 @@ Future<_FakeProgressor> _pumpScreen(
       overrides: [
         progressorProvider.overrideWith(() => fake),
         trainingNotificationsProvider.overrideWithValue(notifications),
+        // Without saved live recordings, as on the web.
+        recordingsDirectoryProvider.overrideWith((ref) async => null),
         ...overrides,
       ],
       child: MaterialApp(theme: buildDarkTheme(), home: const CrimpdeqScreen()),
@@ -1986,14 +2009,7 @@ void main() {
   }
 
   testWidgets('keeps the live screen while recording', (tester) async {
-    final live = _FixedLive((
-      recording: false,
-      starting: false,
-      startedAt: null,
-      trace: const [],
-      peak: null,
-      samples: const [],
-    ));
+    final live = _FixedLive();
     await _pumpScreen(
       tester,
       ProgressorState(
@@ -2005,15 +2021,9 @@ void main() {
     );
     await _openLive(tester);
     expect(find.text('Start'), findsOne);
+    expect(find.textContaining('Each pull above 2.0 kg'), findsOne);
     // Nor while it starts, which would record out of sight.
-    live.set((
-      recording: false,
-      starting: true,
-      startedAt: null,
-      trace: const [],
-      peak: null,
-      samples: const [],
-    ));
+    live.set(const LiveState(starting: true));
     await tester.pump();
     expect(await tester.binding.handlePopRoute(), isTrue);
     await tester.pumpAndSettle();
@@ -2022,20 +2032,28 @@ void main() {
         .state<ScaffoldMessengerState>(find.byType(ScaffoldMessenger))
         .removeCurrentSnackBar();
 
-    live.set((
-      recording: true,
-      starting: false,
-      startedAt: DateTime(2026, 10, 27, 7, 20),
-      // 72.3 s in, at 30 kg after a 32.5 kg peak.
-      trace: [for (var i = 0; i <= 723; i++) FlSpot(i / 10, 30)],
-      peak: const FlSpot(40, 32.5),
-      samples: const [],
-    ));
+    live.set(
+      LiveState(
+        recording: true,
+        current: LiveRecording(
+          startedAt: DateTime(2026, 10, 27, 7, 20),
+          thresholdKg: 2,
+          // 72.3 s in, at 30 kg after a 32.5 kg peak.
+          trace: [for (var i = 0; i <= 723; i++) FlSpot(i / 10, 30)],
+          peak: const FlSpot(40, 32.5),
+          attempts: const [(startSeconds: 35, seconds: 9.2, peakKg: 32.5)],
+          attempt: const (startSeconds: 60, seconds: 12.3, peakKg: 30.4),
+        ),
+      ),
+    );
     await tester.pump();
     expect(find.text('LIVE'), findsOne);
     expect(find.text('01:12'), findsOne);
     expect(find.text('30.0 kg'), findsOne);
     expect(find.text('32.5 kg'), findsOne);
+    // The attempt still pulling, the second.
+    expect(find.text('Attempt 2'), findsOne);
+    expect(find.text('30.4 kg · 12.3 s'), findsOne);
     // The latest 15 s, with the peak marked though it is before them.
     final graph = tester.widget<LiveForceGraph>(find.byType(LiveForceGraph));
     expect(graph.trace.first.x, lessThanOrEqualTo(72.3 - 15));
@@ -2114,31 +2132,46 @@ void main() {
       deviceTools: false,
       overrides: [
         liveRecorderProvider.overrideWith(
-          () => _FixedLive((
-            recording: false,
-            starting: false,
-            startedAt: DateTime(2026, 10, 27, 7, 20, 5),
-            trace: const [FlSpot(0, 1), FlSpot(64.9, 22.4)],
-            peak: const FlSpot(64.9, 22.45),
-            samples: const [
-              WeightMeasurement(weightKg: 1, timestampUs: 0),
-              WeightMeasurement(weightKg: 22.45, timestampUs: 64900000),
-            ],
-          )),
+          () => _FixedLive(
+            LiveState(
+              current: LiveRecording(
+                startedAt: DateTime(2026, 10, 27, 7, 20, 5),
+                thresholdKg: 2,
+                trace: const [FlSpot(0, 1), FlSpot(64.9, 22.4)],
+                peak: const FlSpot(64.9, 22.45),
+                attempts: const [
+                  (startSeconds: 3.2, seconds: 7.5, peakKg: 18),
+                  (startSeconds: 61.6, seconds: 3.3, peakKg: 22.45),
+                ],
+                samples: const [
+                  WeightMeasurement(weightKg: 1, timestampUs: 0),
+                  WeightMeasurement(weightKg: 22.45, timestampUs: 64900000),
+                ],
+              ),
+            ),
+          ),
         ),
       ],
     );
     await _openLive(tester);
 
     expect(find.text('Tue 27 Oct · 07:20'), findsOne);
-    expect(find.text('22.4 kg'), findsOne);
     expect(find.text('1:05'), findsOne);
-    expect(find.text('2'), findsOne);
+    // The samples, and the attempts.
+    expect(find.text('2'), findsNWidgets(2));
+    // The max, the best attempt's in the stats and the table, and the average.
+    expect(find.text('22.4 kg'), findsNWidgets(3));
+    expect(find.text('20.2 kg'), findsOne);
+    for (final cell in ['#1', '00:03', '7.5 s', '18.0 kg', '01:01', '3.3 s']) {
+      expect(find.text(cell), findsOne, reason: cell);
+    }
     expect(
       tester.widget<RecordedForceGraph>(find.byType(RecordedForceGraph)).peak,
       const FlSpot(64.9, 22.45),
     );
 
+    await tester.ensureVisible(find.text('Export CSV'));
+    await tester.pumpAndSettle();
     // The file is written outside the fake async zone.
     await tester.runAsync(() async {
       await tester.tap(find.text('Export CSV'));
@@ -2153,6 +2186,52 @@ void main() {
       File(path).readAsStringSync(),
       'time_s,force_kg\n0.000000,1.000\n64.900000,22.450\n',
     );
+  });
+
+  testWidgets('lists the saved live recordings to open and delete', (
+    tester,
+  ) async {
+    final live = _FixedLive();
+    await _pumpScreen(
+      tester,
+      ProgressorState(connection: _connected),
+      deviceTools: false,
+      overrides: [
+        liveRecorderProvider.overrideWith(() => live),
+        savedRecordingsProvider.overrideWith(
+          () => _FixedSavedRecordings([
+            (
+              id: '2',
+              startedAt: DateTime(2026, 10, 27, 7, 20),
+              thresholdKg: 2,
+              seconds: 107,
+              peak: const FlSpot(95, 5.3),
+            ),
+            (
+              id: '1',
+              startedAt: DateTime(2026, 10, 26, 18, 5),
+              thresholdKg: 2,
+              seconds: 42,
+              peak: null,
+            ),
+          ]),
+        ),
+      ],
+    );
+    await _openLive(tester);
+
+    expect(find.text('Saved recordings'), findsOne);
+    expect(find.text('1:47 · Max 5.3 kg'), findsOne);
+    expect(find.text('42 s · Max —'), findsOne);
+    await tester.tap(find.text('Tue 27 Oct · 07:20'));
+    await tester.pump();
+    expect(live.calls, ['open 2']);
+
+    await tester.tap(find.byTooltip('Delete recording').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete'));
+    await tester.pumpAndSettle();
+    expect(live.calls, ['open 2', 'delete 1']);
   });
 
   for (final (size, ratio, scale) in [
