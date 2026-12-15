@@ -7,9 +7,13 @@ import '../models/progressor_models.dart';
 typedef Attempt = ({double startSeconds, double seconds, double peakKg});
 
 /// Splits a recording into attempts, as Frez does: each starts when the
-/// force rises above [thresholdKg], and ends when it drops to it or below.
+/// force rises above [thresholdKg], and ends when it drops to it or below,
+/// for [releaseUs]: the noise of a force passing the threshold crosses it
+/// several times within milliseconds at 1000 SPS.
 class AttemptTracker {
   AttemptTracker({required this.thresholdKg});
+
+  static const releaseUs = 200000;
 
   final double thresholdKg;
 
@@ -20,7 +24,7 @@ class AttemptTracker {
   int _lastAboveUs = 0;
   double _peakKg = 0;
 
-  /// The attempt still pulling.
+  /// The attempt still pulling, or released for less than [releaseUs].
   Attempt? get current {
     final startUs = _startUs;
     if (startUs == null) return null;
@@ -40,7 +44,7 @@ class AttemptTracker {
       }
       _peakKg = max(_peakKg, sample.weightKg);
       _lastAboveUs = sample.timestampUs;
-    } else {
+    } else if (sample.timestampUs - _lastAboveUs >= releaseUs) {
       end();
     }
   }
