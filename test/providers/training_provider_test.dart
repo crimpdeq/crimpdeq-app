@@ -735,6 +735,10 @@ void main() {
       File('${directory.path}/${saved.id}.csv').readAsLinesSync()[36],
       '3.500000,2.0004',
     );
+    expect(
+      {for (final file in directory.listSync()) file.uri.pathSegments.last},
+      {'${saved.id}.csv', '${saved.id}.json'},
+    );
     await recorder.finish();
 
     // Read back, as after a restart: the same recording.

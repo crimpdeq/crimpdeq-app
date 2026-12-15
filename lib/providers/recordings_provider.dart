@@ -51,9 +51,11 @@ class SavedRecordingsNotifier extends AsyncNotifier<List<SavedRecording>> {
     );
     await File('${directory.path}/$id.csv')
         .writeAsString(forceCsv(recording.samples, exact: true));
-    // Last, so a recording is listed only once its samples are written.
-    await File('${directory.path}/$id.json')
-        .writeAsString(jsonEncode(_toJson(saved)));
+    // Last, so a recording is listed only once its samples are written, and
+    // renamed, so a save cut short leaves no partial JSON to list.
+    final json = await File('${directory.path}/$id.json.tmp')
+        .writeAsString(jsonEncode(_toJson(saved)), flush: true);
+    await json.rename('${directory.path}/$id.json');
     final previous = await future;
     state = AsyncData([saved, ...previous]);
     return id;
