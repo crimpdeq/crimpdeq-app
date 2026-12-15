@@ -16,8 +16,8 @@ A Flutter app for calibrating, testing and communicating with [Crimpdeq](https:/
 - Data visualization with charts
 - Live force, from the app bar menu: a graph of the last 15 s with the current force and the
   maximum marked, a button to reset the maximum, and the screen kept on until you finish. Each
-  pull above the hold threshold is an attempt, ending once released for a second, with its peak
-  and time. The finished recording shows its whole graph, with every 0.1 s as its lowest and
+  pull above the hold threshold is an attempt, ending when the force drops to it, as in Frez,
+  with its peak and time. The finished recording shows its whole graph, with every 0.1 s as its lowest and
   highest force so the peaks stay, and its attempts with the best and average, and exports every
   sample as CSV (`time_s,force_kg`) through the share sheet, or as a download in a browser that
   cannot share files. Finished recordings are kept on the device, to open, export or delete
