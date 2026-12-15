@@ -246,7 +246,7 @@ jobs:
         run: make install
 
       - name: Build web app
-        run: make build-local
+        run: make build
 
       - name: Publish to Cloudflare Pages
         uses: cloudflare/wrangler-action@v4

@@ -302,7 +302,7 @@ To build and serve the web app locally:
 ```bash
 make install       # Install dependencies and generate code
 make dev           # Run in Chrome
-make serve-local   # Build into dist/ and serve it on http://localhost:8000
+make serve         # Build into dist/ and serve it on http://localhost:8000
 ```
 
 ## Troubleshooting

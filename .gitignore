@@ -46,3 +46,6 @@ app.*.map.json
 
 # Cloudflare Wrangler local state/cache (contains account metadata)
 .wrangler/
+
+# Web build, published by the release workflow
+/dist/
