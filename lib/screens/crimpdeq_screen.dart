@@ -308,7 +308,7 @@ class _CrimpdeqAppBar extends ConsumerWidget implements PreferredSizeWidget {
                 connection: connection,
                 deviceInfo: deviceInfo,
                 compact: compact,
-                onScan: ref.read(progressorProvider.notifier).startScanning,
+                onScan: () => showConnectSheet(context, ref),
                 onDisconnect: ref.read(progressorProvider.notifier).disconnect,
               ),
             ),

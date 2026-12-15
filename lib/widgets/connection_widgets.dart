@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -226,6 +228,38 @@ class ConnectView extends StatelessWidget {
           constraints: const BoxConstraints(maxWidth: 560),
           child: const ConnectCard(),
         ),
+      ),
+    );
+  }
+}
+
+/// Scans with the devices found in a sheet, which closes once one connects,
+/// so the chip connects from any page, also one without the [ConnectCard].
+Future<void> showConnectSheet(BuildContext context, WidgetRef ref) {
+  unawaited(ref.read(progressorProvider.notifier).startScanning());
+  return showModalBottomSheet<void>(
+    context: context,
+    showDragHandle: true,
+    builder: (context) => const _ConnectSheet(),
+  );
+}
+
+class _ConnectSheet extends ConsumerWidget {
+  const _ConnectSheet();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    ref.listen(
+      progressorProvider.select((state) => state.connection.isConnected),
+      (_, connected) {
+        if (connected) Navigator.of(context).pop();
+      },
+    );
+    // As high as the devices found, scrolling past the sheet's height.
+    return const SafeArea(
+      child: SingleChildScrollView(
+        padding: EdgeInsets.fromLTRB(16, 0, 16, 16),
+        child: ConnectCard(),
       ),
     );
   }

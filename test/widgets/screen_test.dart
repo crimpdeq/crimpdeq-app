@@ -13,6 +13,7 @@ import 'package:crimpdeq/providers/training_provider.dart';
 import 'package:crimpdeq/providers/warmup_provider.dart';
 import 'package:crimpdeq/screens/crimpdeq_screen.dart';
 import 'package:crimpdeq/theme.dart';
+import 'package:crimpdeq/widgets/connection_widgets.dart';
 import 'package:crimpdeq/widgets/training_charts.dart';
 import 'package:fl_chart/fl_chart.dart';
 
@@ -1951,9 +1952,7 @@ void main() {
     expect(find.byType(LiveForceGraph), findsNothing);
     expect(find.textContaining('holds count again once it'), findsOne);
     await tester.tap(find.widgetWithText(FilledButton, 'Scan'));
-    // So does the chip.
-    await tester.tap(find.text('Not connected'));
-    expect(fake.calls, ['scan', 'scan']);
+    expect(fake.calls, ['scan']);
 
     // Its controls stay above the gesture bar, 48 logical pixels high.
     final screenHeight = tester.view.physicalSize.height / 3;
@@ -1961,6 +1960,12 @@ void main() {
       tester.getBottomLeft(find.text('Skip Rep')).dy,
       lessThan(screenHeight - 48),
     );
+
+    // So does the chip, which lists the devices found on any page.
+    await tester.tap(find.text('Not connected'));
+    await tester.pumpAndSettle();
+    expect(fake.calls, ['scan', 'scan']);
+    expect(find.byType(ConnectCard), findsNWidgets(2));
   });
 
   testWidgets('saves no workout without a rep held, and asks the effort', (
