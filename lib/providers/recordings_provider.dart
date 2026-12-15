@@ -50,7 +50,7 @@ class SavedRecordingsNotifier extends AsyncNotifier<List<SavedRecording>> {
       peak: recording.peak,
     );
     await File('${directory.path}/$id.csv')
-        .writeAsString(forceCsv(recording.samples));
+        .writeAsString(forceCsv(recording.samples, exact: true));
     // Last, so a recording is listed only once its samples are written.
     await File('${directory.path}/$id.json')
         .writeAsString(jsonEncode(_toJson(saved)));
@@ -109,14 +109,18 @@ class SavedRecordingsNotifier extends AsyncNotifier<List<SavedRecording>> {
   );
 }
 
-/// [samples] as CSV: the time since the start, in seconds, and the force.
-String forceCsv(List<WeightMeasurement> samples) {
+/// [samples] as CSV: the time since the start, in seconds, and the force, to
+/// the gram, or [exact], so a saved recording reads back the same, such as
+/// a pull just above the threshold.
+String forceCsv(List<WeightMeasurement> samples, {bool exact = false}) {
   final csv = StringBuffer('time_s,force_kg\n');
   for (final sample in samples) {
     csv
       ..write(sample.timestampSec.toStringAsFixed(6))
       ..write(',')
-      ..writeln(sample.weightKg.toStringAsFixed(3));
+      ..writeln(
+        exact ? sample.weightKg.toString() : sample.weightKg.toStringAsFixed(3),
+      );
   }
   return csv.toString();
 }

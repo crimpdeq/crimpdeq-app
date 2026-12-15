@@ -162,11 +162,13 @@ class LiveRecorder extends Notifier<LiveState> {
         samples: UnmodifiableListView(recording.samples),
       ),
     );
+    // Before the stop, during which another recording may replace it.
+    final finished = state.current!;
     if (_startedMeasurement) {
       _startedMeasurement = false;
       await ref.read(progressorProvider.notifier).stopMeasurement();
     }
-    await _save(state.current!);
+    await _save(finished);
   }
 
   Future<void> _save(LiveRecording finished) async {
@@ -192,6 +194,8 @@ class LiveRecorder extends Notifier<LiveState> {
     final samples = await ref
         .read(savedRecordingsProvider.notifier)
         .samples(saved.id);
+    // A recording started while the file was read stays.
+    if (state.recording || state.starting) return;
     final recording = ForceRecording(thresholdKg: saved.thresholdKg)
       ..addAll(samples)
       ..attempts.end();

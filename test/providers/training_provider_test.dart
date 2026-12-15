@@ -718,19 +718,24 @@ void main() {
       ..._pull(1, 0.5, 0),
       ..._pull(12, 1.5, 500),
       ..._pull(1, 1.5, 2000),
+      // Above the threshold by less than a gram.
+      ..._pull(2.0004, 0.5, 3500),
     ]);
     await Future<void>.delayed(Duration.zero);
-    await recorder.finish();
-    final finished = container.read(liveRecorderProvider).current!;
-    expect(finished.id, isNotNull);
-    expect(
-      File('${directory.path}/${finished.id}.csv').readAsStringSync(),
-      forceCsv(finished.samples),
-    );
+    final finishing = recorder.finish();
+    // Started while the device stops: the finished recording is saved.
+    final next = recorder.start();
+    await finishing;
+    await next;
+    expect(container.read(liveRecorderProvider).recording, isTrue);
     final saved = (await container.read(savedRecordingsProvider.future)).single;
-    expect(saved.id, finished.id);
-    expect(saved.seconds, closeTo(3.4, 1e-9));
+    expect(saved.seconds, closeTo(3.9, 1e-9));
     expect(saved.peak, const FlSpot(0.5, 12));
+    expect(
+      File('${directory.path}/${saved.id}.csv').readAsLinesSync()[36],
+      '3.500000,2.0004',
+    );
+    await recorder.finish();
 
     // Read back, as after a restart: the same recording.
     final reloaded = _measuring(recordings: directory);
@@ -740,12 +745,20 @@ void main() {
     final reopened = reloaded.read(liveRecorderProvider.notifier);
     await reopened.open(listed);
     final opened = reloaded.read(liveRecorderProvider).current!;
-    expect(opened.id, finished.id);
-    expect(opened.samples, finished.samples);
-    expect(opened.trace, finished.trace);
-    expect(opened.attempts, finished.attempts);
-    expect(opened.peak, finished.peak);
+    expect(opened.id, saved.id);
+    expect(opened.samples, hasLength(40));
+    expect(opened.peak, saved.peak);
+    expect(opened.attempts.map((attempt) => attempt.peakKg), [12, 2.0004]);
 
+    // An opening that ends after a start leaves the recording.
+    final opening = reopened.open(listed);
+    await reopened.start();
+    await opening;
+    expect(reloaded.read(liveRecorderProvider).recording, isTrue);
+    await reopened.finish();
+
+    // Deleting the recording shown closes it.
+    await reopened.open(listed);
     await reopened.delete(listed);
     expect(reloaded.read(liveRecorderProvider).current, isNull);
     expect(await reloaded.read(savedRecordingsProvider.future), isEmpty);
