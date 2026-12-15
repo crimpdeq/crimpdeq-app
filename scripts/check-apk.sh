@@ -7,7 +7,7 @@
 # Needs ANDROID_HOME with build-tools, and Java for apksigner.
 set -euo pipefail
 
-PACKAGE=com.example.crimpdeq
+PACKAGE=com.crimpdeq.app
 ABIS=(arm64-v8a armeabi-v7a x86_64)
 
 fail() { echo "error: $*" >&2; exit 1; }
