@@ -5,7 +5,8 @@ A Flutter app for calibrating, testing and communicating with [Crimpdeq](https:/
 ## Features
 
 - Bluetooth Low Energy (BLE) device scanning and connection, reconnecting to the last device
-  at the start and on each scan until you disconnect it
+  at the start, on each scan, when the connection drops and when Bluetooth turns back on,
+  until you disconnect it
 - Calibration support, with a check of each point's calibration-fit residual against the device calibration
 - Selectable linear, quadratic or two-segment piecewise linear calibration, fitted by the firmware
   (see [Calibration models](#calibration-models)), with the calibrated range and readings outside
@@ -44,10 +45,13 @@ A Flutter app for calibrating, testing and communicating with [Crimpdeq](https:/
     rest between reps longer than the longest hold plus 5 s to change hands each way, so each hand
     still rests as planned. Each hand saves its own workout. A rep more than 3 s short of its
     target, such as a pull ended by accident, can be redone during the rest after it, so a
-    short first hold does not scale down the later targets. Stopping a workout saves or
-    discards the reps done, and results not saved yet are still there when the app reopens
-  - Benchmarks: 5-second-max pulls, with the same live graph, or held weights; each tool shows the
-    personal best of each hand, their progress over time and the history
+    short first hold does not scale down the later targets. A lost connection does not end a
+    workout or warm-up: its rests go on, and its holds count again once the Crimpdeq
+    reconnects. Stopping a workout saves or discards the reps done, if any was held, and
+    results not saved yet are still there when the app reopens
+  - Benchmarks: 5-second-max pulls, with the same live graph, which stop once released, or held
+    weights; each tool shows the personal best of each hand, their progress over time and the
+    history
   - History: workouts on each tool's force curve, and a log like Frez's: each workout with both
     hands together, its time, time under load, effort, workload (force × time held) and place in
     its month; each hand's force, holds and change since its previous workout of the same type;

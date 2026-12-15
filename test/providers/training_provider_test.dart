@@ -57,6 +57,7 @@ class _MeasuringProgressor extends ProgressorNotifier {
       state = state.copyWith.measurement(isMeasuring: isMeasuring);
 
   void link() => state = state.copyWith.connection(
+    lost: false,
     device: BluetoothDevice.fromId('00:11:22:33:44:55'),
     writeCharacteristic: BluetoothCharacteristic(
       remoteId: const DeviceIdentifier('00:11:22:33:44:55'),
@@ -65,8 +66,23 @@ class _MeasuringProgressor extends ProgressorNotifier {
     ),
   );
 
-  /// Like the device: the connection and the measurement end together.
+  /// Like the user disconnecting: the connection and the measurement end
+  /// together.
   void drop() => state = const ProgressorState();
+
+  /// Like a connection lost out of range, which the app looks for again.
+  void lose() =>
+      state = const ProgressorState(connection: DeviceConnection(lost: true));
+}
+
+/// Holds the current rep for a moment, then skips the rest of the workout.
+void _holdOnceThenSkip(ProviderContainer container) {
+  final workout = container.read(workoutProvider.notifier);
+  workout.addSamples([..._pull(0, 1, 0), ..._pull(12, 2, 1000)]);
+  workout.finishRep();
+  while (container.read(workoutProvider).isRunning) {
+    workout.skip();
+  }
 }
 
 /// Samples every 100 ms.
@@ -419,12 +435,30 @@ void main() {
 
     await workout.start([plan, plan.copyWith(hand: Hand.left)]);
     device.link();
-    workout.skip();
+    workout.addSamples([..._pull(0, 1, 0), ..._pull(12, 2, 1000)]);
+    workout.finishRep();
     device.drop();
     expect(container.read(workoutProvider).endedEarly, WorkoutEnd.disconnected);
     await workout.save(perceivedExertion: 5, notes: '');
     final saved = (await container.read(trainingLogProvider.future)).workouts;
     expect(saved.single.hand, Hand.right);
+  });
+
+  testWidgets('saves nothing of a workout without a rep held', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final container = _measuring();
+    addTearDown(container.dispose);
+    final workout = container.read(workoutProvider.notifier);
+
+    await workout.start([plan.copyWith(reps: 2)]);
+    while (container.read(workoutProvider).isRunning) {
+      workout.skip();
+    }
+    expect(container.read(workoutProvider).anyRepHeld, isFalse);
+    await workout.save(perceivedExertion: 5, notes: '');
+    expect(container.read(workoutProvider).saved, isFalse);
+    final saved = (await container.read(trainingLogProvider.future)).workouts;
+    expect(saved, isEmpty);
   });
 
   testWidgets('stores every one of overlapping log updates', (tester) async {
@@ -460,9 +494,7 @@ void main() {
 
     // Both holds and the rest between them.
     await workout.start([plan.copyWith(reps: 2)]);
-    for (var i = 0; i < 3; i++) {
-      workout.skip();
-    }
+    _holdOnceThenSkip(container);
     expect(container.read(workoutProvider).phase, WorkoutPhase.done);
     await Future.wait([
       workout.save(perceivedExertion: 5, notes: ''),
@@ -474,9 +506,7 @@ void main() {
     // Leaving before the save is stored keeps the next workout unsaved.
     workout.reset();
     await workout.start([plan.copyWith(reps: 2)]);
-    for (var i = 0; i < 3; i++) {
-      workout.skip();
-    }
+    _holdOnceThenSkip(container);
     final save = workout.save(perceivedExertion: 5, notes: '');
     workout.reset();
     await save;
@@ -491,9 +521,7 @@ void main() {
     addTearDown(container.dispose);
     final workout = container.read(workoutProvider.notifier);
     await workout.start([plan.copyWith(reps: 2)]);
-    for (var i = 0; i < 3; i++) {
-      workout.skip();
-    }
+    _holdOnceThenSkip(container);
 
     await workout.save(perceivedExertion: 5, notes: '');
     expect(container.read(workoutProvider).saved, isTrue);
@@ -524,9 +552,7 @@ void main() {
     Future<void> train(String tool) async {
       workout.reset();
       await workout.start([plan.copyWith(tool: tool, reps: 2)]);
-      for (var i = 0; i < 3; i++) {
-        workout.skip();
-      }
+      _holdOnceThenSkip(container);
       await workout.save(perceivedExertion: 5, notes: '');
     }
 
@@ -597,6 +623,37 @@ void main() {
     expect(recording.trace, hasLength(70));
     expect(recording.trace.last.x, closeTo(6.9, 1e-9));
     expect(recording.trace.last.y, 25);
+  });
+
+  testWidgets('stops a benchmark pull once it is released', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final container = _measuring();
+    addTearDown(container.dispose);
+    final recorder = container.read(benchmarkRecorderProvider.notifier);
+    final device =
+        container.read(progressorProvider.notifier) as _MeasuringProgressor;
+    BenchmarkRecording recording() => container.read(benchmarkRecorderProvider);
+
+    await recorder.start();
+    // Before the pull and briefly under the threshold, it goes on.
+    device.samples.add([
+      ..._pull(0, 2, 0),
+      ..._pull(25, 3, 2000),
+      ..._pull(1, 0.5, 5000),
+      ..._pull(25, 3, 5500),
+    ]);
+    await tester.pump();
+    expect(recording().recording, isTrue);
+
+    device.samples.add(_pull(1, 1.1, 8500));
+    await tester.pump();
+    expect(recording().recording, isFalse);
+    expect(recording().bestKg, isNotNull);
+    expect(
+      container.read(progressorProvider).measurement.isMeasuring,
+      isTrue,
+      reason: 'the benchmark did not start the measurement',
+    );
   });
 
   testWidgets('records the live force, its max, attempts and every sample', (
@@ -809,9 +866,7 @@ void main() {
     );
   });
 
-  testWidgets('keeps the reps done when the device disconnects', (
-    tester,
-  ) async {
+  testWidgets('keeps the reps done when the user disconnects', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final container = _measuring();
     addTearDown(container.dispose);
@@ -857,6 +912,44 @@ void main() {
     device.link();
     device.drop();
     expect(container.read(workoutProvider).phase, WorkoutPhase.idle);
+  });
+
+  testWidgets('waits for a lost connection to come back', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final container = _measuring();
+    addTearDown(container.dispose);
+    final workout = container.read(workoutProvider.notifier);
+    final device =
+        container.read(progressorProvider.notifier) as _MeasuringProgressor;
+    WorkoutState state() => container.read(workoutProvider);
+
+    await workout.start([plan]);
+    device.link();
+    workout.addSamples([
+      ..._pull(0, 1, 0),
+      ..._pull(12, 5, 1000),
+      ..._pull(0, 1.1, 6000),
+    ]);
+    expect(state().phase, WorkoutPhase.rest);
+
+    // The rest goes on without the device, and the hold waits for it.
+    device.lose();
+    await tester.pump(const Duration(seconds: 10));
+    expect(state().phase, WorkoutPhase.hold);
+    expect(state().endedEarly, isNull);
+    expect(device.starts, 0);
+
+    // Back, it measures again, and the hold counts the samples.
+    device.link();
+    await tester.pump();
+    expect(device.starts, 1);
+    expect(container.read(progressorProvider).measurement.isMeasuring, isTrue);
+    workout.addSamples(_pull(12, 2, 0));
+    expect(state().holding, isTrue);
+
+    await workout.stop();
+    // The workout measured again, so it stops the measurement.
+    expect(container.read(progressorProvider).measurement.isMeasuring, isFalse);
   });
 
   testWidgets('measures again when the measurement stops mid-workout', (

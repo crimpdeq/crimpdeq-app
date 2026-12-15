@@ -9,6 +9,7 @@ import '../providers/progressor_provider.dart';
 import '../providers/training_provider.dart';
 import '../providers/warmup_provider.dart';
 import '../providers/workout_feedback_provider.dart';
+import 'connection_widgets.dart';
 
 String formatKg(double kg) {
   final text = kg.toStringAsFixed(1);
@@ -138,12 +139,8 @@ class ScrollingPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     // The top padding keeps the floating label of a leading field visible.
-    // Above the gesture bar on a page without the navigation bar.
     return SingleChildScrollView(
-      padding: EdgeInsets.only(
-        top: 4,
-        bottom: 16 + MediaQuery.paddingOf(context).bottom,
-      ),
+      padding: const EdgeInsets.only(top: 4, bottom: 16),
       child: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: maxPageWidth),
@@ -164,15 +161,14 @@ class TimerLayout extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // The padding inside the remaining height, which a padding around it
+    // would push below the screen.
     return CustomScrollView(
       slivers: [
-        SliverPadding(
-          padding: EdgeInsets.only(
-            top: 4,
-            bottom: 16 + MediaQuery.paddingOf(context).bottom,
-          ),
-          sliver: SliverFillRemaining(
-            hasScrollBody: false,
+        SliverFillRemaining(
+          hasScrollBody: false,
+          child: Padding(
+            padding: const EdgeInsets.only(top: 4, bottom: 16),
             child: Center(
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: maxPageWidth),
@@ -418,6 +414,34 @@ String? watchStartBlocked(WidgetRef ref) {
     return 'Finish the benchmark pull to start.';
   }
   return null;
+}
+
+/// In place of the force graph of a running workout or warm-up while the
+/// Crimpdeq is disconnected: the rests go on, and the holds wait for it.
+class LostConnection extends StatelessWidget {
+  const LostConnection({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return SingleChildScrollView(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'The Crimpdeq disconnected. The rests go on, and the holds count '
+            'again once it reconnects.',
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: theme.colorScheme.error,
+            ),
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 8),
+          const ConnectCard(),
+        ],
+      ),
+    );
+  }
 }
 
 /// Whether a device is connected, which measuring needs.

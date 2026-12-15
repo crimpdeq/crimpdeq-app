@@ -87,9 +87,6 @@ class ProgressorNotifier extends _$ProgressorNotifier {
   /// connection: the scan then lists the devices, to choose another one.
   bool _reconnect = true;
 
-  /// The start scans once for the last device, where a scan needs no tap.
-  bool _scannedAtStart = false;
-
   /// Set by a scan the user stops, which found nothing to report.
   bool _scanStopped = false;
 
@@ -159,6 +156,9 @@ class ProgressorNotifier extends _$ProgressorNotifier {
   }
 
   Future<void> _initializeBle() async {
+    // The plugin's debug log takes two lines per notification, dozens a
+    // second while measuring.
+    await FlutterBluePlus.setLogLevel(LogLevel.warning);
     if (!await FlutterBluePlus.isSupported) {
       state = state.copyWith.connection(
         status: 'Bluetooth not supported on this device',
@@ -188,11 +188,8 @@ class ProgressorNotifier extends _$ProgressorNotifier {
               ? 'Turn on the Crimpdeq, then scan for it.'
               : connection.status,
         );
-        // The web asks for the device on a tap instead.
-        if (_lastDeviceId != null && !_scannedAtStart && !kIsWeb) {
-          _scannedAtStart = true;
-          unawaited(startScanning());
-        }
+        // At the start, or back on after it turned off.
+        _scanForLastDevice();
       case BluetoothAdapterState.unauthorized:
         _resetConnection(
           'Bluetooth permission denied. Allow it in the app settings.',
@@ -204,7 +201,21 @@ class ProgressorNotifier extends _$ProgressorNotifier {
       case BluetoothAdapterState.unavailable:
         _resetConnection('Bluetooth unavailable', bluetoothReady: false);
       case BluetoothAdapterState.off || BluetoothAdapterState.turningOff:
-        _resetConnection('Please turn on Bluetooth', bluetoothReady: false);
+        final connection = state.connection;
+        _resetConnection(
+          'Please turn on Bluetooth',
+          bluetoothReady: false,
+          lost: connection.lost || connection.isConnected,
+        );
+    }
+  }
+
+  /// Scans for the last device, which the scan connects to, unless the user
+  /// disconnected it or a connection to it failed. The web asks for the
+  /// device on a tap instead.
+  void _scanForLastDevice() {
+    if (_lastDeviceId != null && _reconnect && !kIsWeb) {
+      unawaited(startScanning());
     }
   }
 
@@ -234,12 +245,14 @@ class ProgressorNotifier extends _$ProgressorNotifier {
       );
       await FlutterBluePlus.isScanning.firstWhere((scanning) => !scanning);
     } catch (e) {
+      if (!ref.mounted) return;
       state = state.copyWith.connection(
         needsSettings: !kIsWeb,
         status: 'Scan failed: $e',
       );
       return;
     }
+    if (!ref.mounted) return;
 
     // Bluetooth turned off or a connection started during the scan.
     final afterScan = state.connection;
@@ -342,13 +355,16 @@ class ProgressorNotifier extends _$ProgressorNotifier {
         connectionState,
       ) {
         if (connectionState == BluetoothConnectionState.disconnected) {
-          _resetConnection('Device disconnected');
+          // Lost, unless the user disconnected it.
+          _resetConnection('Device disconnected', lost: _reconnect);
+          _scanForLastDevice();
         }
       });
       await _subscribeToNotifications(device, notifyChar);
       state = state.copyWith.connection(
         writeCharacteristic: writeChar,
         isConnecting: false,
+        lost: false,
         status: 'Connected to ${discovered.name}',
       );
       _lastDeviceId = discovered.id;
@@ -385,15 +401,17 @@ class ProgressorNotifier extends _$ProgressorNotifier {
       state = state.copyWith.connection(status: 'Disconnect failed: $e');
       return;
     }
-    _resetConnection('Disconnected');
+    _resetConnection('Disconnected', lost: false);
   }
 
   /// Drops the connection and every value read from the device, except the
   /// low battery warning: the device turns off after it, until it is charged.
+  /// [lost] replaces whether the connection was lost, kept by default.
   void _resetConnection(
     String status, {
     bool? bluetoothReady,
     bool needsSettings = false,
+    bool? lost,
   }) {
     _closeConnection();
     state = ProgressorState(
@@ -401,6 +419,7 @@ class ProgressorNotifier extends _$ProgressorNotifier {
         bluetoothReady: bluetoothReady ?? state.connection.bluetoothReady,
         needsSettings: needsSettings,
         status: status,
+        lost: lost ?? state.connection.lost,
       ),
       deviceInfo: DeviceInfo(lowBattery: state.deviceInfo.lowBattery),
     );
@@ -827,7 +846,14 @@ class ProgressorNotifier extends _$ProgressorNotifier {
   Future<void> stopMeasurement() async {
     if (!await _send(ControlOpCode.stopMeasurement)) return;
     _publishSamples();
-    state = state.copyWith.measurement(isMeasuring: false);
+    // The rates describe a stream, which no longer flows.
+    state = state.copyWith(
+      measurement: state.measurement.copyWith(isMeasuring: false),
+      performance: state.performance.copyWith(
+        currentHz: 0,
+        currentNotifyIntervalMs: 0,
+      ),
+    );
   }
 
   /// Tares on the device, which keeps measuring, and starts a new window.

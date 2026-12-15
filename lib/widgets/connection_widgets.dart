@@ -11,20 +11,23 @@ import '../theme.dart';
 String _volts(int millivolts) => '${(millivolts / 1000).toStringAsFixed(2)} V';
 
 /// Status chip for the app bar: the connection state, or the device name and
-/// battery once connected. Tapping it opens the device details, which can
-/// disconnect: two taps, so a workout does not end by accident.
+/// battery once connected. Tapping it scans for a device, or opens the
+/// details of the connected one, which can disconnect: two taps, so a
+/// workout does not end by accident.
 class DeviceStatusChip extends StatelessWidget {
   const DeviceStatusChip({
     super.key,
     required this.connection,
     required this.deviceInfo,
     required this.compact,
+    required this.onScan,
     required this.onDisconnect,
   });
 
   final DeviceConnection connection;
   final DeviceInfo deviceInfo;
   final bool compact;
+  final VoidCallback onScan;
   final VoidCallback onDisconnect;
 
   @override
@@ -121,7 +124,9 @@ class DeviceStatusChip extends StatelessWidget {
       ),
     );
 
-    if (!hasDetails) return chip(null);
+    if (!hasDetails) {
+      return chip(connection.bluetoothReady && !busy ? onScan : null);
+    }
 
     final sampleRate = deviceInfo.sampleRate;
     return MenuAnchor(

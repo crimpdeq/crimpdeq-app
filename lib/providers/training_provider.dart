@@ -276,7 +276,9 @@ const BenchmarkRecording _noRecording = (
   trace: [],
 );
 
-/// Records a benchmark pull: the highest mean force over 5 s.
+/// Records a benchmark pull: the highest mean force over 5 s. It stops once
+/// the pull ends, when the force stays at or below the hold threshold for
+/// [HoldTracker.failureUs].
 final benchmarkRecorderProvider =
     NotifierProvider<BenchmarkRecorder, BenchmarkRecording>(
       BenchmarkRecorder.new,
@@ -336,6 +338,7 @@ class BenchmarkRecorder extends Notifier<BenchmarkRecording> {
     if (state.recording || _starting) return;
     _starting = true;
     try {
+      final thresholdKg = await ref.read(holdThresholdProvider.future);
       await startSession(
         ref,
         otherRunning: () =>
@@ -346,6 +349,7 @@ class BenchmarkRecorder extends Notifier<BenchmarkRecording> {
           _startedMeasurement = started;
           final fiveSecondMax = FiveSecondMax();
           final trace = ForceTrace();
+          final pull = HoldTracker(thresholdKg: thresholdKg);
           state = (
             recording: true,
             elapsedSeconds: 0,
@@ -354,7 +358,10 @@ class BenchmarkRecorder extends Notifier<BenchmarkRecording> {
           );
           _samples = ref.read(progressorProvider.notifier).sampleBatches.listen(
             (samples) {
-              samples.forEach(fiveSecondMax.add);
+              for (final sample in samples) {
+                fiveSecondMax.add(sample);
+                pull.add(sample);
+              }
               trace.addAll(samples);
               // Publish at the displayed resolution, a tenth of a second.
               final next = (
@@ -364,6 +371,7 @@ class BenchmarkRecorder extends Notifier<BenchmarkRecording> {
                 trace: trace.points,
               );
               if (next != state) state = next;
+              if (pull.failed) unawaited(stop());
             },
           );
         },
@@ -445,13 +453,16 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
       progressorProvider.select(
         (state) => (
           isConnected: state.connection.isConnected,
+          lost: state.connection.lost,
           isMeasuring: state.measurement.isMeasuring,
         ),
       ),
       (_, device) {
         if (!state.isRunning) return;
         if (!device.isConnected) {
-          _endEarly(WorkoutEnd.disconnected);
+          // A lost connection comes back: the rests go on, and the holds wait
+          // for the samples, which follow the measurement started again.
+          if (!device.lost) _endEarly(WorkoutEnd.disconnected);
         } else if (!device.isMeasuring) {
           // Stopped elsewhere, such as in the Measurements tab: the holds need
           // the samples, so measure again until the workout ends.
@@ -738,14 +749,14 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
           );
   }
 
-  /// Saves the finished workout, one record per hand with reps done. The
+  /// Saves the finished workout, one record per hand with a rep held. The
   /// first target becomes the one the ideal force curve predicts at the
   /// measured force, like OpenGrips does.
   Future<void> save({
     required int perceivedExertion,
     required String notes,
   }) async {
-    if (state.saved || _saving) return;
+    if (state.saved || _saving || !state.anyRepHeld) return;
     _saving = true;
     final workout = state;
     // When the last rep ended, not when saved: results restored on a later
@@ -754,7 +765,7 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
     try {
       await ref.read(trainingLogProvider.notifier).addWorkouts([
         for (final (index, plan) in workout.plans.indexed)
-          if (workout.actualSecondsOf(index).isNotEmpty)
+          if (workout.actualSecondsOf(index).any((seconds) => seconds > 0))
             WorkoutRecord(
               date: date,
               tool: plan.tool,

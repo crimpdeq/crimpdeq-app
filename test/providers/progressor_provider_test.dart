@@ -61,8 +61,8 @@ void main() {
   /// Disposes before the test ends, which fails on pending timers.
   Future<void> dispose(WidgetTester tester, ProviderContainer container) async {
     container.dispose();
-    // Let the request timeouts expire.
-    await tester.pump(const Duration(seconds: 3));
+    // Let the request timeouts and a scan for a lost device expire.
+    await tester.pump(const Duration(seconds: 11));
   }
 
   group('reconnects to the last device', () {
@@ -93,17 +93,50 @@ void main() {
       await dispose(tester, next);
     });
 
+    testWidgets('reconnects once the connection drops', (tester) async {
+      ble.advertising = true;
+      final container = await connect(tester);
+      // Dropped by the device, not the user: it is lost, and found again.
+      final lost = <bool>[];
+      container.listen(
+        progressorProvider.select((state) => state.connection.lost),
+        (_, next) => lost.add(next),
+      );
+      ble.setConnected(false);
+      await tester.pump(const Duration(milliseconds: 10));
+      expect(lost, [true, false]);
+      expect(ble.scans, 1);
+      final connection = container.read(progressorProvider).connection;
+      expect(connection.isConnected, isTrue);
+      expect(connection.lost, isFalse);
+      await dispose(tester, container);
+    });
+
+    testWidgets('reconnects once Bluetooth is back on', (tester) async {
+      ble.advertising = true;
+      final container = await connect(tester);
+      ble.setAdapterOn(false);
+      await tester.pump();
+      final off = container.read(progressorProvider).connection;
+      expect((off.isConnected, off.lost), (false, true));
+
+      ble.setAdapterOn(true);
+      await tester.pump(const Duration(milliseconds: 10));
+      expect(ble.scans, 1);
+      expect(container.read(progressorProvider).connection.isConnected, isTrue);
+      await dispose(tester, container);
+    });
+
     testWidgets('lists it to choose once a reconnection fails', (tester) async {
       ble.advertising = true;
       final container = await connect(tester);
-      // Dropped by the device, not the user: the next scan reconnects.
-      ble.setConnected(false);
-      await tester.pump();
-      final notifier = container.read(progressorProvider.notifier);
+      // Lost, but out of range: the scan finds it and fails to connect.
       ble.failConnect = true;
-      unawaited(notifier.startScanning());
+      ble.setConnected(false);
       await tester.pump(const Duration(milliseconds: 10));
+      final notifier = container.read(progressorProvider.notifier);
       final failed = container.read(progressorProvider).connection;
+      expect(ble.scans, 1);
       expect(failed.isConnected, isFalse);
       expect(failed.status, startsWith('Connection failed'));
 
@@ -124,6 +157,10 @@ void main() {
       ble.advertising = true;
       final container = await connect(tester);
       await container.read(progressorProvider.notifier).disconnect();
+      await tester.pump(const Duration(milliseconds: 10));
+      // Not lost, so it does not look for it by itself.
+      expect(ble.scans, 0);
+      expect(container.read(progressorProvider).connection.lost, isFalse);
       unawaited(container.read(progressorProvider.notifier).startScanning());
       await tester.pump(const Duration(milliseconds: 10));
       final connection = container.read(progressorProvider).connection;

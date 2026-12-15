@@ -215,7 +215,7 @@ class _AddBenchmarkState extends ConsumerState<_AddBenchmark> {
       children: [
         Text(
           'Tare the Crimpdeq unloaded, then pull as hard as you can for at '
-          'least 5 s.',
+          'least 5 s. The recording stops once you release.',
           style: textTheme.bodySmall,
         ),
         const SizedBox(height: 12),
@@ -241,15 +241,14 @@ class _AddBenchmarkState extends ConsumerState<_AddBenchmark> {
             ),
           ]),
           const SizedBox(height: 8),
-          // The first 5 s, before which there is no benchmark.
+          // The first 5 s, before which there is no benchmark, in green once
+          // the pull makes one.
           ClipRRect(
             borderRadius: BorderRadius.circular(3),
             child: LinearProgressIndicator(
               value: (recording.elapsedSeconds / windowSeconds).clamp(0, 1),
               minHeight: 6,
-              color: recording.elapsedSeconds >= windowSeconds
-                  ? gainColor
-                  : theme.colorScheme.primary,
+              color: pulled ? gainColor : theme.colorScheme.primary,
               backgroundColor: theme.colorScheme.outlineVariant,
             ),
           ),
@@ -293,6 +292,17 @@ class _AddBenchmarkState extends ConsumerState<_AddBenchmark> {
               style: FilledButton.styleFrom(minimumSize: tall),
             ),
           const SizedBox(height: 8),
+          if (!recording.recording && pulled && (tool == null || hand == null))
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Text(
+                'Choose the tool and hand to save.',
+                style: textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.primary,
+                ),
+                textAlign: TextAlign.center,
+              ),
+            ),
           FilledButton.icon(
             onPressed:
                 recording.recording || !pulled || tool == null || hand == null

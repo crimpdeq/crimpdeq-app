@@ -596,6 +596,7 @@ sealed class WarmupState with _$WarmupState {
 
 /// Why a workout ended before its last rep.
 enum WorkoutEnd {
+  /// Disconnected by the user. A lost connection waits to reconnect.
   disconnected,
   measurementFailed,
 
@@ -646,6 +647,10 @@ sealed class WorkoutState with _$WorkoutState {
 
   bool get isRunning =>
       phase != WorkoutPhase.idle && phase != WorkoutPhase.done;
+
+  /// Whether a rep done was held, which a saved workout needs: skipped
+  /// reps alone are no workout.
+  bool get anyRepHeld => actualSeconds.any((seconds) => seconds > 0);
 
   List<WorkoutRep> get schedule =>
       workoutSchedule(plans, alternating: alternating);

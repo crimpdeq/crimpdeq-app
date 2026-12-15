@@ -57,13 +57,15 @@ class WarmupNotifier extends Notifier<WarmupState> {
       progressorProvider.select(
         (state) => (
           isConnected: state.connection.isConnected,
+          lost: state.connection.lost,
           isMeasuring: state.measurement.isMeasuring,
         ),
       ),
       (_, device) {
         if (!state.isRunning) return;
         if (!device.isConnected) {
-          _endEarly(WorkoutEnd.disconnected);
+          // A lost connection comes back, like in a workout.
+          if (!device.lost) _endEarly(WorkoutEnd.disconnected);
         } else if (!device.isMeasuring) {
           // Stopped elsewhere: the holds need the samples.
           _restartMeasurement();

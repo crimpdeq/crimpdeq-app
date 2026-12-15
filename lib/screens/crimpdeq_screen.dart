@@ -253,16 +253,20 @@ class _AppBody extends ConsumerWidget {
               color: webAccentStrong.withValues(alpha: 0.10),
             ),
           ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-            child: Column(
-              children: [
-                if (lowBattery) ...[
-                  const LowBatteryBanner(),
-                  const SizedBox(height: 12),
+          // The background reaches under the system bars, the page does not.
+          SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+              child: Column(
+                children: [
+                  if (lowBattery) ...[
+                    const LowBatteryBanner(),
+                    const SizedBox(height: 12),
+                  ],
+                  Expanded(child: child),
                 ],
-                Expanded(child: child),
-              ],
+              ),
             ),
           ),
         ],
@@ -304,6 +308,7 @@ class _CrimpdeqAppBar extends ConsumerWidget implements PreferredSizeWidget {
                 connection: connection,
                 deviceInfo: deviceInfo,
                 compact: compact,
+                onScan: ref.read(progressorProvider.notifier).startScanning,
                 onDisconnect: ref.read(progressorProvider.notifier).disconnect,
               ),
             ),

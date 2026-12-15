@@ -129,6 +129,11 @@ sealed class DeviceConnection with _$DeviceConnection {
     /// settings (permissions) or the system settings (location services).
     @Default(false) bool needsSettings,
     @Default([]) List<DiscoveredDevice> discoveredDevices,
+
+    /// The connection dropped, or Bluetooth turned off, without the user
+    /// disconnecting: the app looks for the device again, and a running
+    /// workout or warm-up waits for it.
+    @Default(false) bool lost,
   }) = _DeviceConnection;
 
   bool get isConnected => device != null && writeCharacteristic != null;
