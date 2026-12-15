@@ -86,6 +86,12 @@ only the linear model. The BLE commands are documented in the firmware's
 
 The web app at [app.crimpdeq.com](https://app.crimpdeq.com) needs no installation. [GitHub Releases](https://github.com/crimpdeq/crimpdeq-app/releases) also include Android, Windows, Linux and macOS builds, so you don't need to build the app yourself.
 
+Android APKs up to v4.0.0 were each signed with a different throwaway key, so Android refuses
+to install one over another, reporting "App not installed as package conflicts with an
+existing package" or, on some phones, "package appears to be invalid". Later releases share
+one key and update each other. To move from v4.0.0 or older, uninstall Crimpdeq first, which
+deletes its benchmarks, workouts and settings, then install the new APK.
+
 ## App Development
 This section is for app developers; you don't need it to use the app.
 
@@ -209,6 +215,56 @@ which it restores. The macOS build migrates the project files in `macos/`; do no
 
 ```bash
 flutter test integration_test/board_test.dart -d macos --dart-define=DEVICE_NAME=Progressor_7125
+```
+
+#### Android release signing
+
+Android installs an update only when it is signed with the key of the installed app, so every
+released APK must be signed with the same release key. Losing the key means users have to
+uninstall the app to update it; keep a backup of the keystore and its passwords outside the
+repository.
+
+`android/app/build.gradle.kts` signs release builds with the key described in
+`android/key.properties` (ignored by Git):
+
+```properties
+storeFile=/absolute/path/to/crimpdeq-release.jks
+storePassword=...
+keyAlias=crimpdeq
+keyPassword=...
+```
+
+Without that file, release builds use this machine's debug key, which is fine for
+`flutter run --release` but cannot update an installed release.
+
+The release workflow writes `key.properties` from these repository settings and fails when one
+is missing:
+
+| Name                          | Kind     | Value                                                                |
+| ----------------------------- | -------- | -------------------------------------------------------------------- |
+| `ANDROID_KEYSTORE_BASE64`     | Secret   | `base64 < crimpdeq-release.jks`                                      |
+| `ANDROID_KEYSTORE_PASSWORD`   | Secret   | Keystore password                                                    |
+| `ANDROID_KEY_ALIAS`           | Secret   | Key alias, such as `crimpdeq`                                        |
+| `ANDROID_KEY_PASSWORD`        | Secret   | Key password (the keystore password for a PKCS12 keystore)           |
+| `ANDROID_RELEASE_CERT_SHA256` | Variable | SHA-256 of the signing certificate, which the released APK must have |
+
+To create the key once (avoid backslashes in the passwords, which `key.properties` treats as
+escapes):
+
+```bash
+keytool -genkeypair -keystore crimpdeq-release.jks -storetype PKCS12 -alias crimpdeq \
+  -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=Crimpdeq"
+keytool -list -v -keystore crimpdeq-release.jks -alias crimpdeq | grep SHA256
+```
+
+`scripts/check-apk.sh` checks an APK: zip integrity, 16 KB alignment, a verified signature,
+the package name and the native libraries of each ABI. The Build workflow runs it on every
+Android build; the release workflow also checks the release key and that the versionName
+matches the tag before it uploads the APK. To run it locally (needs Java and `ANDROID_HOME`):
+
+```bash
+EXPECTED_CERT_SHA256=<sha256> EXPECTED_VERSION_NAME=4.0.1 \
+  scripts/check-apk.sh build/app/outputs/flutter-apk/app-release.apk
 ```
 
 #### Update App Icon

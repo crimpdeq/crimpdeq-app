@@ -10,6 +10,7 @@ on:
       - "web/**"
       - "pubspec.yaml"
       - "pubspec.lock"
+      - "scripts/check-apk.sh"
       - ".github/workflows/build.yml"
   pull_request:
     branches: [main]
@@ -51,6 +52,10 @@ jobs:
 
       - name: Build release APK
         run: flutter build apk --release
+
+      # Pull requests have no release key, so this APK carries the runner's debug key.
+      - name: Check APK
+        run: scripts/check-apk.sh build/app/outputs/flutter-apk/app-release.apk
 
       - name: Upload APK as artifact
         uses: actions/upload-artifact@v7
