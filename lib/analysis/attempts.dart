@@ -1,17 +1,19 @@
 import 'dart:math';
 
 import '../models/progressor_models.dart';
-import 'hold_tracker.dart';
 
 /// A pull above the threshold: when it rose above it, how long until it last
 /// was, and its highest force.
 typedef Attempt = ({double startSeconds, double seconds, double peakKg});
 
-/// Splits a recording into attempts. Each starts when the force rises above
-/// [thresholdKg], and ends once it stays at or below it for a second, as a
-/// workout hold does, so a slip does not split a pull in two.
+/// Splits a recording into attempts, as Frez does: each starts when the
+/// force rises above [thresholdKg], and ends when it drops to it or below,
+/// for [releaseUs]: the noise of a force passing the threshold crosses it
+/// several times within milliseconds at 1000 SPS.
 class AttemptTracker {
   AttemptTracker({required this.thresholdKg});
+
+  static const releaseUs = 200000;
 
   final double thresholdKg;
 
@@ -22,7 +24,7 @@ class AttemptTracker {
   int _lastAboveUs = 0;
   double _peakKg = 0;
 
-  /// The attempt still pulling, or released for less than a second.
+  /// The attempt still pulling, or released for less than [releaseUs].
   Attempt? get current {
     final startUs = _startUs;
     if (startUs == null) return null;
@@ -42,8 +44,7 @@ class AttemptTracker {
       }
       _peakKg = max(_peakKg, sample.weightKg);
       _lastAboveUs = sample.timestampUs;
-    } else if (_startUs != null &&
-        sample.timestampUs - _lastAboveUs >= HoldTracker.failureUs) {
+    } else if (sample.timestampUs - _lastAboveUs >= releaseUs) {
       end();
     }
   }

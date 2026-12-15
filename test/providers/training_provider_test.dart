@@ -634,7 +634,7 @@ void main() {
     device.samples.add(_pull(20, 1, 0));
     await tester.pump();
     expect(current().peak, const FlSpot(1.9, 20));
-    // Released for a second, the pull is an attempt.
+    // Released, the pull is an attempt.
     device.samples.add(_pull(0, 1.5, 1000));
     await tester.pump();
     expect(current().attempt, isNull);

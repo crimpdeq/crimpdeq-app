@@ -450,28 +450,29 @@ void main() {
   });
 
   group('AttemptTracker', () {
-    test('splits the pulls, once released for a second', () {
+    test('ends each pull once the force drops to the threshold', () {
       final tracker = AttemptTracker(thresholdKg: 2);
       _samples([
         ..._repeat(0, 1),
         ..._repeat(20, 2),
-        // A slip below the threshold continues the pull.
-        ..._repeat(1, 0.5),
+        // Noise at the threshold continues the pull.
+        ..._repeat(2, 0.1),
+        ..._repeat(22, 0.5),
+        // A quick dip, such as between quick pulls, ends it.
+        ..._repeat(1, 0.3),
         ..._repeat(25, 1),
         ..._repeat(0, 1.5),
         ..._repeat(15, 0.5),
       ]).forEach(tracker.add);
-      expect(tracker.attempts, hasLength(1));
-      final first = tracker.attempts.single;
-      expect(first.startSeconds, 1);
-      expect(first.seconds, closeTo(3.4, 1e-9));
-      expect(first.peakKg, 25);
-      expect(tracker.current?.startSeconds, closeTo(6, 1e-9));
-      expect(tracker.current?.peakKg, 15);
+      expect(tracker.attempts, [
+        (startSeconds: 1.0, seconds: 2.5, peakKg: 22.0),
+        (startSeconds: 3.9, seconds: 0.9, peakKg: 25.0),
+      ]);
+      expect(tracker.current, (startSeconds: 6.4, seconds: 0.4, peakKg: 15.0));
 
       tracker.end();
       expect(tracker.current, isNull);
-      expect(tracker.attempts.last.seconds, closeTo(0.4, 1e-9));
+      expect(tracker.attempts, hasLength(3));
     });
   });
 
