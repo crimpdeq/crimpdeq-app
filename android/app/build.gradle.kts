@@ -15,7 +15,7 @@ val keystoreProperties = Properties().apply {
 }
 
 android {
-    namespace = "com.example.crimpdeq"
+    namespace = "com.crimpdeq.app"
     // permission_handler_android requires compiling against Android 17 (API 37).
     compileSdk = 37
     ndkVersion = flutter.ndkVersion
@@ -28,8 +28,7 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "com.example.crimpdeq"
+        applicationId = "com.crimpdeq.app"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion

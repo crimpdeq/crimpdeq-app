@@ -3,7 +3,6 @@ import 'dart:math';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:share_plus/share_plus.dart';
 
 import '../analysis/attempts.dart';
 import '../analysis/force_trace.dart';
@@ -267,27 +266,17 @@ class _RecordingResult extends StatelessWidget {
   /// Shares the samples as a CSV file, or downloads it on the web.
   Future<void> _export(BuildContext context) async {
     final messenger = ScaffoldMessenger.of(context);
-    final box = context.findRenderObject() as RenderBox?;
     final started = recording.startedAt;
     String two(int value) => value.toString().padLeft(2, '0');
-    final name =
-        'crimpdeq-${started.year}-${two(started.month)}-${two(started.day)}-'
-        '${two(started.hour)}${two(started.minute)}${two(started.second)}.csv';
     try {
-      await SharePlus.instance.share(
-        ShareParams(
-          files: [
-            XFile.fromData(
-              utf8.encode(forceCsv(recording.samples)),
-              mimeType: 'text/csv',
-              name: name,
-            ),
-          ],
-          fileNameOverrides: [name],
-          sharePositionOrigin: box == null
-              ? null
-              : box.localToGlobal(Offset.zero) & box.size,
-        ),
+      await shareFile(
+        context,
+        utf8.encode(forceCsv(recording.samples)),
+        name:
+            'crimpdeq-${formatFileDate(started)}-'
+            '${two(started.hour)}${two(started.minute)}${two(started.second)}'
+            '.csv',
+        mimeType: 'text/csv',
       );
     } catch (e) {
       messenger

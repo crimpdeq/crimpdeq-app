@@ -61,6 +61,19 @@ final class FakeBle extends FlutterBluePlusPlatform {
 
   void notify(List<int> value) => _received.add(_data(_notifyChar, value));
 
+  /// Turns Bluetooth on or off, which drops the connection.
+  void setAdapterOn(bool on) {
+    adapterOn = on;
+    _adapterState.add(
+      BmBluetoothAdapterState(
+        adapterState: on ? BmAdapterStateEnum.on : BmAdapterStateEnum.off,
+      ),
+    );
+    if (!on) setConnected(false);
+  }
+
+  bool adapterOn = true;
+
   void setConnected(bool connected) => _connectionState.add(
     BmConnectionStateResponse(
       remoteId: _remoteId,
@@ -188,7 +201,9 @@ final class FakeBle extends FlutterBluePlusPlatform {
   @override
   Future<BmBluetoothAdapterState> getAdapterState(
     BmBluetoothAdapterStateRequest request,
-  ) async => BmBluetoothAdapterState(adapterState: BmAdapterStateEnum.on);
+  ) async => BmBluetoothAdapterState(
+    adapterState: adapterOn ? BmAdapterStateEnum.on : BmAdapterStateEnum.off,
+  );
 
   @override
   Future<bool> connect(BmConnectRequest request) async {

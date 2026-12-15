@@ -61,6 +61,22 @@ AxisTitles _titles(
   ),
 );
 
+/// The bottom of a force graph up to [maxY]: zero, or a little under a
+/// reading below it, such as before a tare, so its line stays in sight.
+double _forceMinY(Iterable<FlSpot> trace, double maxY) {
+  final lowestKg = trace.fold(0.0, (lowest, spot) => min(lowest, spot.y));
+  return lowestKg < 0 ? lowestKg - maxY * 0.02 : 0;
+}
+
+/// Labels of a time axis up to [maxSeconds], alike along it: "5 s" within a
+/// minute, otherwise "0:05".
+String Function(double seconds) _timeLabel(double maxSeconds) => maxSeconds < 60
+    ? (seconds) => '${seconds.round()} s'
+    : (seconds) {
+        final whole = seconds.round();
+        return '${whole ~/ 60}:${(whole % 60).toString().padLeft(2, '0')}';
+      };
+
 FlGridData _grid(ColorScheme colorScheme) => FlGridData(
   getDrawingHorizontalLine: (_) => FlLine(
     color: colorScheme.outlineVariant.withValues(alpha: 0.5),
@@ -299,13 +315,15 @@ class LiveForceGraph extends StatelessWidget {
         target != null &&
         currentKg != null &&
         (currentKg - target.kg).abs() <= target.kg * targetBandRatio;
+    final maxY = max((target?.kg ?? 8) * 1.25, peakKg * 1.1);
+    final minY = _forceMinY(trace, maxY);
     final chart = LineChart(
       duration: Duration.zero,
       LineChartData(
         minX: maxX - ForceTrace.windowSeconds,
         maxX: maxX,
-        minY: 0,
-        maxY: max((target?.kg ?? 8) * 1.25, peakKg * 1.1),
+        minY: minY,
+        maxY: maxY,
         clipData: const FlClipData.all(),
         rangeAnnotations: RangeAnnotations(
           horizontalRangeAnnotations: [
@@ -352,12 +370,14 @@ class LiveForceGraph extends StatelessWidget {
             context,
             (value) => '${value.round()} kg',
             reservedSize: 44,
+            // Not the bottom under zero, which is no round force.
+            minIncluded: minY == 0,
             maxIncluded: false,
           ),
           // The time since the pull or workout started.
           bottomTitles: _titles(
             context,
-            (value) => formatDuration(value.round()),
+            _timeLabel(maxX),
             interval: 5,
             minIncluded: false,
             maxIncluded: false,
@@ -450,6 +470,8 @@ class RecordedForceGraph extends StatelessWidget {
       peak?.y ?? 0.0,
       (highest, spot) => max(highest, spot.y),
     );
+    final maxY = max(8.0, highestKg * 1.1);
+    final minY = _forceMinY(trace, maxY);
     return SizedBox(
       height: 220,
       child: LineChart(
@@ -457,8 +479,8 @@ class RecordedForceGraph extends StatelessWidget {
         LineChartData(
           minX: 0,
           maxX: maxX,
-          minY: 0,
-          maxY: max(8, highestKg * 1.1),
+          minY: minY,
+          maxY: maxY,
           clipData: const FlClipData.all(),
           lineBarsData: [
             LineChartBarData(
@@ -499,11 +521,12 @@ class RecordedForceGraph extends StatelessWidget {
               context,
               (value) => '${value.round()} kg',
               reservedSize: 44,
+              minIncluded: minY == 0,
               maxIncluded: false,
             ),
             bottomTitles: _titles(
               context,
-              (value) => formatDuration(value.round()),
+              _timeLabel(maxX),
               interval: _timeInterval(maxX),
               maxIncluded: false,
             ),

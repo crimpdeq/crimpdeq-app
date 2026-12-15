@@ -1,4 +1,4 @@
-package com.example.crimpdeq
+package com.crimpdeq.app
 
 import io.flutter.embedding.android.FlutterActivity
 

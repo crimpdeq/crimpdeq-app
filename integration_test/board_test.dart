@@ -182,7 +182,8 @@ void main() {
       'the measurement to stop',
     );
 
-    // Benchmark: a pull over two simulated cycles, the second to 30 kg.
+    // Benchmark: simulated pulls, each stopped once released, until one
+    // reaches the higher peaks.
     await tester.pageBack();
     await tester.pumpAndSettle();
     await openPage('Benchmarks');
@@ -193,16 +194,27 @@ void main() {
 
     await select('Photon');
     await select('Right');
-    await tap(find.widgetWithText(FilledButton, 'Start Pull'));
-    await waitUntil(
-      () => container.read(benchmarkRecorderProvider).elapsedSeconds >= 17,
-      'two simulated pulls',
-    );
-    await tap(find.widgetWithText(FilledButton, 'Stop'));
-    final bestKg = container.read(benchmarkRecorderProvider).bestKg;
-    debugPrint('Best 5 s: $bestKg kg');
-    // Two pulls of the 12 to 30 kg cycle, held for 4 s each.
-    expect(bestKg, inInclusiveRange(15, 30));
+    bool recording() => container.read(benchmarkRecorderProvider).recording;
+    double? bestKg;
+    // The cycle of five peaks from 12 to 30 kg, held for 4 s each.
+    for (var pull = 1; (bestKg ?? 0) < 15; pull++) {
+      expect(pull, lessThanOrEqualTo(5), reason: 'a pull of 15 kg or more');
+      final start = find.widgetWithText(FilledButton, 'Start Pull');
+      await tap(
+        start.evaluate().isEmpty
+            ? find.widgetWithText(OutlinedButton, 'Pull Again')
+            : start,
+      );
+      await waitUntil(recording, 'the pull to start');
+      await waitUntil(
+        () => !recording(),
+        'the pull to stop once released',
+        timeout: const Duration(seconds: 20),
+      );
+      bestKg = container.read(benchmarkRecorderProvider).bestKg;
+      debugPrint('Best 5 s: $bestKg kg');
+    }
+    expect(bestKg, lessThanOrEqualTo(30));
     await tap(find.widgetWithText(FilledButton, 'Save Benchmark'));
     await tester.pumpAndSettle();
     await tap(find.text('Open Workout'));
@@ -263,9 +275,9 @@ void main() {
     await openPage('History');
     expect(find.text('Photon · Right hand'), findsOne);
 
-    // A disconnect mid-workout keeps the reps done.
+    // Disconnecting mid-workout ends it, keeping the reps done.
     await openPage('Workout');
-    await tap(find.widgetWithText(FilledButton, 'Start New Workout'));
+    await tap(find.widgetWithText(FilledButton, 'New Workout'));
     await tester.pumpAndSettle();
     await startWorkout(3);
     await waitUntil(
@@ -281,7 +293,10 @@ void main() {
       'the workout to end on the disconnect',
     );
     expect(workout().endedEarly, WorkoutEnd.disconnected);
-    expect(find.textContaining('disconnected after rep 1'), findsOne);
+    expect(
+      find.textContaining('disconnected the Crimpdeq after rep 1'),
+      findsOne,
+    );
     await discardWorkout();
 
     // And the device connects again.

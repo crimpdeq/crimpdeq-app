@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -11,20 +13,23 @@ import '../theme.dart';
 String _volts(int millivolts) => '${(millivolts / 1000).toStringAsFixed(2)} V';
 
 /// Status chip for the app bar: the connection state, or the device name and
-/// battery once connected. Tapping it opens the device details, which can
-/// disconnect: two taps, so a workout does not end by accident.
+/// battery once connected. Tapping it scans for a device, or opens the
+/// details of the connected one, which can disconnect: two taps, so a
+/// workout does not end by accident.
 class DeviceStatusChip extends StatelessWidget {
   const DeviceStatusChip({
     super.key,
     required this.connection,
     required this.deviceInfo,
     required this.compact,
+    required this.onScan,
     required this.onDisconnect,
   });
 
   final DeviceConnection connection;
   final DeviceInfo deviceInfo;
   final bool compact;
+  final VoidCallback onScan;
   final VoidCallback onDisconnect;
 
   @override
@@ -121,7 +126,9 @@ class DeviceStatusChip extends StatelessWidget {
       ),
     );
 
-    if (!hasDetails) return chip(null);
+    if (!hasDetails) {
+      return chip(connection.bluetoothReady && !busy ? onScan : null);
+    }
 
     final sampleRate = deviceInfo.sampleRate;
     return MenuAnchor(
@@ -221,6 +228,38 @@ class ConnectView extends StatelessWidget {
           constraints: const BoxConstraints(maxWidth: 560),
           child: const ConnectCard(),
         ),
+      ),
+    );
+  }
+}
+
+/// Scans with the devices found in a sheet, which closes once one connects,
+/// so the chip connects from any page, also one without the [ConnectCard].
+Future<void> showConnectSheet(BuildContext context, WidgetRef ref) {
+  unawaited(ref.read(progressorProvider.notifier).startScanning());
+  return showModalBottomSheet<void>(
+    context: context,
+    showDragHandle: true,
+    builder: (context) => const _ConnectSheet(),
+  );
+}
+
+class _ConnectSheet extends ConsumerWidget {
+  const _ConnectSheet();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    ref.listen(
+      progressorProvider.select((state) => state.connection.isConnected),
+      (_, connected) {
+        if (connected) Navigator.of(context).pop();
+      },
+    );
+    // As high as the devices found, scrolling past the sheet's height.
+    return const SafeArea(
+      child: SingleChildScrollView(
+        padding: EdgeInsets.fromLTRB(16, 0, 16, 16),
+        child: ConnectCard(),
       ),
     );
   }

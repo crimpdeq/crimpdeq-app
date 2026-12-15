@@ -5,7 +5,8 @@ A Flutter app for calibrating, testing and communicating with [Crimpdeq](https:/
 ## Features
 
 - Bluetooth Low Energy (BLE) device scanning and connection, reconnecting to the last device
-  at the start and on each scan until you disconnect it
+  at the start, on each scan, when the connection drops and when Bluetooth turns back on,
+  until you disconnect it
 - Calibration support, with a check of each point's calibration-fit residual against the device calibration
 - Selectable linear, quadratic or two-segment piecewise linear calibration, fitted by the firmware
   (see [Calibration models](#calibration-models)), with the calibrated range and readings outside
@@ -44,10 +45,13 @@ A Flutter app for calibrating, testing and communicating with [Crimpdeq](https:/
     rest between reps longer than the longest hold plus 5 s to change hands each way, so each hand
     still rests as planned. Each hand saves its own workout. A rep more than 3 s short of its
     target, such as a pull ended by accident, can be redone during the rest after it, so a
-    short first hold does not scale down the later targets. Stopping a workout saves or
-    discards the reps done, and results not saved yet are still there when the app reopens
-  - Benchmarks: 5-second-max pulls, with the same live graph, or held weights; each tool shows the
-    personal best of each hand, their progress over time and the history
+    short first hold does not scale down the later targets. A lost connection does not end a
+    workout or warm-up: its rests go on, and its holds count again once the Crimpdeq
+    reconnects. Stopping a workout saves or discards the reps done, if any was held, and
+    results not saved yet are still there when the app reopens
+  - Benchmarks: 5-second-max pulls, with the same live graph, which stop once released, or held
+    weights; each tool shows the personal best of each hand, their progress over time and the
+    history
   - History: workouts on each tool's force curve, and a log like Frez's: each workout with both
     hands together, its time, time under load, effort, workload (force × time held) and place in
     its month; each hand's force, holds and change since its previous workout of the same type;
@@ -61,7 +65,10 @@ A Flutter app for calibrating, testing and communicating with [Crimpdeq](https:/
 - Body weight, in the app bar menu: an optional log, one weight per day, stored on the device.
   Benchmarks and workout details show their force as a share of the latest body weight on or
   before their day, such as 64% BW
-- Settings, in the app bar menu: the theme (system, light or dark) and the hold threshold
+- Settings, in the app bar menu: the theme (system, light or dark), the hold threshold, and
+  your data: an export of the benchmarks, workouts, readiness checks and body weights as a
+  JSON file, through the share sheet or as a download, and its import, which adds what the
+  device does not have yet, such as on a new phone or in the web app
 - Device tools, in the app bar menu: calibration and measurements
 - Compatible with Tindeq Progressor API
 - Cross-platform support (Android, macOS, Windows, Linux, Web)
@@ -94,11 +101,13 @@ only the linear model. The BLE commands are documented in the firmware's
 
 The web app at [app.crimpdeq.com](https://app.crimpdeq.com) needs no installation. [GitHub Releases](https://github.com/crimpdeq/crimpdeq-app/releases) also include Android, Windows, Linux and macOS builds, so you don't need to build the app yourself.
 
-Android APKs up to v4.0.0 were each signed with a different throwaway key, so Android refuses
-to install one over another, reporting "App not installed as package conflicts with an
-existing package" or, on some phones, "package appears to be invalid". Later releases share
-one key and update each other. To move from v4.0.0 or older, uninstall Crimpdeq first, which
-deletes its benchmarks, workouts and settings, then install the new APK.
+Since v4.1.0 the app is `com.crimpdeq.app`, signed with one key, so each release installs over
+the previous one and keeps its data. Up to v4.0.0 it was `com.example.crimpdeq`, each APK
+signed with a different throwaway key, so v4.1.0 installs beside it with no data. v4.0.0 cannot
+export its data: re-enter each benchmark under Benchmarks, "Enter a held weight instead", with
+its weight held for 5 s, then uninstall v4.0.0. The desktop apps of v4.1.0 also start with no
+data. To move your data later, such as to another device, export it in Settings and import the
+file there.
 
 ## App Development
 This section is for app developers; you don't need it to use the app.
@@ -106,7 +115,7 @@ This section is for app developers; you don't need it to use the app.
 ### Prerequisites
 
 - Flutter SDK (3.50.3 or higher, as CI uses)
-- Dart SDK (3.13.0 or higher, bundled with Flutter)
+- Dart SDK (3.14.3 or higher, bundled with Flutter)
 - Android Studio or Xcode (for mobile development)
 - A physical device with Bluetooth capability
 
@@ -194,7 +203,8 @@ test/                  # Unit and widget tests
 - `flutter_blue_plus`: BLE communication and permission requests
 - `flutter_riverpod`: State management
 - `fl_chart`: Data visualization
-- `share_plus`: Exporting a live force recording as CSV
+- `share_plus`: Exporting a live force recording as CSV, and the training data
+- `file_selector`: Choosing the training data file to import
 - `path_provider`: Keeping the live force recordings on the device
 - `permission_handler`: Opening the app settings
 - `shared_preferences`: Storing the training benchmarks, workouts, readiness checks and body
@@ -233,6 +243,10 @@ Android installs an update only when it is signed with the key of the installed 
 released APK must be signed with the same release key. Losing the key means users have to
 uninstall the app to update it; keep a backup of the keystore and its passwords outside the
 repository.
+
+Android also installs an update only when its version code, the build number after `+` in
+`pubspec.yaml`, is not lower than the installed one: bump it with the version, as
+`major * 10000 + minor * 100 + patch`, such as `4.1.0+40100`.
 
 `android/app/build.gradle.kts` signs release builds with the key described in
 `android/key.properties` (ignored by Git):
@@ -273,7 +287,7 @@ Android build; the release workflow also checks the release key and that the ver
 matches the tag before it uploads the APK. To run it locally (needs Java and `ANDROID_HOME`):
 
 ```bash
-EXPECTED_CERT_SHA256=<sha256> EXPECTED_VERSION_NAME=4.0.1 \
+EXPECTED_CERT_SHA256=<sha256> EXPECTED_VERSION_NAME=4.1.0 \
   scripts/check-apk.sh build/app/outputs/flutter-apk/app-release.apk
 ```
 
@@ -302,7 +316,7 @@ To build and serve the web app locally:
 ```bash
 make install       # Install dependencies and generate code
 make dev           # Run in Chrome
-make serve-local   # Build into dist/ and serve it on http://localhost:8000
+make serve         # Build into dist/ and serve it on http://localhost:8000
 ```
 
 ## Troubleshooting

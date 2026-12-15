@@ -8,7 +8,7 @@
 PRODUCT_NAME = Crimpdeq
 
 // The application's bundle identifier
-PRODUCT_BUNDLE_IDENTIFIER = com.example.crimpdeq
+PRODUCT_BUNDLE_IDENTIFIER = com.crimpdeq.app
 
 // The copyright displayed in application information
-PRODUCT_COPYRIGHT = Copyright © 2025 com.example. All rights reserved.
+PRODUCT_COPYRIGHT = Copyright © 2025 Crimpdeq. All rights reserved.

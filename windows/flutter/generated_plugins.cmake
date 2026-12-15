@@ -4,6 +4,7 @@
 
 list(APPEND FLUTTER_PLUGIN_LIST
   audioplayers_windows
+  file_selector_windows
   flutter_blue_plus_winrt
   flutter_timezone
   permission_handler_windows

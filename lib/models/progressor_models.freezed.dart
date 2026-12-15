@@ -1702,7 +1702,10 @@ mixin _$DeviceConnection {
  BluetoothDevice? get device;/// Name the device was discovered with, set together with [device].
  String get deviceName; BluetoothCharacteristic? get writeCharacteristic; String get status; bool get isScanning; bool get isConnecting; bool get bluetoothReady;/// Scanning failed or Bluetooth is unauthorized; the fix is in the app
 /// settings (permissions) or the system settings (location services).
- bool get needsSettings; List<DiscoveredDevice> get discoveredDevices;
+ bool get needsSettings; List<DiscoveredDevice> get discoveredDevices;/// The connection dropped, or Bluetooth turned off, without the user
+/// disconnecting: the app looks for the device again, and a running
+/// workout or warm-up waits for it.
+ bool get lost;
 /// Create a copy of DeviceConnection
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -1714,20 +1717,20 @@ $DeviceConnectionCopyWith<DeviceConnection> get copyWith => _$DeviceConnectionCo
 @override
 bool operator ==(Object other) {
   final _this = this as DeviceConnection;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is DeviceConnection&&(identical(other.device, _this.device) || other.device == _this.device)&&(identical(other.deviceName, _this.deviceName) || other.deviceName == _this.deviceName)&&(identical(other.writeCharacteristic, _this.writeCharacteristic) || other.writeCharacteristic == _this.writeCharacteristic)&&(identical(other.status, _this.status) || other.status == _this.status)&&(identical(other.isScanning, _this.isScanning) || other.isScanning == _this.isScanning)&&(identical(other.isConnecting, _this.isConnecting) || other.isConnecting == _this.isConnecting)&&(identical(other.bluetoothReady, _this.bluetoothReady) || other.bluetoothReady == _this.bluetoothReady)&&(identical(other.needsSettings, _this.needsSettings) || other.needsSettings == _this.needsSettings)&&const DeepCollectionEquality().equals(other.discoveredDevices, _this.discoveredDevices));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is DeviceConnection&&(identical(other.device, _this.device) || other.device == _this.device)&&(identical(other.deviceName, _this.deviceName) || other.deviceName == _this.deviceName)&&(identical(other.writeCharacteristic, _this.writeCharacteristic) || other.writeCharacteristic == _this.writeCharacteristic)&&(identical(other.status, _this.status) || other.status == _this.status)&&(identical(other.isScanning, _this.isScanning) || other.isScanning == _this.isScanning)&&(identical(other.isConnecting, _this.isConnecting) || other.isConnecting == _this.isConnecting)&&(identical(other.bluetoothReady, _this.bluetoothReady) || other.bluetoothReady == _this.bluetoothReady)&&(identical(other.needsSettings, _this.needsSettings) || other.needsSettings == _this.needsSettings)&&const DeepCollectionEquality().equals(other.discoveredDevices, _this.discoveredDevices)&&(identical(other.lost, _this.lost) || other.lost == _this.lost));
 }
 
 
 @override
 int get hashCode {
   final _this = this as DeviceConnection;
-  return Object.hash(runtimeType,_this.device,_this.deviceName,_this.writeCharacteristic,_this.status,_this.isScanning,_this.isConnecting,_this.bluetoothReady,_this.needsSettings,const DeepCollectionEquality().hash(_this.discoveredDevices));
+  return Object.hash(runtimeType,_this.device,_this.deviceName,_this.writeCharacteristic,_this.status,_this.isScanning,_this.isConnecting,_this.bluetoothReady,_this.needsSettings,const DeepCollectionEquality().hash(_this.discoveredDevices),_this.lost);
 }
 
 @override
 String toString() {
   final _this = this as DeviceConnection;
-  return 'DeviceConnection(device: ${_this.device}, deviceName: ${_this.deviceName}, writeCharacteristic: ${_this.writeCharacteristic}, status: ${_this.status}, isScanning: ${_this.isScanning}, isConnecting: ${_this.isConnecting}, bluetoothReady: ${_this.bluetoothReady}, needsSettings: ${_this.needsSettings}, discoveredDevices: ${_this.discoveredDevices})';
+  return 'DeviceConnection(device: ${_this.device}, deviceName: ${_this.deviceName}, writeCharacteristic: ${_this.writeCharacteristic}, status: ${_this.status}, isScanning: ${_this.isScanning}, isConnecting: ${_this.isConnecting}, bluetoothReady: ${_this.bluetoothReady}, needsSettings: ${_this.needsSettings}, discoveredDevices: ${_this.discoveredDevices}, lost: ${_this.lost})';
 }
 
 
@@ -1738,7 +1741,7 @@ abstract mixin class $DeviceConnectionCopyWith<$Res>  {
   factory $DeviceConnectionCopyWith(DeviceConnection value, $Res Function(DeviceConnection) _then) = _$DeviceConnectionCopyWithImpl;
 @useResult
 $Res call({
- BluetoothDevice? device, String deviceName, BluetoothCharacteristic? writeCharacteristic, String status, bool isScanning, bool isConnecting, bool bluetoothReady, bool needsSettings, List<DiscoveredDevice> discoveredDevices
+ BluetoothDevice? device, String deviceName, BluetoothCharacteristic? writeCharacteristic, String status, bool isScanning, bool isConnecting, bool bluetoothReady, bool needsSettings, List<DiscoveredDevice> discoveredDevices, bool lost
 });
 
 
@@ -1755,7 +1758,7 @@ class _$DeviceConnectionCopyWithImpl<$Res>
 
 /// Create a copy of DeviceConnection
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? device = freezed,Object? deviceName = null,Object? writeCharacteristic = freezed,Object? status = null,Object? isScanning = null,Object? isConnecting = null,Object? bluetoothReady = null,Object? needsSettings = null,Object? discoveredDevices = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? device = freezed,Object? deviceName = null,Object? writeCharacteristic = freezed,Object? status = null,Object? isScanning = null,Object? isConnecting = null,Object? bluetoothReady = null,Object? needsSettings = null,Object? discoveredDevices = null,Object? lost = null,}) {
   return _then(DeviceConnection(
 device: freezed == device ? _self.device : device // ignore: cast_nullable_to_non_nullable
 as BluetoothDevice?,deviceName: null == deviceName ? _self.deviceName : deviceName // ignore: cast_nullable_to_non_nullable
@@ -1766,7 +1769,8 @@ as bool,isConnecting: null == isConnecting ? _self.isConnecting : isConnecting /
 as bool,bluetoothReady: null == bluetoothReady ? _self.bluetoothReady : bluetoothReady // ignore: cast_nullable_to_non_nullable
 as bool,needsSettings: null == needsSettings ? _self.needsSettings : needsSettings // ignore: cast_nullable_to_non_nullable
 as bool,discoveredDevices: null == discoveredDevices ? _self.discoveredDevices : discoveredDevices // ignore: cast_nullable_to_non_nullable
-as List<DiscoveredDevice>,
+as List<DiscoveredDevice>,lost: null == lost ? _self.lost : lost // ignore: cast_nullable_to_non_nullable
+as bool,
   ));
 }
 
@@ -1848,10 +1852,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( BluetoothDevice? device,  String deviceName,  BluetoothCharacteristic? writeCharacteristic,  String status,  bool isScanning,  bool isConnecting,  bool bluetoothReady,  bool needsSettings,  List<DiscoveredDevice> discoveredDevices)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( BluetoothDevice? device,  String deviceName,  BluetoothCharacteristic? writeCharacteristic,  String status,  bool isScanning,  bool isConnecting,  bool bluetoothReady,  bool needsSettings,  List<DiscoveredDevice> discoveredDevices,  bool lost)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _DeviceConnection() when $default != null:
-return $default(_that.device,_that.deviceName,_that.writeCharacteristic,_that.status,_that.isScanning,_that.isConnecting,_that.bluetoothReady,_that.needsSettings,_that.discoveredDevices);case _:
+return $default(_that.device,_that.deviceName,_that.writeCharacteristic,_that.status,_that.isScanning,_that.isConnecting,_that.bluetoothReady,_that.needsSettings,_that.discoveredDevices,_that.lost);case _:
   return orElse();
 
 }
@@ -1869,10 +1873,10 @@ return $default(_that.device,_that.deviceName,_that.writeCharacteristic,_that.st
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( BluetoothDevice? device,  String deviceName,  BluetoothCharacteristic? writeCharacteristic,  String status,  bool isScanning,  bool isConnecting,  bool bluetoothReady,  bool needsSettings,  List<DiscoveredDevice> discoveredDevices)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( BluetoothDevice? device,  String deviceName,  BluetoothCharacteristic? writeCharacteristic,  String status,  bool isScanning,  bool isConnecting,  bool bluetoothReady,  bool needsSettings,  List<DiscoveredDevice> discoveredDevices,  bool lost)  $default,) {final _that = this;
 switch (_that) {
 case _DeviceConnection():
-return $default(_that.device,_that.deviceName,_that.writeCharacteristic,_that.status,_that.isScanning,_that.isConnecting,_that.bluetoothReady,_that.needsSettings,_that.discoveredDevices);}
+return $default(_that.device,_that.deviceName,_that.writeCharacteristic,_that.status,_that.isScanning,_that.isConnecting,_that.bluetoothReady,_that.needsSettings,_that.discoveredDevices,_that.lost);}
 }
 /// A variant of `when` that fallback to returning `null`
 ///
@@ -1886,10 +1890,10 @@ return $default(_that.device,_that.deviceName,_that.writeCharacteristic,_that.st
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( BluetoothDevice? device,  String deviceName,  BluetoothCharacteristic? writeCharacteristic,  String status,  bool isScanning,  bool isConnecting,  bool bluetoothReady,  bool needsSettings,  List<DiscoveredDevice> discoveredDevices)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( BluetoothDevice? device,  String deviceName,  BluetoothCharacteristic? writeCharacteristic,  String status,  bool isScanning,  bool isConnecting,  bool bluetoothReady,  bool needsSettings,  List<DiscoveredDevice> discoveredDevices,  bool lost)?  $default,) {final _that = this;
 switch (_that) {
 case _DeviceConnection() when $default != null:
-return $default(_that.device,_that.deviceName,_that.writeCharacteristic,_that.status,_that.isScanning,_that.isConnecting,_that.bluetoothReady,_that.needsSettings,_that.discoveredDevices);case _:
+return $default(_that.device,_that.deviceName,_that.writeCharacteristic,_that.status,_that.isScanning,_that.isConnecting,_that.bluetoothReady,_that.needsSettings,_that.discoveredDevices,_that.lost);case _:
   return null;
 
 }
@@ -1901,7 +1905,7 @@ return $default(_that.device,_that.deviceName,_that.writeCharacteristic,_that.st
 
 
 class _DeviceConnection extends DeviceConnection {
-  const _DeviceConnection({this.device, this.deviceName = '', this.writeCharacteristic, this.status = 'Initializing Bluetooth...', this.isScanning = false, this.isConnecting = false, this.bluetoothReady = false, this.needsSettings = false,  List<DiscoveredDevice> discoveredDevices = const []}): _discoveredDevices = discoveredDevices,super._();
+  const _DeviceConnection({this.device, this.deviceName = '', this.writeCharacteristic, this.status = 'Initializing Bluetooth...', this.isScanning = false, this.isConnecting = false, this.bluetoothReady = false, this.needsSettings = false,  List<DiscoveredDevice> discoveredDevices = const [], this.lost = false}): _discoveredDevices = discoveredDevices,super._();
   
 
 @override final  BluetoothDevice? device;
@@ -1922,6 +1926,10 @@ class _DeviceConnection extends DeviceConnection {
   return EqualUnmodifiableListView(_discoveredDevices);
 }
 
+/// The connection dropped, or Bluetooth turned off, without the user
+/// disconnecting: the app looks for the device again, and a running
+/// workout or warm-up waits for it.
+@override@JsonKey() final  bool lost;
 
 /// Create a copy of DeviceConnection
 /// with the given fields replaced by the non-null parameter values.
@@ -1933,18 +1941,18 @@ _$DeviceConnectionCopyWith<_DeviceConnection> get copyWith => __$DeviceConnectio
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _DeviceConnection&&(identical(other.device, device) || other.device == device)&&(identical(other.deviceName, deviceName) || other.deviceName == deviceName)&&(identical(other.writeCharacteristic, writeCharacteristic) || other.writeCharacteristic == writeCharacteristic)&&(identical(other.status, status) || other.status == status)&&(identical(other.isScanning, isScanning) || other.isScanning == isScanning)&&(identical(other.isConnecting, isConnecting) || other.isConnecting == isConnecting)&&(identical(other.bluetoothReady, bluetoothReady) || other.bluetoothReady == bluetoothReady)&&(identical(other.needsSettings, needsSettings) || other.needsSettings == needsSettings)&&const DeepCollectionEquality().equals(other.discoveredDevices, _discoveredDevices));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _DeviceConnection&&(identical(other.device, device) || other.device == device)&&(identical(other.deviceName, deviceName) || other.deviceName == deviceName)&&(identical(other.writeCharacteristic, writeCharacteristic) || other.writeCharacteristic == writeCharacteristic)&&(identical(other.status, status) || other.status == status)&&(identical(other.isScanning, isScanning) || other.isScanning == isScanning)&&(identical(other.isConnecting, isConnecting) || other.isConnecting == isConnecting)&&(identical(other.bluetoothReady, bluetoothReady) || other.bluetoothReady == bluetoothReady)&&(identical(other.needsSettings, needsSettings) || other.needsSettings == needsSettings)&&const DeepCollectionEquality().equals(other.discoveredDevices, _discoveredDevices)&&(identical(other.lost, lost) || other.lost == lost));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,device,deviceName,writeCharacteristic,status,isScanning,isConnecting,bluetoothReady,needsSettings,const DeepCollectionEquality().hash(_discoveredDevices));
+    return Object.hash(runtimeType,device,deviceName,writeCharacteristic,status,isScanning,isConnecting,bluetoothReady,needsSettings,const DeepCollectionEquality().hash(_discoveredDevices),lost);
 }
 
 @override
 String toString() {
-    return 'DeviceConnection(device: $device, deviceName: $deviceName, writeCharacteristic: $writeCharacteristic, status: $status, isScanning: $isScanning, isConnecting: $isConnecting, bluetoothReady: $bluetoothReady, needsSettings: $needsSettings, discoveredDevices: $discoveredDevices)';
+    return 'DeviceConnection(device: $device, deviceName: $deviceName, writeCharacteristic: $writeCharacteristic, status: $status, isScanning: $isScanning, isConnecting: $isConnecting, bluetoothReady: $bluetoothReady, needsSettings: $needsSettings, discoveredDevices: $discoveredDevices, lost: $lost)';
 }
 
 
@@ -1955,7 +1963,7 @@ abstract mixin class _$DeviceConnectionCopyWith<$Res> implements $DeviceConnecti
   factory _$DeviceConnectionCopyWith(_DeviceConnection value, $Res Function(_DeviceConnection) _then) = __$DeviceConnectionCopyWithImpl;
 @override @useResult
 $Res call({
- BluetoothDevice? device, String deviceName, BluetoothCharacteristic? writeCharacteristic, String status, bool isScanning, bool isConnecting, bool bluetoothReady, bool needsSettings, List<DiscoveredDevice> discoveredDevices
+ BluetoothDevice? device, String deviceName, BluetoothCharacteristic? writeCharacteristic, String status, bool isScanning, bool isConnecting, bool bluetoothReady, bool needsSettings, List<DiscoveredDevice> discoveredDevices, bool lost
 });
 
 
@@ -1972,7 +1980,7 @@ class __$DeviceConnectionCopyWithImpl<$Res>
 
 /// Create a copy of DeviceConnection
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? device = freezed,Object? deviceName = null,Object? writeCharacteristic = freezed,Object? status = null,Object? isScanning = null,Object? isConnecting = null,Object? bluetoothReady = null,Object? needsSettings = null,Object? discoveredDevices = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? device = freezed,Object? deviceName = null,Object? writeCharacteristic = freezed,Object? status = null,Object? isScanning = null,Object? isConnecting = null,Object? bluetoothReady = null,Object? needsSettings = null,Object? discoveredDevices = null,Object? lost = null,}) {
   return _then(_DeviceConnection(
 device: freezed == device ? _self.device : device // ignore: cast_nullable_to_non_nullable
 as BluetoothDevice?,deviceName: null == deviceName ? _self.deviceName : deviceName // ignore: cast_nullable_to_non_nullable
@@ -1983,7 +1991,8 @@ as bool,isConnecting: null == isConnecting ? _self.isConnecting : isConnecting /
 as bool,bluetoothReady: null == bluetoothReady ? _self.bluetoothReady : bluetoothReady // ignore: cast_nullable_to_non_nullable
 as bool,needsSettings: null == needsSettings ? _self.needsSettings : needsSettings // ignore: cast_nullable_to_non_nullable
 as bool,discoveredDevices: null == discoveredDevices ? _self._discoveredDevices : discoveredDevices // ignore: cast_nullable_to_non_nullable
-as List<DiscoveredDevice>,
+as List<DiscoveredDevice>,lost: null == lost ? _self.lost : lost // ignore: cast_nullable_to_non_nullable
+as bool,
   ));
 }
 

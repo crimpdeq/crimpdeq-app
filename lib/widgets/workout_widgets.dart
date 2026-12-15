@@ -695,6 +695,7 @@ class _WorkoutTimer extends ConsumerWidget {
       progressorProvider.select((state) => state.measurement.currentKg),
     );
     final thresholdKg = watchHoldThreshold(ref);
+    final isConnected = watchConnected(ref);
     final notifier = ref.read(workoutProvider.notifier);
     final plan = workout.plan;
     final targets = workout.targetsOf(workout.current.plan);
@@ -842,7 +843,7 @@ class _WorkoutTimer extends ConsumerWidget {
             const SizedBox(height: 16),
             instruction,
             const SizedBox(height: 12),
-            Expanded(child: graph),
+            Expanded(child: isConnected ? graph : const LostConnection()),
             ?warning,
             const SizedBox(height: 16),
             RepBars(
@@ -893,6 +894,7 @@ class _WorkoutTimer extends ConsumerWidget {
                       context,
                       notifier,
                       workout.actualSeconds.length,
+                      held: workout.anyRepHeld,
                     ),
                     icon: const Icon(Icons.stop),
                     label: const Text('Stop'),
@@ -917,15 +919,16 @@ class _WorkoutTimer extends ConsumerWidget {
   Future<void> _confirmStop(
     BuildContext context,
     WorkoutNotifier notifier,
-    int repsDone,
-  ) async {
+    int repsDone, {
+    required bool held,
+  }) async {
     final stop = await showDialog<_Stop>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Stop the workout?'),
         content: Text(
-          repsDone == 0
-              ? 'No rep is done yet, so there is nothing to save.'
+          !held
+              ? 'No rep is held yet, so there is nothing to save.'
               : 'Save the $repsDone rep${repsDone == 1 ? '' : 's'} done, or '
                     'discard the workout.',
         ),
@@ -936,9 +939,9 @@ class _WorkoutTimer extends ConsumerWidget {
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, _Stop.discard),
-            child: Text(repsDone == 0 ? 'Stop' : 'Discard'),
+            child: Text(held ? 'Discard' : 'Stop'),
           ),
-          if (repsDone > 0)
+          if (held)
             TextButton(
               onPressed: () => Navigator.pop(context, _Stop.keep),
               child: const Text('Save Reps'),
@@ -1010,6 +1013,7 @@ class _WorkoutResultsState extends ConsumerState<_WorkoutResults> {
     final workout = ref.watch(workoutProvider);
     final notifier = ref.read(workoutProvider.notifier);
     final reps = workout.actualSeconds.length;
+    final held = workout.anyRepHeld;
 
     return TitledCard(
       title: switch (workout.endedEarly) {
@@ -1023,11 +1027,11 @@ class _WorkoutResultsState extends ConsumerState<_WorkoutResults> {
           if (workout.endedEarly case final end?) ...[
             Text(
               '${switch (end) {
-                WorkoutEnd.disconnected => 'The Crimpdeq disconnected',
+                WorkoutEnd.disconnected => 'You disconnected the Crimpdeq',
                 WorkoutEnd.measurementFailed => 'The Crimpdeq stopped measuring',
                 WorkoutEnd.stopped => 'You stopped',
-              }} after rep $reps of ${workout.schedule.length}. You can '
-              'still save the reps done.',
+              }} after rep $reps of ${workout.schedule.length}.'
+              '${held ? ' You can still save the reps done.' : ''}',
               style: end == WorkoutEnd.stopped
                   ? textTheme.bodyMedium
                   : textTheme.bodyMedium?.copyWith(
@@ -1046,6 +1050,13 @@ class _WorkoutResultsState extends ConsumerState<_WorkoutResults> {
                 meanForceKg: workout.meanForceKgOf(index),
               ),
             ],
+          if (!held) ...[
+            const SizedBox(height: 8),
+            Text(
+              'No rep was held, so there is nothing to save.',
+              style: textTheme.bodyMedium,
+            ),
+          ],
           const SizedBox(height: 16),
           Text(switch (_exertion) {
             final exertion? =>
@@ -1100,12 +1111,20 @@ class _WorkoutResultsState extends ConsumerState<_WorkoutResults> {
                 Expanded(
                   child: FilledButton(
                     onPressed: notifier.reset,
-                    child: const Text('Start New Workout'),
+                    child: const Text('New Workout'),
                   ),
                 ),
               ],
             ),
-          ] else
+          ] else ...[
+            if (held && _exertion == null) ...[
+              Text(
+                'Rate the effort to save.',
+                style: textTheme.bodySmall,
+                textAlign: TextAlign.end,
+              ),
+              const SizedBox(height: 8),
+            ],
             Row(
               children: [
                 Expanded(
@@ -1119,11 +1138,11 @@ class _WorkoutResultsState extends ConsumerState<_WorkoutResults> {
                   flex: 2,
                   child: FilledButton.icon(
                     onPressed: switch (_exertion) {
-                      final exertion? => () => notifier.save(
+                      final exertion? when held => () => notifier.save(
                         perceivedExertion: exertion,
                         notes: _notes.text.trim(),
                       ),
-                      null => null,
+                      _ => null,
                     },
                     icon: const Icon(Icons.save_alt),
                     label: const Text('Save Results'),
@@ -1134,6 +1153,7 @@ class _WorkoutResultsState extends ConsumerState<_WorkoutResults> {
                 ),
               ],
             ),
+          ],
         ],
       ),
     );

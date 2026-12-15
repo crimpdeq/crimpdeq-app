@@ -13,6 +13,7 @@ import 'package:crimpdeq/providers/training_provider.dart';
 import 'package:crimpdeq/providers/warmup_provider.dart';
 import 'package:crimpdeq/screens/crimpdeq_screen.dart';
 import 'package:crimpdeq/theme.dart';
+import 'package:crimpdeq/widgets/connection_widgets.dart';
 import 'package:crimpdeq/widgets/training_charts.dart';
 import 'package:fl_chart/fl_chart.dart';
 
@@ -75,6 +76,9 @@ class _FakeProgressor extends ProgressorNotifier {
 
   @override
   Future<void> disconnect() async => calls.add('disconnect');
+
+  @override
+  Future<void> startScanning() async => calls.add('scan');
 }
 
 /// A finished benchmark pull, or one still recording.
@@ -1868,6 +1872,10 @@ void main() {
   );
 
   testWidgets('keeps the whole screen for a running workout', (tester) async {
+    // A phone, whose screen the timer fits.
+    tester.view.physicalSize = const Size(1080, 2340);
+    tester.view.devicePixelRatio = 3.0;
+    addTearDown(tester.view.reset);
     final fake = await _pumpScreen(
       tester,
       ProgressorState(
@@ -1907,6 +1915,124 @@ void main() {
     await tester.tap(find.text('Tare'));
     await tester.pump();
     expect(fake.calls, ['tare']);
+  });
+
+  testWidgets('waits for a lost Crimpdeq above the gesture bar', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1080, 2340);
+    tester.view.devicePixelRatio = 3.0;
+    tester.view.padding = const FakeViewPadding(bottom: 144);
+    addTearDown(tester.view.reset);
+    final fake = await _pumpScreen(
+      tester,
+      const ProgressorState(
+        connection: DeviceConnection(
+          bluetoothReady: true,
+          lost: true,
+          status: 'Device disconnected',
+        ),
+      ),
+      deviceTools: false,
+      overrides: [
+        workoutProvider.overrideWith(
+          () => _FixedWorkout(
+            WorkoutState(
+              plans: [strength],
+              phase: WorkoutPhase.hold,
+              actualSeconds: const [101],
+            ),
+          ),
+        ),
+      ],
+    );
+
+    // The workout goes on, with the reconnection in place of the graph.
+    expect(find.text('HOLD'), findsOneWidget);
+    expect(find.byType(LiveForceGraph), findsNothing);
+    expect(find.textContaining('holds count again once it'), findsOne);
+    await tester.tap(find.widgetWithText(FilledButton, 'Scan'));
+    expect(fake.calls, ['scan']);
+
+    // Its controls stay above the gesture bar, 48 logical pixels high.
+    final screenHeight = tester.view.physicalSize.height / 3;
+    expect(
+      tester.getBottomLeft(find.text('Skip Rep')).dy,
+      lessThan(screenHeight - 48),
+    );
+
+    // So does the chip, which lists the devices found on any page.
+    await tester.tap(find.text('Not connected'));
+    await tester.pumpAndSettle();
+    expect(fake.calls, ['scan', 'scan']);
+    expect(find.byType(ConnectCard), findsNWidgets(2));
+  });
+
+  testWidgets('saves no workout without a rep held, and asks the effort', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1080, 2340);
+    tester.view.devicePixelRatio = 3.0;
+    addTearDown(tester.view.reset);
+    final workout = _FixedWorkout(
+      WorkoutState(
+        plans: [strength],
+        phase: WorkoutPhase.done,
+        actualSeconds: const [0],
+        repForcesKg: const [null],
+        endedEarly: WorkoutEnd.stopped,
+        startedAt: DateTime(2026, 12, 15, 10),
+        endedAt: DateTime(2026, 12, 15, 10, 5),
+      ),
+    );
+    await _pumpScreen(
+      tester,
+      ProgressorState(connection: _connected),
+      deviceTools: false,
+      overrides: [workoutProvider.overrideWith(() => workout)],
+    );
+    FilledButton save() => tester.widget<FilledButton>(
+      find.widgetWithText(FilledButton, 'Save Results'),
+    );
+
+    expect(find.text('You stopped after rep 1 of 5.'), findsOne);
+    expect(
+      find.text('No rep was held, so there is nothing to save.'),
+      findsOne,
+    );
+    expect(find.text('Rate the effort to save.'), findsNothing);
+    expect(save().onPressed, isNull);
+
+    workout.set(
+      workout.state.copyWith(actualSeconds: const [40], repForcesKg: [12]),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('You can still save the reps done.'), findsOne);
+    expect(find.text('Rate the effort to save.'), findsOne);
+    expect(save().onPressed, isNull);
+  });
+
+  testWidgets('keeps a reading below zero in the force graph', (tester) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          progressorProvider.overrideWith(
+            () => _FakeProgressor(const ProgressorState()),
+          ),
+        ],
+        child: MaterialApp(
+          home: Scaffold(
+            body: LiveForceGraph(
+              trace: [for (var i = 0; i < 20; i++) FlSpot(i / 10, -0.2)],
+              currentKg: -0.2,
+            ),
+          ),
+        ),
+      ),
+    );
+    final data = tester.widget<LineChart>(find.byType(LineChart)).data;
+    expect(data.minY, lessThan(-0.2));
+    expect(find.text('0 kg'), findsOne);
   });
 
   for (final (held, notice) in [
@@ -2612,6 +2738,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.widget<Slider>(find.byType(Slider)).onChanged, isNull);
     expect(find.text('Stop the workout or warm-up to change it.'), findsOne);
+    // Nor does an import change the log it saves into, though an export can.
+    OutlinedButton button(String label) => tester.widget<OutlinedButton>(
+      find.widgetWithText(OutlinedButton, label),
+    );
+    await tester.scrollUntilVisible(find.text('Import'), 200);
+    expect(find.text('Your data'), findsOne);
+    expect(button('Import').onPressed, isNull);
+    expect(button('Export').onPressed, isNotNull);
   });
 
   testWidgets('stores the theme and threshold in the settings', (tester) async {

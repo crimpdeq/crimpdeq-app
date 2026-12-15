@@ -274,6 +274,7 @@ class _WarmupTimer extends ConsumerWidget {
       progressorProvider.select((state) => state.measurement.currentKg),
     );
     final thresholdKg = watchHoldThreshold(ref);
+    final isConnected = watchConnected(ref);
     final notifier = ref.read(warmupProvider.notifier);
     final step = warmup.current;
     final forceKg = step.forceKg;
@@ -398,7 +399,7 @@ class _WarmupTimer extends ConsumerWidget {
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 12),
-            Expanded(child: graph),
+            Expanded(child: isConnected ? graph : const LostConnection()),
             if (warning != null)
               Text(
                 warning,
@@ -484,7 +485,7 @@ class _WarmupResults extends ConsumerWidget {
           if (warmup.endedEarly case final end?) ...[
             Text(
               '${switch (end) {
-                WorkoutEnd.disconnected => 'The Crimpdeq disconnected',
+                WorkoutEnd.disconnected => 'You disconnected the Crimpdeq',
                 WorkoutEnd.measurementFailed => 'The Crimpdeq stopped measuring',
                 WorkoutEnd.stopped => 'You stopped',
               }} after ${warmup.bestKg.length} of ${warmup.steps.length} '
