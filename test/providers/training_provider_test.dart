@@ -648,6 +648,34 @@ void main() {
     expect(live().peak, const FlSpot(0, 15));
   });
 
+  testWidgets('measures again when the measurement stops mid-recording', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final container = _measuring();
+    addTearDown(container.dispose);
+    final device =
+        container.read(progressorProvider.notifier) as _MeasuringProgressor;
+    final recorder = container.read(liveRecorderProvider.notifier);
+    device.link();
+
+    await recorder.start();
+    // Like a start that gave way to the recording, which stops the device.
+    device.setMeasuring(false);
+    await tester.pump();
+    expect(device.starts, 1);
+    expect(container.read(liveRecorderProvider).recording, isTrue);
+    expect(device.state.measurement.isMeasuring, isTrue);
+
+    // A restart that fails finishes the recording instead of retrying.
+    device.failStarts = true;
+    device.setMeasuring(false);
+    await tester.pump();
+    await tester.pump();
+    expect(device.starts, 2);
+    expect(container.read(liveRecorderProvider).recording, isFalse);
+  });
+
   test('exports the samples as CSV in seconds and kg', () {
     expect(
       forceCsv(const [

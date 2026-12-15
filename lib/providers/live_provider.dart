@@ -53,6 +53,8 @@ class LiveRecorder extends Notifier<LiveRecording> {
   // Recording starts after the measurement does: a second tap meanwhile
   // would subscribe twice.
   bool _starting = false;
+  // A failed restart sets the measurement off again, which would restart it.
+  bool _restarting = false;
 
   @override
   LiveRecording build() {
@@ -68,18 +70,41 @@ class LiveRecorder extends Notifier<LiveRecording> {
     });
     ref.listen(
       progressorProvider.select(
-        (state) =>
-            state.connection.isConnected && state.measurement.isMeasuring,
+        (state) => (
+          isConnected: state.connection.isConnected,
+          isMeasuring: state.measurement.isMeasuring,
+        ),
       ),
-      (_, measuring) {
-        // Its screen reaches no measurement controls, so the measurement
-        // ended with the connection or a failed restart after a tare.
-        if (!state.recording || measuring) return;
-        _startedMeasurement = false;
-        finish();
+      (_, device) {
+        if (!state.recording) return;
+        if (!device.isConnected) {
+          // The measurement ended with the connection.
+          _startedMeasurement = false;
+          finish();
+        } else if (!device.isMeasuring) {
+          // Stopped by a start that gave way to this recording, which
+          // measures again, as startSession expects.
+          _restartMeasurement();
+        }
       },
     );
     return _noRecording;
+  }
+
+  /// Finishes the recording when the measurement does not start again,
+  /// instead of retrying on every failure.
+  Future<void> _restartMeasurement() async {
+    if (_restarting) return;
+    _restarting = true;
+    _startedMeasurement = true;
+    await ref.read(progressorProvider.notifier).startMeasurement();
+    _restarting = false;
+    if (!state.recording ||
+        ref.read(progressorProvider).measurement.isMeasuring) {
+      return;
+    }
+    _startedMeasurement = false;
+    await finish();
   }
 
   /// Starts a new recording, replacing the previous one.
