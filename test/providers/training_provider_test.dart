@@ -1,13 +1,16 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:crimpdeq/analysis/opengrips_curve.dart';
 import 'package:crimpdeq/analysis/warmup.dart';
+import 'package:crimpdeq/models/live_models.dart';
 import 'package:crimpdeq/models/progressor_models.dart';
 import 'package:crimpdeq/models/training_models.dart';
 import 'package:crimpdeq/protocol/progressor_protocol.dart';
 import 'package:crimpdeq/providers/live_provider.dart';
 import 'package:crimpdeq/providers/progressor_provider.dart';
+import 'package:crimpdeq/providers/recordings_provider.dart';
 import 'package:crimpdeq/providers/schedule_provider.dart';
 import 'package:crimpdeq/providers/training_provider.dart';
 import 'package:crimpdeq/providers/warmup_provider.dart';
@@ -103,13 +106,16 @@ class _FailingNotifications extends FakeNotifications {
       throw PlatformException(code: 'unavailable');
 }
 
-/// Kept alive like the screen keeps the device state.
+/// Kept alive like the screen keeps the device state. Live recordings are
+/// kept in [recordings], or not at all, as on the web.
 ProviderContainer _measuring({
   _Feedback? feedback,
   FakeNotifications? notifications,
+  Directory? recordings,
 }) => ProviderContainer(
   overrides: [
     progressorProvider.overrideWith(_MeasuringProgressor.new),
+    recordingsDirectoryProvider.overrideWith((ref) async => recordings),
     workoutFeedbackProvider.overrideWithValue(feedback ?? _Feedback()),
     trainingNotificationsProvider.overrideWithValue(
       notifications ?? FakeNotifications(),
@@ -593,7 +599,7 @@ void main() {
     expect(recording.trace.last.y, 25);
   });
 
-  testWidgets('records the live force, its max and every sample', (
+  testWidgets('records the live force, its max, attempts and every sample', (
     tester,
   ) async {
     SharedPreferences.setMockInitialValues({});
@@ -603,7 +609,8 @@ void main() {
     final device =
         container.read(progressorProvider.notifier) as _MeasuringProgressor;
     final recorder = container.read(liveRecorderProvider.notifier);
-    LiveRecording live() => container.read(liveRecorderProvider);
+    LiveState live() => container.read(liveRecorderProvider);
+    LiveRecording current() => live().current!;
 
     device
       ..link()
@@ -613,31 +620,51 @@ void main() {
     await starting;
     expect(live().recording, isTrue);
     expect(live().starting, isFalse);
+    expect(current().thresholdKg, 2);
     expect(device.starts, 1);
     // Timed from the first sample.
     device.samples.add([..._pull(10, 1, 500), ..._pull(30, 1, 1500)]);
     await tester.pump();
-    expect(live().peak, const FlSpot(1, 30));
+    expect(current().peak, const FlSpot(1, 30));
+    expect(current().attempt?.peakKg, 30);
 
     recorder.resetPeak();
-    expect(live().peak, isNull);
-    // A tare moves the timeline back: the recording continues.
+    expect(current().peak, isNull);
+    // A tare moves the timeline back: the recording and the pull continue.
     device.samples.add(_pull(20, 1, 0));
     await tester.pump();
-    expect(live().peak, const FlSpot(1.9, 20));
-    expect(live().samples, isEmpty);
+    expect(current().peak, const FlSpot(1.9, 20));
+    // Released for a second, the pull is an attempt.
+    device.samples.add(_pull(0, 1.5, 1000));
+    await tester.pump();
+    expect(current().attempt, isNull);
+    expect(current().attempts, [
+      (startSeconds: 0.0, seconds: 2.8, peakKg: 30.0),
+    ]);
+    device.samples.add(_pull(25, 0.5, 2500));
+    await tester.pump();
+    expect(current().attempt, (startSeconds: 4.4, seconds: 0.4, peakKg: 25.0));
+    expect(current().samples, isEmpty);
 
     await recorder.finish();
-    device.samples.add(_pull(40, 1, 1000));
+    device.samples.add(_pull(40, 1, 3000));
     await tester.pump();
-    final finished = live();
-    expect(finished.recording, isFalse);
+    final finished = current();
+    expect(live().recording, isFalse);
     expect(device.state.measurement.isMeasuring, isFalse);
-    expect(finished.samples, hasLength(30));
+    expect(finished.samples, hasLength(50));
     expect(finished.samples.first.timestampUs, 0);
-    expect(finished.samples.last.timestampSec, closeTo(2.8, 1e-9));
+    expect(finished.samples.last.timestampSec, closeTo(4.8, 1e-9));
     expect(finished.trace.first.x, 0);
-    expect(finished.trace.last.x, closeTo(2.8, 1e-9));
+    expect(finished.trace.last.x, closeTo(4.8, 1e-9));
+    expect(finished.peak, const FlSpot(4.4, 25));
+    // The finish ends the attempt still pulling.
+    expect(finished.attempt, isNull);
+    expect(finished.attempts.last.peakKg, 25);
+    expect(finished.attempts, hasLength(2));
+    // Not saved without a place to keep it, as on the web.
+    expect(finished.id, isNull);
+    expect(live().saveError, isNull);
     expect(feedback.events, ['screen true', 'screen false']);
 
     // A disconnect finishes the recording with the samples so far.
@@ -647,8 +674,99 @@ void main() {
     device.drop();
     await tester.pump();
     expect(live().recording, isFalse);
-    expect(live().samples, hasLength(5));
-    expect(live().peak, const FlSpot(0, 15));
+    expect(current().samples, hasLength(5));
+    expect(current().peak, const FlSpot(0, 15));
+  });
+
+  testWidgets('publishes a live recording with each point, not each batch', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final container = _measuring();
+    addTearDown(container.dispose);
+    final device =
+        container.read(progressorProvider.notifier) as _MeasuringProgressor;
+    device.link();
+    await container.read(liveRecorderProvider.notifier).start();
+    var published = 0;
+    container.listen(liveRecorderProvider, (_, _) => published++);
+
+    // A batch every 10 ms: a point, then none until 0.1 s later.
+    for (var ms = 0; ms <= 100; ms += 10) {
+      device.samples.add([
+        WeightMeasurement(weightKg: 5, timestampUs: ms * 1000),
+      ]);
+      await tester.pump();
+    }
+    expect(published, 2);
+    expect(container.read(liveRecorderProvider).current!.trace, hasLength(2));
+  });
+
+  test('keeps finished live recordings to open and delete', () async {
+    SharedPreferences.setMockInitialValues({});
+    final directory = Directory.systemTemp.createTempSync('crimpdeq_test');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final container = _measuring(recordings: directory);
+    addTearDown(container.dispose);
+    final device =
+        container.read(progressorProvider.notifier) as _MeasuringProgressor;
+    final recorder = container.read(liveRecorderProvider.notifier);
+    device.link();
+
+    await recorder.start();
+    device.samples.add([
+      ..._pull(1, 0.5, 0),
+      ..._pull(12, 1.5, 500),
+      ..._pull(1, 1.5, 2000),
+      // Above the threshold by less than a gram.
+      ..._pull(2.0004, 0.5, 3500),
+    ]);
+    await Future<void>.delayed(Duration.zero);
+    final finishing = recorder.finish();
+    // Started while the device stops: the finished recording is saved.
+    final next = recorder.start();
+    await finishing;
+    await next;
+    expect(container.read(liveRecorderProvider).recording, isTrue);
+    final saved = (await container.read(savedRecordingsProvider.future)).single;
+    expect(saved.seconds, closeTo(3.9, 1e-9));
+    expect(saved.peak, const FlSpot(0.5, 12));
+    expect(
+      File('${directory.path}/${saved.id}.csv').readAsLinesSync()[36],
+      '3.500000,2.0004',
+    );
+    expect(
+      {for (final file in directory.listSync()) file.uri.pathSegments.last},
+      {'${saved.id}.csv', '${saved.id}.json'},
+    );
+    await recorder.finish();
+
+    // Read back, as after a restart: the same recording.
+    final reloaded = _measuring(recordings: directory);
+    addTearDown(reloaded.dispose);
+    final listed = (await reloaded.read(savedRecordingsProvider.future)).single;
+    expect(listed, saved);
+    final reopened = reloaded.read(liveRecorderProvider.notifier);
+    await reopened.open(listed);
+    final opened = reloaded.read(liveRecorderProvider).current!;
+    expect(opened.id, saved.id);
+    expect(opened.samples, hasLength(40));
+    expect(opened.peak, saved.peak);
+    expect(opened.attempts.map((attempt) => attempt.peakKg), [12, 2.0004]);
+
+    // An opening that ends after a start leaves the recording.
+    final opening = reopened.open(listed);
+    await reopened.start();
+    await opening;
+    expect(reloaded.read(liveRecorderProvider).recording, isTrue);
+    await reopened.finish();
+
+    // Deleting the recording shown closes it.
+    await reopened.open(listed);
+    await reopened.delete(listed);
+    expect(reloaded.read(liveRecorderProvider).current, isNull);
+    expect(await reloaded.read(savedRecordingsProvider.future), isEmpty);
+    expect(directory.listSync(), isEmpty);
   });
 
   testWidgets('measures again when the measurement stops mid-recording', (

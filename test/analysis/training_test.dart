@@ -1,3 +1,4 @@
+import 'package:crimpdeq/analysis/attempts.dart';
 import 'package:crimpdeq/analysis/force_trace.dart';
 import 'package:crimpdeq/analysis/hold_tracker.dart';
 import 'package:crimpdeq/analysis/opengrips_curve.dart';
@@ -409,15 +410,29 @@ void main() {
       expect(points[1].y, 11);
     });
 
-    test('keeps every point, and times the samples since the first', () {
-      final trace = ForceTrace(keepAll: true);
-      final timed = trace.addAll(_samples(_repeat(10, 20), startMs: 500));
-      expect(trace.points, hasLength(200));
-      expect(trace.points.first.x, 0);
+    test('keeps every 0.1 s of a recording as its lowest and highest', () {
+      final trace = ForceTrace.recording();
+      // Samples every 25 ms: the 40 kg peak stays, where it was.
+      final timed = trace.addAll([
+        for (var i = 0; i < 800; i++)
+          WeightMeasurement(
+            weightKg: i == 401 ? 40 : 10 + i % 2,
+            timestampUs: 500000 + i * 25000,
+          ),
+      ]);
       expect(timed.first.timestampUs, 0);
-      expect(timed.last.timestampSec, closeTo(19.9, 1e-9));
+      expect(timed.last.timestampSec, closeTo(19.975, 1e-9));
+      final points = trace.points;
+      expect(points.first, const FlSpot(0, 10));
+      expect(points, contains(const FlSpot(10.025, 40)));
+      expect(points.map((point) => point.y).toSet(), {10.0, 11.0, 40.0});
+      // Two points every 0.1 s, all kept.
+      expect(points.length, closeTo(400, 2));
+      expect([
+        for (var i = 1; i < points.length; i++) points[i].x - points[i - 1].x,
+      ], everyElement(greaterThan(0)));
       // From the last point before the window, so the line reaches its edge.
-      final window = ForceTrace.latestWindow(trace.points);
+      final window = ForceTrace.latestWindow(points);
       final fromX = window.last.x - ForceTrace.windowSeconds;
       expect(window.first.x, lessThanOrEqualTo(fromX));
       expect(window[1].x, greaterThan(fromX));
@@ -431,6 +446,32 @@ void main() {
         startMs: 0,
       ).forEach((sample) => trace.addAll([sample]));
       expect(trace.points.last, const FlSpot(2.8, 20));
+    });
+  });
+
+  group('AttemptTracker', () {
+    test('splits the pulls, once released for a second', () {
+      final tracker = AttemptTracker(thresholdKg: 2);
+      _samples([
+        ..._repeat(0, 1),
+        ..._repeat(20, 2),
+        // A slip below the threshold continues the pull.
+        ..._repeat(1, 0.5),
+        ..._repeat(25, 1),
+        ..._repeat(0, 1.5),
+        ..._repeat(15, 0.5),
+      ]).forEach(tracker.add);
+      expect(tracker.attempts, hasLength(1));
+      final first = tracker.attempts.single;
+      expect(first.startSeconds, 1);
+      expect(first.seconds, closeTo(3.4, 1e-9));
+      expect(first.peakKg, 25);
+      expect(tracker.current?.startSeconds, closeTo(6, 1e-9));
+      expect(tracker.current?.peakKg, 15);
+
+      tracker.end();
+      expect(tracker.current, isNull);
+      expect(tracker.attempts.last.seconds, closeTo(0.4, 1e-9));
     });
   });
 

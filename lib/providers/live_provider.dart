@@ -4,61 +4,35 @@ import 'dart:collection';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../analysis/force_trace.dart';
+import '../analysis/force_recording.dart';
+import '../models/live_models.dart';
 import '../models/progressor_models.dart';
 import 'progressor_provider.dart';
+import 'recordings_provider.dart';
 import 'training_provider.dart';
 import 'warmup_provider.dart';
 import 'workout_feedback_provider.dart';
 
-typedef LiveRecording = ({
-  bool recording,
-
-  /// Waiting for the device to measure, before recording.
-  bool starting,
-
-  /// Null before the first recording.
-  DateTime? startedAt,
-
-  /// The force, a mean point every 0.1 s since the start.
-  List<FlSpot> trace,
-
-  /// The highest force since the start or the last reset, and when.
-  FlSpot? peak,
-
-  /// Every sample, timed since the start, once the recording is finished.
-  List<WeightMeasurement> samples,
-});
-
-const LiveRecording _noRecording = (
-  recording: false,
-  starting: false,
-  startedAt: null,
-  trace: [],
-  peak: null,
-  samples: [],
-);
-
 /// Records the force as it is applied, without a workout, for as long as
-/// the user wants, then exports it.
-final liveRecorderProvider = NotifierProvider<LiveRecorder, LiveRecording>(
+/// the user wants, splitting it into attempts, then saves it to export.
+final liveRecorderProvider = NotifierProvider<LiveRecorder, LiveState>(
   LiveRecorder.new,
 );
 
-class LiveRecorder extends Notifier<LiveRecording> {
+class LiveRecorder extends Notifier<LiveState> {
   late WorkoutFeedback _feedback;
   bool _screenKeptOn = false;
   StreamSubscription<List<WeightMeasurement>>? _subscription;
-  ForceTrace _trace = ForceTrace(keepAll: true);
-  // Handed to the state at the finish, so a new recording starts another.
-  var _samples = <WeightMeasurement>[];
-  FlSpot? _peak;
+  ForceRecording? _recording;
+  // The trace last published: the state's lists are copies, which compare
+  // element by element.
+  List<FlSpot> _publishedTrace = const [];
   bool _startedMeasurement = false;
   // A failed restart sets the measurement off again, which would restart it.
   bool _restarting = false;
 
   @override
-  LiveRecording build() {
+  LiveState build() {
     _feedback = ref.read(workoutFeedbackProvider);
     ref.onDispose(() {
       _subscription?.cancel();
@@ -89,7 +63,7 @@ class LiveRecorder extends Notifier<LiveRecording> {
         }
       },
     );
-    return _noRecording;
+    return const LiveState();
   }
 
   /// Finishes the recording when the measurement does not start again,
@@ -108,13 +82,14 @@ class LiveRecorder extends Notifier<LiveRecording> {
     await finish();
   }
 
-  /// Starts a new recording, replacing the previous one.
+  /// Starts a new recording, replacing the one shown.
   Future<void> start() async {
     // Recording starts after the measurement does: a second tap meanwhile
     // would subscribe twice, and leaving the screen would hide it.
     if (state.recording || state.starting) return;
-    state = _withStarting(true);
+    state = state.copyWith(starting: true);
     try {
+      final thresholdKg = await ref.read(holdThresholdProvider.future);
       await startSession(
         ref,
         otherRunning: () =>
@@ -123,16 +98,13 @@ class LiveRecorder extends Notifier<LiveRecording> {
             ref.read(benchmarkRecorderProvider).recording,
         begin: (started) {
           _startedMeasurement = started;
-          _trace = ForceTrace(keepAll: true);
-          _samples = [];
-          _peak = null;
-          state = (
+          _recording = ForceRecording(thresholdKg: thresholdKg);
+          state = LiveState(
             recording: true,
-            starting: false,
-            startedAt: DateTime.now(),
-            trace: const [],
-            peak: null,
-            samples: const [],
+            current: LiveRecording(
+              startedAt: DateTime.now(),
+              thresholdKg: thresholdKg,
+            ),
           );
           _subscription = ref
               .read(progressorProvider.notifier)
@@ -142,75 +114,110 @@ class LiveRecorder extends Notifier<LiveRecording> {
       );
     } finally {
       // The start gave way, or the measurement did not start.
-      if (state.starting) state = _withStarting(false);
+      if (state.starting) state = state.copyWith(starting: false);
     }
   }
-
-  LiveRecording _withStarting(bool starting) => (
-    recording: state.recording,
-    starting: starting,
-    startedAt: state.startedAt,
-    trace: state.trace,
-    peak: state.peak,
-    samples: state.samples,
-  );
 
   void _add(List<WeightMeasurement> batch) {
-    for (final sample in _trace.addAll(batch)) {
-      _samples.add(sample);
-      final peak = _peak;
-      if (peak == null || sample.weightKg > peak.y) {
-        _peak = FlSpot(sample.timestampSec, sample.weightKg);
-      }
-    }
+    final recording = _recording!;
+    recording.addAll(batch);
     // With each point of the trace, ten times a second.
-    if (!identical(_trace.points, state.trace)) _publish();
+    if (!identical(recording.trace.points, _publishedTrace)) _publish();
   }
 
-  void _publish() => state = (
-    recording: true,
-    starting: false,
-    startedAt: state.startedAt,
-    trace: _trace.points,
-    peak: _peak,
-    samples: const [],
-  );
+  void _publish() {
+    final recording = _recording!;
+    _publishedTrace = recording.trace.points;
+    state = state.copyWith(
+      current: state.current!.copyWith(
+        trace: recording.trace.points,
+        peak: recording.peak,
+        attempts: recording.attempts.attempts,
+        attempt: recording.attempts.current,
+      ),
+    );
+  }
 
   /// Marks the highest force from now on.
   void resetPeak() {
     if (!state.recording) return;
-    _peak = null;
+    _recording!.resetPeak();
     _publish();
   }
 
+  /// Ends the recording, then saves it.
   Future<void> finish() async {
     if (!state.recording) return;
     _subscription?.cancel();
     _subscription = null;
+    final recording = _recording!..attempts.end();
+    _recording = null;
     // Not recording first, so stopping the measurement does not restart it.
-    state = (
-      recording: false,
-      starting: false,
-      startedAt: state.startedAt,
-      trace: _trace.points,
-      peak: _peak,
-      samples: UnmodifiableListView(_samples),
+    state = LiveState(
+      current: state.current!.copyWith(
+        trace: recording.trace.points,
+        peak: recording.peak,
+        attempts: recording.attempts.attempts,
+        attempt: null,
+        samples: UnmodifiableListView(recording.samples),
+      ),
     );
+    // Before the stop, during which another recording may replace it.
+    final finished = state.current!;
     if (_startedMeasurement) {
       _startedMeasurement = false;
       await ref.read(progressorProvider.notifier).stopMeasurement();
     }
+    await _save(finished);
   }
-}
 
-/// [samples] as CSV: the time since the start, in seconds, and the force.
-String forceCsv(List<WeightMeasurement> samples) {
-  final csv = StringBuffer('time_s,force_kg\n');
-  for (final sample in samples) {
-    csv
-      ..write(sample.timestampSec.toStringAsFixed(6))
-      ..write(',')
-      ..writeln(sample.weightKg.toStringAsFixed(3));
+  Future<void> _save(LiveRecording finished) async {
+    if (finished.samples.isEmpty) return;
+    try {
+      final id = await ref
+          .read(savedRecordingsProvider.notifier)
+          .save(finished);
+      // Unless another recording replaced it meanwhile.
+      if (identical(state.current, finished) && id != null) {
+        state = state.copyWith(current: finished.copyWith(id: id));
+      }
+    } catch (e) {
+      if (identical(state.current, finished)) {
+        state = state.copyWith(saveError: '$e');
+      }
+    }
   }
-  return csv.toString();
+
+  /// Shows a saved recording, with its samples, attempts and highest force.
+  Future<void> open(SavedRecording saved) async {
+    if (state.recording || state.starting) return;
+    final samples = await ref
+        .read(savedRecordingsProvider.notifier)
+        .samples(saved.id);
+    // A recording started while the file was read stays.
+    if (state.recording || state.starting) return;
+    final recording = ForceRecording(thresholdKg: saved.thresholdKg)
+      ..addAll(samples)
+      ..attempts.end();
+    state = LiveState(
+      current: LiveRecording(
+        id: saved.id,
+        startedAt: saved.startedAt,
+        thresholdKg: saved.thresholdKg,
+        trace: recording.trace.points,
+        // As it was at the finish, after any reset.
+        peak: saved.peak,
+        attempts: recording.attempts.attempts,
+        samples: UnmodifiableListView(recording.samples),
+      ),
+    );
+  }
+
+  /// Deletes a saved recording, and closes it when shown.
+  Future<void> delete(SavedRecording saved) async {
+    await ref.read(savedRecordingsProvider.notifier).delete(saved.id);
+    if (!state.recording && state.current?.id == saved.id) {
+      state = const LiveState();
+    }
+  }
 }
