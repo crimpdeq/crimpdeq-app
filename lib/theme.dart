@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Families bundled in pubspec.yaml: Inter for headings and controls, Space
 /// Grotesk for body text.

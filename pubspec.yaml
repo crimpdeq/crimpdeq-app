@@ -4,12 +4,14 @@ publish_to: "none"
 version: 4.0.0
 
 environment:
-  sdk: ">=3.13.0 <4.0.0"
-  flutter: ">=3.47.0"
+  sdk: ">=3.14.3 <4.0.0"
+  flutter: ">=3.50.3"
 
 dependencies:
   flutter:
     sdk: flutter
+  # Material widgets, deprecated in the Flutter SDK since 3.50.
+  material_ui: ^1.14.0
   # 2.3.5+ adds a build-time license ping that sends the app ID and name to a
   # third party, with no opt-out. Stay below it until that is accepted.
   flutter_blue_plus: 2.3.4

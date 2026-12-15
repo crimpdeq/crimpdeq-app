@@ -99,7 +99,7 @@ This section is for app developers; you don't need it to use the app.
 
 ### Prerequisites
 
-- Flutter SDK (3.47.0 or higher, CI uses 3.47.7)
+- Flutter SDK (3.50.3 or higher, as CI uses)
 - Dart SDK (3.13.0 or higher, bundled with Flutter)
 - Android Studio or Xcode (for mobile development)
 - A physical device with Bluetooth capability
