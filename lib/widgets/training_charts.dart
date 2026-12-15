@@ -29,6 +29,8 @@ Color sectionTextColor(BuildContext context, CurveSection section) {
 
 const _workoutColor = Color(0xFFF97316);
 
+const _peakColor = Color(0xFFF97316);
+
 const _hiddenTitles = AxisTitles(sideTitles: SideTitles(showTitles: false));
 
 /// Titles with a unit. Fractional bounds would overlap the interval labels,
@@ -82,6 +84,36 @@ LineTooltipItem _tooltip(BuildContext context, String text) => LineTooltipItem(
 /// Room beside the first and last reps, in reps, so their labels center
 /// under them instead of shifting inside the chart.
 const _repPadding = 0.4;
+
+/// The highest force: a line across with its value.
+HorizontalLine _peakLine(BuildContext context, FlSpot peak) => HorizontalLine(
+  y: peak.y,
+  color: _peakColor,
+  strokeWidth: 1.5,
+  dashArray: [6, 4],
+  label: HorizontalLineLabel(
+    show: true,
+    alignment: Alignment.topLeft,
+    style: Theme.of(context).textTheme.labelMedium
+        ?.copyWith(color: _peakColor, fontWeight: FontWeight.w700),
+    labelResolver: (_) => 'Max ${formatKg(peak.y)}',
+  ),
+);
+
+/// A dot where the highest force was.
+LineChartBarData _peakDot(FlSpot peak) => LineChartBarData(
+  spots: [peak],
+  color: Colors.transparent,
+  barWidth: 0,
+  dotData: FlDotData(
+    getDotPainter: (spot, percent, bar, index) => FlDotCirclePainter(
+      radius: 5,
+      color: _peakColor,
+      strokeWidth: 1.5,
+      strokeColor: Colors.white,
+    ),
+  ),
+);
 
 List<FlSpot> _repSpots(List<num> seconds) => [
   for (final (rep, value) in seconds.indexed) FlSpot(rep + 1, value.toDouble()),
@@ -211,13 +243,15 @@ const _minFillChartHeight = 120.0;
 /// The force of the latest [ForceTrace.windowSeconds] over the time since
 /// the start, the newest at the right, under the current force, centered,
 /// and a tare button. With a [target], also its force, in green when on
-/// target, its band and the threshold the hold counts above.
+/// target, its band and the threshold the hold counts above. With a [peak],
+/// also the highest force.
 class LiveForceGraph extends StatelessWidget {
   const LiveForceGraph({
     super.key,
     required this.trace,
     required this.currentKg,
     this.target,
+    this.peak,
     this.fill = false,
   });
 
@@ -226,6 +260,9 @@ class LiveForceGraph extends StatelessWidget {
   /// Null without a reading.
   final double? currentKg;
   final ({double kg, double thresholdKg, CurveSection section})? target;
+
+  /// The highest force and when, which may be before the window.
+  final FlSpot? peak;
 
   /// Takes the height left, such as by a timer that fits the screen, instead
   /// of a fixed one.
@@ -237,13 +274,17 @@ class LiveForceGraph extends StatelessWidget {
     final textTheme = Theme.of(context).textTheme;
     final target = this.target;
     final currentKg = this.currentKg;
+    final peak = this.peak;
     final targetColor = target == null ? null : sectionColors[target.section]!;
     // The window ends at the newest point, so it scrolls with the force.
     final maxX = max(
       ForceTrace.windowSeconds.toDouble(),
       trace.lastOrNull?.x ?? 0,
     );
-    final peakKg = trace.fold(0.0, (peak, spot) => max(peak, spot.y));
+    final peakKg = trace.fold(
+      peak?.y ?? 0.0,
+      (highest, spot) => max(highest, spot.y),
+    );
     final legend = target == null
         ? null
         : _Legend([
@@ -287,9 +328,11 @@ class LiveForceGraph extends StatelessWidget {
               color: colorScheme.primary.withValues(alpha: 0.12),
             ),
           ),
+          if (peak != null) _peakDot(peak),
         ],
         extraLinesData: ExtraLinesData(
           horizontalLines: [
+            if (peak != null) _peakLine(context, peak),
             if (target != null) ...[
               HorizontalLine(y: target.kg, color: targetColor, strokeWidth: 2),
               HorizontalLine(
@@ -365,6 +408,110 @@ class LiveForceGraph extends StatelessWidget {
           ?legend,
         ],
       ],
+    );
+  }
+}
+
+/// A finished recording's force over its whole length, with its [peak].
+class RecordedForceGraph extends StatelessWidget {
+  const RecordedForceGraph({
+    super.key,
+    required this.trace,
+    required this.peak,
+  });
+
+  /// At least one point.
+  final List<FlSpot> trace;
+
+  /// Null when reset after the last sample.
+  final FlSpot? peak;
+
+  /// Whole seconds between the time labels, for at most six of them.
+  static double _timeInterval(double seconds) => [
+    1,
+    2,
+    5,
+    10,
+    15,
+    30,
+    60,
+    120,
+    300,
+    600,
+    1800,
+  ].firstWhere((step) => seconds / step <= 6, orElse: () => 3600).toDouble();
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final peak = this.peak;
+    final maxX = max(trace.last.x, 1.0);
+    final highestKg = trace.fold(
+      peak?.y ?? 0.0,
+      (highest, spot) => max(highest, spot.y),
+    );
+    return SizedBox(
+      height: 220,
+      child: LineChart(
+        duration: Duration.zero,
+        LineChartData(
+          minX: 0,
+          maxX: maxX,
+          minY: 0,
+          maxY: max(8, highestKg * 1.1),
+          clipData: const FlClipData.all(),
+          lineBarsData: [
+            LineChartBarData(
+              spots: trace,
+              color: colorScheme.primary,
+              barWidth: 2,
+              dotData: const FlDotData(show: false),
+              belowBarData: BarAreaData(
+                show: true,
+                color: colorScheme.primary.withValues(alpha: 0.12),
+              ),
+            ),
+            if (peak != null) _peakDot(peak),
+          ],
+          extraLinesData: ExtraLinesData(
+            horizontalLines: [if (peak != null) _peakLine(context, peak)],
+          ),
+          lineTouchData: LineTouchData(
+            touchTooltipData: LineTouchTooltipData(
+              fitInsideHorizontally: true,
+              fitInsideVertically: true,
+              getTooltipItems: (spots) => [
+                for (final spot in spots)
+                  spot.barIndex == 0
+                      ? _tooltip(
+                          context,
+                          '${formatKg(spot.y)}\n'
+                          '${spot.x.toStringAsFixed(1)} s',
+                        )
+                      : null,
+              ],
+            ),
+          ),
+          titlesData: FlTitlesData(
+            topTitles: _hiddenTitles,
+            rightTitles: _hiddenTitles,
+            leftTitles: _titles(
+              context,
+              (value) => '${value.round()} kg',
+              reservedSize: 44,
+              maxIncluded: false,
+            ),
+            bottomTitles: _titles(
+              context,
+              (value) => formatDuration(value.round()),
+              interval: _timeInterval(maxX),
+              maxIncluded: false,
+            ),
+          ),
+          gridData: _grid(colorScheme),
+          borderData: FlBorderData(show: false),
+        ),
+      ),
     );
   }
 }
