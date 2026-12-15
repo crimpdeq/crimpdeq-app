@@ -1988,6 +1988,7 @@ void main() {
   testWidgets('keeps the live screen while recording', (tester) async {
     final live = _FixedLive((
       recording: false,
+      starting: false,
       startedAt: null,
       trace: const [],
       peak: null,
@@ -2004,9 +2005,26 @@ void main() {
     );
     await _openLive(tester);
     expect(find.text('Start'), findsOne);
+    // Nor while it starts, which would record out of sight.
+    live.set((
+      recording: false,
+      starting: true,
+      startedAt: null,
+      trace: const [],
+      peak: null,
+      samples: const [],
+    ));
+    await tester.pump();
+    expect(await tester.binding.handlePopRoute(), isTrue);
+    await tester.pumpAndSettle();
+    expect(find.byType(LiveScreen), findsOne);
+    tester
+        .state<ScaffoldMessengerState>(find.byType(ScaffoldMessenger))
+        .removeCurrentSnackBar();
 
     live.set((
       recording: true,
+      starting: false,
       startedAt: DateTime(2026, 10, 27, 7, 20),
       // 72.3 s in, at 30 kg after a 32.5 kg peak.
       trace: [for (var i = 0; i <= 723; i++) FlSpot(i / 10, 30)],
@@ -2098,6 +2116,7 @@ void main() {
         liveRecorderProvider.overrideWith(
           () => _FixedLive((
             recording: false,
+            starting: false,
             startedAt: DateTime(2026, 10, 27, 7, 20, 5),
             trace: const [FlSpot(0, 1), FlSpot(64.9, 22.4)],
             peak: const FlSpot(64.9, 22.45),

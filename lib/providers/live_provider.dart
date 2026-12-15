@@ -14,6 +14,9 @@ import 'workout_feedback_provider.dart';
 typedef LiveRecording = ({
   bool recording,
 
+  /// Waiting for the device to measure, before recording.
+  bool starting,
+
   /// Null before the first recording.
   DateTime? startedAt,
 
@@ -29,6 +32,7 @@ typedef LiveRecording = ({
 
 const LiveRecording _noRecording = (
   recording: false,
+  starting: false,
   startedAt: null,
   trace: [],
   peak: null,
@@ -50,9 +54,6 @@ class LiveRecorder extends Notifier<LiveRecording> {
   var _samples = <WeightMeasurement>[];
   FlSpot? _peak;
   bool _startedMeasurement = false;
-  // Recording starts after the measurement does: a second tap meanwhile
-  // would subscribe twice.
-  bool _starting = false;
   // A failed restart sets the measurement off again, which would restart it.
   bool _restarting = false;
 
@@ -109,8 +110,10 @@ class LiveRecorder extends Notifier<LiveRecording> {
 
   /// Starts a new recording, replacing the previous one.
   Future<void> start() async {
-    if (state.recording || _starting) return;
-    _starting = true;
+    // Recording starts after the measurement does: a second tap meanwhile
+    // would subscribe twice, and leaving the screen would hide it.
+    if (state.recording || state.starting) return;
+    state = _withStarting(true);
     try {
       await startSession(
         ref,
@@ -125,6 +128,7 @@ class LiveRecorder extends Notifier<LiveRecording> {
           _peak = null;
           state = (
             recording: true,
+            starting: false,
             startedAt: DateTime.now(),
             trace: const [],
             peak: null,
@@ -137,9 +141,19 @@ class LiveRecorder extends Notifier<LiveRecording> {
         },
       );
     } finally {
-      _starting = false;
+      // The start gave way, or the measurement did not start.
+      if (state.starting) state = _withStarting(false);
     }
   }
+
+  LiveRecording _withStarting(bool starting) => (
+    recording: state.recording,
+    starting: starting,
+    startedAt: state.startedAt,
+    trace: state.trace,
+    peak: state.peak,
+    samples: state.samples,
+  );
 
   void _add(List<WeightMeasurement> batch) {
     for (final sample in _trace.addAll(batch)) {
@@ -155,6 +169,7 @@ class LiveRecorder extends Notifier<LiveRecording> {
 
   void _publish() => state = (
     recording: true,
+    starting: false,
     startedAt: state.startedAt,
     trace: _trace.points,
     peak: _peak,
@@ -175,6 +190,7 @@ class LiveRecorder extends Notifier<LiveRecording> {
     // Not recording first, so stopping the measurement does not restart it.
     state = (
       recording: false,
+      starting: false,
       startedAt: state.startedAt,
       trace: _trace.points,
       peak: _peak,

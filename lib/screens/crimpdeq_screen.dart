@@ -152,8 +152,9 @@ class LiveScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    // Also while it starts, which would record out of sight.
     final recording = ref.watch(
-      liveRecorderProvider.select((state) => state.recording),
+      liveRecorderProvider.select((state) => state.recording || state.starting),
     );
     return PopScope(
       canPop: !recording,

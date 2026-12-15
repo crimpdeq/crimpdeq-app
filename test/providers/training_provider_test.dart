@@ -608,8 +608,11 @@ void main() {
     device
       ..link()
       ..setMeasuring(false);
-    await recorder.start();
+    final starting = recorder.start();
+    expect(live().starting, isTrue);
+    await starting;
     expect(live().recording, isTrue);
+    expect(live().starting, isFalse);
     expect(device.starts, 1);
     // Timed from the first sample.
     device.samples.add([..._pull(10, 1, 500), ..._pull(30, 1, 1500)]);
@@ -1307,6 +1310,7 @@ void main() {
       expect(container.read(benchmarkRecorderProvider).recording, isFalse);
       await live.start();
       expect(container.read(liveRecorderProvider).recording, isFalse);
+      expect(container.read(liveRecorderProvider).starting, isFalse);
       await (workoutRunning ? workout.stop() : warmup.stop());
       expect(
         container.read(progressorProvider).measurement.isMeasuring,
