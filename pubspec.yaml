@@ -1,7 +1,9 @@
 name: crimpdeq
 description: "Crimpdeq - Tindeq Progressor BLE Client"
 publish_to: "none"
-version: 4.0.0
+# The build number grows with each release, as Android updates need:
+# major * 10000 + minor * 100 + patch.
+version: 4.1.0+40100
 
 environment:
   sdk: ">=3.14.3 <4.0.0"

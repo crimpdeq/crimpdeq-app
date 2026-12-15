@@ -106,7 +106,7 @@ This section is for app developers; you don't need it to use the app.
 ### Prerequisites
 
 - Flutter SDK (3.50.3 or higher, as CI uses)
-- Dart SDK (3.13.0 or higher, bundled with Flutter)
+- Dart SDK (3.14.3 or higher, bundled with Flutter)
 - Android Studio or Xcode (for mobile development)
 - A physical device with Bluetooth capability
 
@@ -234,6 +234,10 @@ released APK must be signed with the same release key. Losing the key means user
 uninstall the app to update it; keep a backup of the keystore and its passwords outside the
 repository.
 
+Android also installs an update only when its version code, the build number after `+` in
+`pubspec.yaml`, is not lower than the installed one: bump it with the version, as
+`major * 10000 + minor * 100 + patch`, such as `4.1.0+40100`.
+
 `android/app/build.gradle.kts` signs release builds with the key described in
 `android/key.properties` (ignored by Git):
 
@@ -273,7 +277,7 @@ Android build; the release workflow also checks the release key and that the ver
 matches the tag before it uploads the APK. To run it locally (needs Java and `ANDROID_HOME`):
 
 ```bash
-EXPECTED_CERT_SHA256=<sha256> EXPECTED_VERSION_NAME=4.0.1 \
+EXPECTED_CERT_SHA256=<sha256> EXPECTED_VERSION_NAME=4.1.0 \
   scripts/check-apk.sh build/app/outputs/flutter-apk/app-release.apk
 ```
 
