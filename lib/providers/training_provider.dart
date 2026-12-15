@@ -100,6 +100,47 @@ class TrainingLogNotifier extends AsyncNotifier<TrainingLog> {
     ),
   );
 
+  /// Adds the entries of [imported], such as from a backup, that the log
+  /// does not have, keeping each list in date order. Returns how many it
+  /// added.
+  Future<int> merge(TrainingLog imported) async {
+    var added = 0;
+    List<T> merged<T>(
+      List<T> entries,
+      List<T> incoming,
+      DateTime Function(T entry) date,
+    ) {
+      final known = {for (final entry in entries) jsonEncode(entry)};
+      final fresh = [
+        for (final entry in incoming)
+          if (known.add(jsonEncode(entry))) entry,
+      ];
+      added += fresh.length;
+      return inDateOrder([...entries, ...fresh], date);
+    }
+
+    await _update(
+      (log) => (
+        benchmarks: merged(
+          log.benchmarks,
+          imported.benchmarks,
+          (benchmark) => benchmark.date,
+        ),
+        workouts: merged(
+          log.workouts,
+          imported.workouts,
+          (workout) => workout.date,
+        ),
+        readiness: merged(
+          log.readiness,
+          imported.readiness,
+          (check) => check.date,
+        ),
+      ),
+    );
+    return added;
+  }
+
   // The last update, so the next one reads the log after it is stored.
   Future<void> _updated = Future.value();
 
@@ -125,6 +166,16 @@ class TrainingLogNotifier extends AsyncNotifier<TrainingLog> {
     _updated = update.catchError((_) {});
     return update;
   }
+}
+
+/// [entries] in the order of their [date], the same dates in their order.
+List<T> inDateOrder<T>(List<T> entries, DateTime Function(T entry) date) {
+  final indexed = entries.indexed.toList()
+    ..sort((a, b) {
+      final byDate = date(a.$2).compareTo(date(b.$2));
+      return byDate != 0 ? byDate : a.$1.compareTo(b.$1);
+    });
+  return [for (final (_, entry) in indexed) entry];
 }
 
 /// Body weights, one per day in day order, stored on this device.
@@ -155,6 +206,22 @@ class BodyWeightsNotifier extends AsyncNotifier<List<BodyWeight>> {
 
   Future<void> delete(BodyWeight weight) =>
       _update((weights) => [...weights]..remove(weight));
+
+  /// Adds the weights of [imported], such as from a backup, for the days
+  /// without one. Returns how many it added.
+  Future<int> merge(List<BodyWeight> imported) async {
+    var added = 0;
+    await _update((weights) {
+      final days = {for (final weight in weights) weight.day};
+      final fresh = [
+        for (final weight in imported)
+          if (days.add(weight.day)) weight,
+      ];
+      added = fresh.length;
+      return inDateOrder([...weights, ...fresh], (weight) => weight.day);
+    });
+    return added;
+  }
 
   /// Reads and sets the state with nothing between them, so overlapping
   /// updates cannot drop each other.

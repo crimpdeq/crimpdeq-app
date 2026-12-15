@@ -2733,6 +2733,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.widget<Slider>(find.byType(Slider)).onChanged, isNull);
     expect(find.text('Stop the workout or warm-up to change it.'), findsOne);
+    // Nor does an import change the log it saves into, though an export can.
+    OutlinedButton button(String label) => tester.widget<OutlinedButton>(
+      find.widgetWithText(OutlinedButton, label),
+    );
+    await tester.scrollUntilVisible(find.text('Import'), 200);
+    expect(find.text('Your data'), findsOne);
+    expect(button('Import').onPressed, isNull);
+    expect(button('Export').onPressed, isNotNull);
   });
 
   testWidgets('stores the theme and threshold in the settings', (tester) async {

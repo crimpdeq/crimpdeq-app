@@ -1,12 +1,18 @@
+import 'dart:convert';
+
+import 'package:file_selector/file_selector.dart';
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../models/backup.dart';
 import '../providers/theme_mode_provider.dart';
 import '../providers/training_provider.dart';
 import '../providers/warmup_provider.dart';
 import 'training_common.dart';
 
-/// The theme and the hold threshold, which every workout and warm-up share.
+/// The theme, the hold threshold, which every workout and warm-up share, and
+/// the backup of the training data.
 class SettingsTab extends ConsumerWidget {
   const SettingsTab({super.key});
 
@@ -62,6 +68,143 @@ class SettingsTab extends ConsumerWidget {
                 ),
               ],
             ),
+          ),
+          const SizedBox(height: 16),
+          const _BackupCard(),
+        ],
+      ),
+    );
+  }
+}
+
+/// Exports the training data to a file, and imports one, such as on another
+/// device or app.
+class _BackupCard extends ConsumerStatefulWidget {
+  const _BackupCard();
+
+  @override
+  ConsumerState<_BackupCard> createState() => _BackupCardState();
+}
+
+class _BackupCardState extends ConsumerState<_BackupCard> {
+  bool _importing = false;
+
+  void _show(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..removeCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  /// [context] is the button's, where the share sheet points on a tablet.
+  Future<void> _export(BuildContext context) async {
+    final log = await ref.read(trainingLogProvider.future);
+    final bodyWeights = await ref.read(bodyWeightsProvider.future);
+    final now = DateTime.now();
+    final json = encodeBackup((
+      benchmarks: log.benchmarks,
+      workouts: log.workouts,
+      readiness: log.readiness,
+      bodyWeights: bodyWeights,
+    ), exportedAt: now);
+    try {
+      if (!context.mounted) return;
+      await shareFile(
+        context,
+        utf8.encode(json),
+        name: 'crimpdeq-backup-${formatFileDate(now)}.json',
+        mimeType: 'application/json',
+      );
+    } catch (e) {
+      _show('Could not export the data: $e');
+    }
+  }
+
+  Future<void> _import() async {
+    setState(() => _importing = true);
+    try {
+      // Android lists only the files whose type it knows to be JSON, which a
+      // download or a chat app may not, so it lists every file.
+      final file = await openFile(
+        acceptedTypeGroups: [
+          if (kIsWeb || defaultTargetPlatform != TargetPlatform.android)
+            const XTypeGroup(
+              label: 'Crimpdeq backup',
+              extensions: ['json'],
+              uniformTypeIdentifiers: ['public.json'],
+            ),
+        ],
+      );
+      if (file == null) return;
+      final backup = decodeBackup(await file.readAsString());
+      final added =
+          await ref.read(trainingLogProvider.notifier).merge((
+            benchmarks: backup.benchmarks,
+            workouts: backup.workouts,
+            readiness: backup.readiness,
+          )) +
+          await ref
+              .read(bodyWeightsProvider.notifier)
+              .merge(backup.bodyWeights);
+      final total =
+          backup.benchmarks.length +
+          backup.workouts.length +
+          backup.readiness.length +
+          backup.bodyWeights.length;
+      final present = total - added;
+      _show(
+        'Imported $added ${added == 1 ? 'entry' : 'entries'}'
+        '${present == 0 ? '' : ', $present already here'}.',
+      );
+    } on FormatException catch (e) {
+      _show(e.message);
+    } catch (e) {
+      _show('Could not import the data: $e');
+    } finally {
+      if (mounted) setState(() => _importing = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // Importing during a session would change the log it saves into.
+    final running =
+        ref.watch(workoutProvider.select((workout) => workout.isRunning)) ||
+        ref.watch(warmupProvider.select((warmup) => warmup.isRunning));
+    return TitledCard(
+      title: 'Your data',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'Export your benchmarks, workouts, readiness checks and body '
+            'weights as a file, to keep it or move it to another device. '
+            'Importing one adds what this device does not have yet. Live '
+            'recordings export on their own, as CSV.',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                // Its own context, where the share sheet points on a tablet.
+                child: Builder(
+                  builder: (context) => OutlinedButton.icon(
+                    onPressed: () => _export(context),
+                    icon: const Icon(Icons.ios_share),
+                    label: const Text('Export'),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: _importing || running ? null : _import,
+                  icon: const Icon(Icons.file_open_outlined),
+                  label: const Text('Import'),
+                ),
+              ),
+            ],
           ),
         ],
       ),

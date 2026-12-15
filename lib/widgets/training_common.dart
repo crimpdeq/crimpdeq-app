@@ -1,5 +1,8 @@
+import 'dart:typed_data';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../analysis/hold_tracker.dart';
 import '../analysis/opengrips_curve.dart';
@@ -442,6 +445,32 @@ class LostConnection extends StatelessWidget {
       ),
     );
   }
+}
+
+/// [date] for a file name: "2026-12-15".
+String formatFileDate(DateTime date) =>
+    '${date.year}-${date.month.toString().padLeft(2, '0')}-'
+    '${date.day.toString().padLeft(2, '0')}';
+
+/// Shares [bytes] as the file [name] through the share sheet, or downloads it
+/// in a browser that cannot share files. [context] is where the sheet points
+/// on a tablet.
+Future<void> shareFile(
+  BuildContext context,
+  Uint8List bytes, {
+  required String name,
+  required String mimeType,
+}) {
+  final box = context.findRenderObject() as RenderBox?;
+  return SharePlus.instance.share(
+    ShareParams(
+      files: [XFile.fromData(bytes, mimeType: mimeType, name: name)],
+      fileNameOverrides: [name],
+      sharePositionOrigin: box == null
+          ? null
+          : box.localToGlobal(Offset.zero) & box.size,
+    ),
+  );
 }
 
 /// Whether a device is connected, which measuring needs.

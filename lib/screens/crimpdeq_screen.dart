@@ -187,7 +187,7 @@ class ScheduleScreen extends StatelessWidget {
   }
 }
 
-/// The theme and the hold threshold.
+/// The theme, the hold threshold and the backup of the training data.
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
 
@@ -373,7 +373,7 @@ class _CrimpdeqAppBar extends ConsumerWidget implements PreferredSizeWidget {
               child: ListTile(
                 leading: Icon(Icons.settings_outlined),
                 title: Text('Settings'),
-                subtitle: Text('Theme and hold threshold'),
+                subtitle: Text('Theme, hold threshold and your data'),
               ),
             ),
             const PopupMenuItem(

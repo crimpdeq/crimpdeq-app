@@ -65,7 +65,10 @@ A Flutter app for calibrating, testing and communicating with [Crimpdeq](https:/
 - Body weight, in the app bar menu: an optional log, one weight per day, stored on the device.
   Benchmarks and workout details show their force as a share of the latest body weight on or
   before their day, such as 64% BW
-- Settings, in the app bar menu: the theme (system, light or dark) and the hold threshold
+- Settings, in the app bar menu: the theme (system, light or dark), the hold threshold, and
+  your data: an export of the benchmarks, workouts, readiness checks and body weights as a
+  JSON file, through the share sheet or as a download, and its import, which adds what the
+  device does not have yet, such as on a new phone or in the web app
 - Device tools, in the app bar menu: calibration and measurements
 - Compatible with Tindeq Progressor API
 - Cross-platform support (Android, macOS, Windows, Linux, Web)
@@ -98,11 +101,13 @@ only the linear model. The BLE commands are documented in the firmware's
 
 The web app at [app.crimpdeq.com](https://app.crimpdeq.com) needs no installation. [GitHub Releases](https://github.com/crimpdeq/crimpdeq-app/releases) also include Android, Windows, Linux and macOS builds, so you don't need to build the app yourself.
 
-Android APKs up to v4.0.0 were each signed with a different throwaway key, so Android refuses
-to install one over another, reporting "App not installed as package conflicts with an
-existing package" or, on some phones, "package appears to be invalid". Later releases share
-one key and update each other. To move from v4.0.0 or older, uninstall Crimpdeq first, which
-deletes its benchmarks, workouts and settings, then install the new APK.
+Since v4.1.0 the app is `com.crimpdeq.app`, signed with one key, so each release installs over
+the previous one and keeps its data. Up to v4.0.0 it was `com.example.crimpdeq`, each APK
+signed with a different throwaway key, so v4.1.0 installs beside it with no data. v4.0.0 cannot
+export its data: re-enter each benchmark under Benchmarks, "Enter a held weight instead", with
+its weight held for 5 s, then uninstall v4.0.0. The desktop apps of v4.1.0 also start with no
+data. To move your data later, such as to another device, export it in Settings and import the
+file there.
 
 ## App Development
 This section is for app developers; you don't need it to use the app.
@@ -198,7 +203,8 @@ test/                  # Unit and widget tests
 - `flutter_blue_plus`: BLE communication and permission requests
 - `flutter_riverpod`: State management
 - `fl_chart`: Data visualization
-- `share_plus`: Exporting a live force recording as CSV
+- `share_plus`: Exporting a live force recording as CSV, and the training data
+- `file_selector`: Choosing the training data file to import
 - `path_provider`: Keeping the live force recordings on the device
 - `permission_handler`: Opening the app settings
 - `shared_preferences`: Storing the training benchmarks, workouts, readiness checks and body
