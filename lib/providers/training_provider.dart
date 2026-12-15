@@ -11,6 +11,7 @@ import '../analysis/hold_tracker.dart';
 import '../analysis/opengrips_curve.dart';
 import '../models/progressor_models.dart';
 import '../models/training_models.dart';
+import 'live_provider.dart';
 import 'progressor_provider.dart';
 import 'schedule_provider.dart';
 import 'warmup_provider.dart';
@@ -339,7 +340,8 @@ class BenchmarkRecorder extends Notifier<BenchmarkRecording> {
         ref,
         otherRunning: () =>
             ref.read(workoutProvider).isRunning ||
-            ref.read(warmupProvider).isRunning,
+            ref.read(warmupProvider).isRunning ||
+            ref.read(liveRecorderProvider).recording,
         begin: (started) {
           _startedMeasurement = started;
           final fiveSecondMax = FiveSecondMax();
@@ -508,7 +510,8 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
         ref,
         otherRunning: () =>
             ref.read(warmupProvider).isRunning ||
-            ref.read(benchmarkRecorderProvider).recording,
+            ref.read(benchmarkRecorderProvider).recording ||
+            ref.read(liveRecorderProvider).recording,
         begin: (started) {
           _startedMeasurement = started;
           _thresholdKg = thresholdKg;

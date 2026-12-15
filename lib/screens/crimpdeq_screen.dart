@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/training_models.dart';
+import '../providers/live_provider.dart';
 import '../providers/navigation_provider.dart';
 import '../providers/progressor_provider.dart';
 import '../providers/training_provider.dart';
@@ -12,6 +13,7 @@ import '../widgets/body_weight_widgets.dart';
 import '../widgets/calibration_widgets.dart';
 import '../widgets/connection_widgets.dart';
 import '../widgets/history_widgets.dart';
+import '../widgets/live_widgets.dart';
 import '../widgets/measurement_widgets.dart';
 import '../widgets/schedule_widgets.dart';
 import '../widgets/settings_widgets.dart';
@@ -143,6 +145,35 @@ class DeviceToolsScreen extends ConsumerWidget {
   }
 }
 
+/// The force as it is applied, recorded to export. A recording keeps the
+/// screen, and cannot be left by a stray tap or the back gesture.
+class LiveScreen extends ConsumerWidget {
+  const LiveScreen({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    // Also while it starts, which would record out of sight.
+    final recording = ref.watch(
+      liveRecorderProvider.select((state) => state.recording || state.starting),
+    );
+    return PopScope(
+      canPop: !recording,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        ScaffoldMessenger.of(context)
+          ..removeCurrentSnackBar()
+          ..showSnackBar(
+            const SnackBar(content: Text('Finish the recording to leave.')),
+          );
+      },
+      child: Scaffold(
+        appBar: AppBar(title: const Text('Live force')),
+        body: const _AppBody(child: LiveTab()),
+      ),
+    );
+  }
+}
+
 /// The rest between grippers and the training reminders.
 class ScheduleScreen extends StatelessWidget {
   const ScheduleScreen({super.key});
@@ -240,7 +271,7 @@ class _AppBody extends ConsumerWidget {
   }
 }
 
-enum _MenuAction { schedule, bodyWeight, settings, deviceTools }
+enum _MenuAction { live, schedule, bodyWeight, settings, deviceTools }
 
 class _CrimpdeqAppBar extends ConsumerWidget implements PreferredSizeWidget {
   const _CrimpdeqAppBar();
@@ -283,6 +314,9 @@ class _CrimpdeqAppBar extends ConsumerWidget implements PreferredSizeWidget {
         PopupMenuButton<_MenuAction>(
           tooltip: 'More',
           onSelected: (action) => switch (action) {
+            _MenuAction.live => Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (context) => const LiveScreen()),
+            ),
             _MenuAction.schedule => Navigator.of(context).push(
               MaterialPageRoute<void>(
                 builder: (context) => const ScheduleScreen(),
@@ -305,6 +339,14 @@ class _CrimpdeqAppBar extends ConsumerWidget implements PreferredSizeWidget {
             ),
           },
           itemBuilder: (context) => [
+            const PopupMenuItem(
+              value: _MenuAction.live,
+              child: ListTile(
+                leading: Icon(Icons.show_chart),
+                title: Text('Live force'),
+                subtitle: Text('Record the force and export it'),
+              ),
+            ),
             const PopupMenuItem(
               value: _MenuAction.schedule,
               child: ListTile(

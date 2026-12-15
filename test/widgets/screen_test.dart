@@ -3,6 +3,7 @@ import 'package:crimpdeq/analysis/opengrips_curve.dart';
 import 'package:crimpdeq/models/progressor_models.dart';
 import 'package:crimpdeq/models/training_models.dart';
 import 'package:crimpdeq/protocol/progressor_protocol.dart';
+import 'package:crimpdeq/providers/live_provider.dart';
 import 'package:crimpdeq/providers/progressor_provider.dart';
 import 'package:crimpdeq/providers/schedule_provider.dart';
 import 'package:crimpdeq/providers/theme_mode_provider.dart';
@@ -12,6 +13,9 @@ import 'package:crimpdeq/screens/crimpdeq_screen.dart';
 import 'package:crimpdeq/theme.dart';
 import 'package:crimpdeq/widgets/training_charts.dart';
 import 'package:fl_chart/fl_chart.dart';
+
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -85,6 +89,25 @@ class _Recorded extends BenchmarkRecorder {
     bestKg: bestKg,
     trace: const [],
   );
+}
+
+/// A live recording in a fixed state that records its resets and finishes.
+class _FixedLive extends LiveRecorder {
+  _FixedLive(this.initialState);
+
+  final LiveRecording initialState;
+  final calls = <String>[];
+
+  @override
+  LiveRecording build() => initialState;
+
+  void set(LiveRecording recording) => state = recording;
+
+  @override
+  void resetPeak() => calls.add('resetPeak');
+
+  @override
+  Future<void> finish() async => calls.add('finish');
 }
 
 const _deviceId = '00:11:22:33:44:55';
@@ -210,6 +233,14 @@ Future<_FakeProgressor> _pumpScreen(
 /// Opens a training page from the navigation bar.
 Future<void> _openPage(WidgetTester tester, String label) async {
   await tester.tap(find.widgetWithText(NavigationDestination, label));
+  await tester.pumpAndSettle();
+}
+
+/// Opens the live force from the app bar menu.
+Future<void> _openLive(WidgetTester tester) async {
+  await tester.tap(find.byTooltip('More'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('Live force'));
   await tester.pumpAndSettle();
 }
 
@@ -1953,6 +1984,176 @@ void main() {
       expect(find.byType(CrimpdeqScreen), findsOne);
     });
   }
+
+  testWidgets('keeps the live screen while recording', (tester) async {
+    final live = _FixedLive((
+      recording: false,
+      starting: false,
+      startedAt: null,
+      trace: const [],
+      peak: null,
+      samples: const [],
+    ));
+    await _pumpScreen(
+      tester,
+      ProgressorState(
+        connection: _connected,
+        measurement: const MeasurementState(isMeasuring: true, currentKg: 30),
+      ),
+      deviceTools: false,
+      overrides: [liveRecorderProvider.overrideWith(() => live)],
+    );
+    await _openLive(tester);
+    expect(find.text('Start'), findsOne);
+    // Nor while it starts, which would record out of sight.
+    live.set((
+      recording: false,
+      starting: true,
+      startedAt: null,
+      trace: const [],
+      peak: null,
+      samples: const [],
+    ));
+    await tester.pump();
+    expect(await tester.binding.handlePopRoute(), isTrue);
+    await tester.pumpAndSettle();
+    expect(find.byType(LiveScreen), findsOne);
+    tester
+        .state<ScaffoldMessengerState>(find.byType(ScaffoldMessenger))
+        .removeCurrentSnackBar();
+
+    live.set((
+      recording: true,
+      starting: false,
+      startedAt: DateTime(2026, 10, 27, 7, 20),
+      // 72.3 s in, at 30 kg after a 32.5 kg peak.
+      trace: [for (var i = 0; i <= 723; i++) FlSpot(i / 10, 30)],
+      peak: const FlSpot(40, 32.5),
+      samples: const [],
+    ));
+    await tester.pump();
+    expect(find.text('LIVE'), findsOne);
+    expect(find.text('01:12'), findsOne);
+    expect(find.text('30.0 kg'), findsOne);
+    expect(find.text('32.5 kg'), findsOne);
+    // The latest 15 s, with the peak marked though it is before them.
+    final graph = tester.widget<LiveForceGraph>(find.byType(LiveForceGraph));
+    expect(graph.trace.first.x, lessThanOrEqualTo(72.3 - 15));
+    expect(graph.trace.length, lessThan(160));
+    expect(graph.peak, const FlSpot(40, 32.5));
+
+    await tester.tap(find.text('Reset Max'));
+    await tester.tap(find.text('Finish'));
+    expect(live.calls, ['resetPeak', 'finish']);
+    // Neither the back button nor the gesture leaves the recording.
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    expect(await tester.binding.handlePopRoute(), isTrue);
+    await tester.pumpAndSettle();
+    expect(find.text('Finish the recording to leave.'), findsOne);
+    expect(find.byType(LiveScreen), findsOne);
+  });
+
+  testWidgets('blocks a live recording during a workout', (tester) async {
+    await _pumpScreen(
+      tester,
+      ProgressorState(connection: _connected),
+      deviceTools: false,
+      overrides: [
+        workoutProvider.overrideWith(
+          () => _FixedWorkout(
+            WorkoutState(plans: [strength], phase: WorkoutPhase.hold),
+          ),
+        ),
+      ],
+    );
+    await _openLive(tester);
+    expect(find.text('Finish the workout or warm-up to start.'), findsOne);
+    expect(
+      tester
+          .widget<ButtonStyleButton>(
+            find.ancestor(
+              of: find.text('Start'),
+              matching: find.byWidgetPredicate(
+                (widget) => widget is ButtonStyleButton,
+              ),
+            ),
+          )
+          .onPressed,
+      isNull,
+    );
+  });
+
+  testWidgets('exports a finished live recording as CSV', (tester) async {
+    final shared = <Map<Object?, Object?>>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final temp = Directory.systemTemp.createTempSync('crimpdeq_test');
+    addTearDown(() => temp.deleteSync(recursive: true));
+    messenger.setMockMethodCallHandler(
+      const MethodChannel('plugins.flutter.io/path_provider'),
+      (call) async => temp.path,
+    );
+    messenger.setMockMethodCallHandler(
+      const MethodChannel('dev.fluttercommunity.plus/share'),
+      (call) async {
+        shared.add(call.arguments as Map<Object?, Object?>);
+        return 'dev.fluttercommunity.plus/share/unavailable';
+      },
+    );
+    addTearDown(() {
+      for (final channel in [
+        'plugins.flutter.io/path_provider',
+        'dev.fluttercommunity.plus/share',
+      ]) {
+        messenger.setMockMethodCallHandler(MethodChannel(channel), null);
+      }
+    });
+    await _pumpScreen(
+      tester,
+      ProgressorState(connection: _connected),
+      deviceTools: false,
+      overrides: [
+        liveRecorderProvider.overrideWith(
+          () => _FixedLive((
+            recording: false,
+            starting: false,
+            startedAt: DateTime(2026, 10, 27, 7, 20, 5),
+            trace: const [FlSpot(0, 1), FlSpot(64.9, 22.4)],
+            peak: const FlSpot(64.9, 22.45),
+            samples: const [
+              WeightMeasurement(weightKg: 1, timestampUs: 0),
+              WeightMeasurement(weightKg: 22.45, timestampUs: 64900000),
+            ],
+          )),
+        ),
+      ],
+    );
+    await _openLive(tester);
+
+    expect(find.text('Tue 27 Oct · 07:20'), findsOne);
+    expect(find.text('22.4 kg'), findsOne);
+    expect(find.text('1:05'), findsOne);
+    expect(find.text('2'), findsOne);
+    expect(
+      tester.widget<RecordedForceGraph>(find.byType(RecordedForceGraph)).peak,
+      const FlSpot(64.9, 22.45),
+    );
+
+    // The file is written outside the fake async zone.
+    await tester.runAsync(() async {
+      await tester.tap(find.text('Export CSV'));
+      for (var i = 0; i < 50 && shared.isEmpty; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+    });
+    final path = (shared.single['paths']! as List).single as String;
+    expect(path, endsWith('/crimpdeq-2026-10-27-072005.csv'));
+    expect(shared.single['mimeTypes'], ['text/csv']);
+    expect(
+      File(path).readAsStringSync(),
+      'time_s,force_kg\n0.000000,1.000\n64.900000,22.450\n',
+    );
+  });
 
   for (final (size, ratio, scale) in [
     (const Size(1080, 2340), 3.0, 1.0),

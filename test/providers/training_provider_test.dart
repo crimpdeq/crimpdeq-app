@@ -6,11 +6,13 @@ import 'package:crimpdeq/analysis/warmup.dart';
 import 'package:crimpdeq/models/progressor_models.dart';
 import 'package:crimpdeq/models/training_models.dart';
 import 'package:crimpdeq/protocol/progressor_protocol.dart';
+import 'package:crimpdeq/providers/live_provider.dart';
 import 'package:crimpdeq/providers/progressor_provider.dart';
 import 'package:crimpdeq/providers/schedule_provider.dart';
 import 'package:crimpdeq/providers/training_provider.dart';
 import 'package:crimpdeq/providers/warmup_provider.dart';
 import 'package:crimpdeq/providers/workout_feedback_provider.dart';
+import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -589,6 +591,104 @@ void main() {
     expect(recording.trace, hasLength(70));
     expect(recording.trace.last.x, closeTo(6.9, 1e-9));
     expect(recording.trace.last.y, 25);
+  });
+
+  testWidgets('records the live force, its max and every sample', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final feedback = _Feedback();
+    final container = _measuring(feedback: feedback);
+    addTearDown(container.dispose);
+    final device =
+        container.read(progressorProvider.notifier) as _MeasuringProgressor;
+    final recorder = container.read(liveRecorderProvider.notifier);
+    LiveRecording live() => container.read(liveRecorderProvider);
+
+    device
+      ..link()
+      ..setMeasuring(false);
+    final starting = recorder.start();
+    expect(live().starting, isTrue);
+    await starting;
+    expect(live().recording, isTrue);
+    expect(live().starting, isFalse);
+    expect(device.starts, 1);
+    // Timed from the first sample.
+    device.samples.add([..._pull(10, 1, 500), ..._pull(30, 1, 1500)]);
+    await tester.pump();
+    expect(live().peak, const FlSpot(1, 30));
+
+    recorder.resetPeak();
+    expect(live().peak, isNull);
+    // A tare moves the timeline back: the recording continues.
+    device.samples.add(_pull(20, 1, 0));
+    await tester.pump();
+    expect(live().peak, const FlSpot(1.9, 20));
+    expect(live().samples, isEmpty);
+
+    await recorder.finish();
+    device.samples.add(_pull(40, 1, 1000));
+    await tester.pump();
+    final finished = live();
+    expect(finished.recording, isFalse);
+    expect(device.state.measurement.isMeasuring, isFalse);
+    expect(finished.samples, hasLength(30));
+    expect(finished.samples.first.timestampUs, 0);
+    expect(finished.samples.last.timestampSec, closeTo(2.8, 1e-9));
+    expect(finished.trace.first.x, 0);
+    expect(finished.trace.last.x, closeTo(2.8, 1e-9));
+    expect(feedback.events, ['screen true', 'screen false']);
+
+    // A disconnect finishes the recording with the samples so far.
+    await recorder.start();
+    device.samples.add(_pull(15, 0.5, 0));
+    await tester.pump();
+    device.drop();
+    await tester.pump();
+    expect(live().recording, isFalse);
+    expect(live().samples, hasLength(5));
+    expect(live().peak, const FlSpot(0, 15));
+  });
+
+  testWidgets('measures again when the measurement stops mid-recording', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final container = _measuring();
+    addTearDown(container.dispose);
+    final device =
+        container.read(progressorProvider.notifier) as _MeasuringProgressor;
+    final recorder = container.read(liveRecorderProvider.notifier);
+    device.link();
+
+    await recorder.start();
+    // Like a start that gave way to the recording, which stops the device.
+    device.setMeasuring(false);
+    await tester.pump();
+    expect(device.starts, 1);
+    expect(container.read(liveRecorderProvider).recording, isTrue);
+    expect(device.state.measurement.isMeasuring, isTrue);
+
+    // A restart that fails finishes the recording instead of retrying.
+    device.failStarts = true;
+    device.setMeasuring(false);
+    await tester.pump();
+    await tester.pump();
+    expect(device.starts, 2);
+    expect(container.read(liveRecorderProvider).recording, isFalse);
+  });
+
+  test('exports the samples as CSV in seconds and kg', () {
+    expect(
+      forceCsv(const [
+        WeightMeasurement(weightKg: 0.5, timestampUs: 0),
+        WeightMeasurement(weightKg: 12.34567, timestampUs: 1001500),
+      ]),
+      'time_s,force_kg\n'
+      '0.000000,0.500\n'
+      '1.001500,12.346\n',
+    );
   });
 
   testWidgets('keeps the reps done when the device disconnects', (
@@ -1172,6 +1272,7 @@ void main() {
     final workout = container.read(workoutProvider.notifier);
     final warmup = container.read(warmupProvider.notifier);
     final recorder = container.read(benchmarkRecorderProvider.notifier);
+    final live = container.read(liveRecorderProvider.notifier);
     final steps = trainingWarmup(
       [
         for (final hand in Hand.values)
@@ -1207,6 +1308,9 @@ void main() {
       );
       await recorder.start();
       expect(container.read(benchmarkRecorderProvider).recording, isFalse);
+      await live.start();
+      expect(container.read(liveRecorderProvider).recording, isFalse);
+      expect(container.read(liveRecorderProvider).starting, isFalse);
       await (workoutRunning ? workout.stop() : warmup.stop());
       expect(
         container.read(progressorProvider).measurement.isMeasuring,
@@ -1219,9 +1323,21 @@ void main() {
     await warmup.start(WarmupKind.training, steps);
     await workout.start([plan]);
     await recorder.start();
+    await live.start();
     expect(container.read(workoutProvider).phase, WorkoutPhase.idle);
     expect(container.read(benchmarkRecorderProvider).recording, isFalse);
+    expect(container.read(liveRecorderProvider).recording, isFalse);
     await warmup.stop();
+
+    // A live recording keeps the others from starting.
+    await live.start();
+    await workout.start([plan]);
+    await warmup.start(WarmupKind.training, steps);
+    await recorder.start();
+    expect(container.read(workoutProvider).phase, WorkoutPhase.idle);
+    expect(container.read(warmupProvider).isRunning, isFalse);
+    expect(container.read(benchmarkRecorderProvider).recording, isFalse);
+    await live.finish();
   });
 
   testWidgets('leaves a load left on out of the readiness maximum', (

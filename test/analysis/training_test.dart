@@ -409,6 +409,20 @@ void main() {
       expect(points[1].y, 11);
     });
 
+    test('keeps every point, and times the samples since the first', () {
+      final trace = ForceTrace(keepAll: true);
+      final timed = trace.addAll(_samples(_repeat(10, 20), startMs: 500));
+      expect(trace.points, hasLength(200));
+      expect(trace.points.first.x, 0);
+      expect(timed.first.timestampUs, 0);
+      expect(timed.last.timestampSec, closeTo(19.9, 1e-9));
+      // From the last point before the window, so the line reaches its edge.
+      final window = ForceTrace.latestWindow(trace.points);
+      final fromX = window.last.x - ForceTrace.windowSeconds;
+      expect(window.first.x, lessThanOrEqualTo(fromX));
+      expect(window[1].x, greaterThan(fromX));
+    });
+
     test('continues after the timeline restarts', () {
       final trace = ForceTrace();
       _samples(_repeat(10, 2)).forEach((sample) => trace.addAll([sample]));

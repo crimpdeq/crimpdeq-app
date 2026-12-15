@@ -2,11 +2,16 @@ import 'package:fl_chart/fl_chart.dart';
 
 import '../models/progressor_models.dart';
 
-/// The force of the latest [windowSeconds], which the live force graph shows:
-/// a mean point every 0.1 s, over the seconds since the first sample.
+/// The force the live force graphs show: a mean point every 0.1 s, over the
+/// seconds since the first sample. Keeps the latest [windowSeconds], or every
+/// point with [keepAll], such as for a recording.
 class ForceTrace {
+  ForceTrace({this.keepAll = false});
+
   static const windowSeconds = 15;
   static const _intervalUs = 100000;
+
+  final bool keepAll;
 
   int? _startUs;
   int? _lastUs;
@@ -19,8 +24,10 @@ class ForceTrace {
   /// changes only then.
   List<FlSpot> points = const [];
 
-  void addAll(List<WeightMeasurement> samples) {
+  /// Adds [samples], and returns them timed since the first sample.
+  List<WeightMeasurement> addAll(List<WeightMeasurement> samples) {
     final added = <FlSpot>[];
+    final timed = <WeightMeasurement>[];
     for (final sample in samples) {
       final lastUs = _lastUs;
       // A tare or restart moves the timeline back: continue the trace.
@@ -32,6 +39,7 @@ class ForceTrace {
       _kg += sample.weightKg;
       _samples++;
       final sinceStartUs = sample.timestampUs - startUs;
+      timed.add(sample.copyWith(timestampUs: sinceStartUs));
       final pointAtUs = _pointAtUs;
       if (pointAtUs == null || sinceStartUs - pointAtUs >= _intervalUs) {
         added.add(
@@ -42,11 +50,19 @@ class ForceTrace {
         _samples = 0;
       }
     }
-    if (added.isEmpty) return;
-    final all = [...points, ...added];
-    // From the last point before the window, so the line reaches its edge.
-    final fromX = all.last.x - windowSeconds;
-    final inWindow = all.indexWhere((point) => point.x > fromX);
-    points = all.sublist(inWindow > 0 ? inWindow - 1 : 0);
+    if (added.isNotEmpty) {
+      final all = [...points, ...added];
+      points = keepAll ? all : latestWindow(all);
+    }
+    return timed;
+  }
+
+  /// The points of the latest [windowSeconds], from the last one before it,
+  /// so the line reaches the window's edge.
+  static List<FlSpot> latestWindow(List<FlSpot> points) {
+    if (points.isEmpty) return points;
+    final fromX = points.last.x - windowSeconds;
+    final before = points.lastIndexWhere((point) => point.x <= fromX);
+    return before > 0 ? points.sublist(before) : points;
   }
 }

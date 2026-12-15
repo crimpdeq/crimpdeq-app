@@ -10,7 +10,11 @@ import '../providers/training_provider.dart';
 import '../providers/warmup_provider.dart';
 import '../providers/workout_feedback_provider.dart';
 
-String formatKg(double kg) => '${kg.toStringAsFixed(1)} kg';
+String formatKg(double kg) {
+  final text = kg.toStringAsFixed(1);
+  // A reading just below zero, such as after a tare, would show as "-0.0".
+  return '${text == '-0.0' ? '0.0' : text} kg';
+}
 
 /// [forceKg] as a share of [bodyKg]: "64% BW".
 String formatBodyWeightShare(double forceKg, double bodyKg) =>
@@ -114,25 +118,39 @@ class TrainingLogView extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     return switch (ref.watch(trainingLogProvider)) {
-      // The top padding keeps the floating label of a leading field visible.
-      // Above the gesture bar on a page without the navigation bar.
-      AsyncData(value: final log) => SingleChildScrollView(
-        padding: EdgeInsets.only(
-          top: 4,
-          bottom: 16 + MediaQuery.paddingOf(context).bottom,
-        ),
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: maxPageWidth),
-            child: builder(context, log),
-          ),
-        ),
+      AsyncData(value: final log) => ScrollingPage(
+        child: builder(context, log),
       ),
       AsyncError(:final error) => Center(
         child: Text('Could not load the training log: $error'),
       ),
       _ => const Center(child: CircularProgressIndicator()),
     };
+  }
+}
+
+/// A page that scrolls, centered up to [maxPageWidth].
+class ScrollingPage extends StatelessWidget {
+  const ScrollingPage({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    // The top padding keeps the floating label of a leading field visible.
+    // Above the gesture bar on a page without the navigation bar.
+    return SingleChildScrollView(
+      padding: EdgeInsets.only(
+        top: 4,
+        bottom: 16 + MediaQuery.paddingOf(context).bottom,
+      ),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: maxPageWidth),
+          child: child,
+        ),
+      ),
+    );
   }
 }
 

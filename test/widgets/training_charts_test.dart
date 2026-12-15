@@ -118,6 +118,12 @@ void main() {
     expect(holdDeltaColor(4), gainColor);
   });
 
+  test('formatKg shows a reading just below zero as 0.0 kg', () {
+    expect(formatKg(-0.04), '0.0 kg');
+    expect(formatKg(-0.06), '-0.1 kg');
+    expect(formatKg(31.25), '31.3 kg');
+  });
+
   test('formatHeld shows every hold in tenths, not a short one as 0 s', () {
     expect(formatHeld(0.4), '0.4 s');
     expect(formatHeld(7.46), '7.5 s');
