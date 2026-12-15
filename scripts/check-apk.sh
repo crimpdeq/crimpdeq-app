@@ -23,11 +23,12 @@ unzip -tq "$apk" >/dev/null || fail "$apk is not an intact zip"
 "$build_tools/zipalign" -c -P 16 4 "$apk" || fail "$apk is not aligned"
 
 certs=$("$build_tools/apksigner" verify --print-certs "$apk") || fail "$apk signature does not verify"
-signers=$(grep -c '^Signer #[0-9]* certificate DN:' <<<"$certs" || true)
-[[ $signers == 1 ]] || fail "expected 1 signer, found $signers"
-cert_sha256=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' <<<"$certs")
-grep '^Signer #1 certificate DN:' <<<"$certs"
-echo "Signer #1 certificate SHA-256: $cert_sha256"
+# Lines read "Signer #1 certificate ..." up to build-tools 36, "V2 Signer: certificate ..." after.
+cert_sha256=$(sed -n 's/.*certificate SHA-256 digest: //p' <<<"$certs" | sort -u)
+[[ $(grep -c . <<<"$cert_sha256") == 1 ]] ||
+  fail "expected 1 signer certificate, found: ${cert_sha256:-none}"
+grep -m 1 'certificate DN:' <<<"$certs"
+echo "Certificate SHA-256: $cert_sha256"
 if [[ -n ${EXPECTED_CERT_SHA256:-} ]]; then
   expected=$(tr -d ': ' <<<"$EXPECTED_CERT_SHA256" | tr '[:upper:]' '[:lower:]')
   [[ $cert_sha256 == "$expected" ]] ||
