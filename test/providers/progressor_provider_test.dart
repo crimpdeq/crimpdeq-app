@@ -255,6 +255,25 @@ void main() {
     await dispose(tester, container);
   });
 
+  testWidgets('sends a Tindeq Progressor no status read while measuring', (
+    tester,
+  ) async {
+    ble.unanswered.addAll([
+      ControlOpCode.getSampleRate,
+      ControlOpCode.getBatteryStatus,
+    ]);
+    final container = await connect(tester);
+    await tester.pump(const Duration(seconds: 6));
+    final notifier = container.read(progressorProvider.notifier);
+    unawaited(notifier.startMeasurement());
+    await tester.pump();
+    ble.writes.clear();
+
+    await tester.pump(const Duration(minutes: 1));
+    expect(ble.writes, isEmpty);
+    await dispose(tester, container);
+  });
+
   // The second previous measurement passed half the u32 range, where the jump
   // back after the start looks like a wrap.
   for (final staleMs in [5000, 2400000]) {

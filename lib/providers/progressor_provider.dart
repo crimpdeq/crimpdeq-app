@@ -803,9 +803,13 @@ class ProgressorNotifier extends _$ProgressorNotifier {
   Future<void> _readBattery() async {
     // A Tindeq Progressor must stop measuring before it samples the battery.
     // The Crimpdeq fuel gauge status needs no sample, so long workouts keep
-    // it current.
+    // it current. The status command came with the sample rate one, which the
+    // connection asks for: a Tindeq Progressor knows neither, and stops
+    // streaming after the status command (issue #47).
     if (state.measurement.isMeasuring) {
-      await _send(ControlOpCode.getBatteryStatus);
+      if (state.deviceInfo.sampleRate != null) {
+        await _send(ControlOpCode.getBatteryStatus);
+      }
       return;
     }
     final connectionId = _connectionId;
