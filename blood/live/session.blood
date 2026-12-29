@@ -1,0 +1,211 @@
+/// What the live force screen shows, and how a Crimpdeq's notifications change it. No Bluetooth and
+/// no drawing here, so the tests run it without either.
+namespace live
+
+/// What the screen asks of the device.
+@derive(Copy, Eq, Show)
+pub enum Request {
+    Scan
+    StopScan
+    /// The `index` of a `Found`.
+    Connect { index: u64 }
+    Disconnect
+    Start
+    Stop
+    Tare
+}
+
+/// What the device answers, in order.
+pub enum Update {
+    Scanning
+    Found { index: u64, name: str }
+    /// Not scanning, connecting or connected, and why.
+    Idle { why: str }
+    Connecting { name: str }
+    Connected { name: str }
+    Started
+    /// A request failed, and the connection stays.
+    Failed { what: str }
+    Notification { bytes: Vec<u8> }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Link { Idle, Scanning, Connecting, Connected }
+
+@derive(Copy, Eq, Show)
+pub enum Stage {
+    /// Nothing recorded yet.
+    Ready
+    /// Start was sent, and the device has not confirmed it.
+    Starting
+    Recording
+    Finished
+}
+
+/// Soon after a start, a jump back of the device's clock is the clock restarting, not wrapping: the
+/// samples so far were still in flight from the previous measurement.
+const CLOCK_RESTART_US: i64 = 0x8000_0000
+
+pub struct Session {
+    link: Link = .Idle
+    status: str = "Turn on the Crimpdeq, then scan for it."
+    /// The names of the devices found, by `index`.
+    found: Vec<str> = []
+    low_battery: bool = false
+    stage: Stage = .Ready
+    recording: crimpdeq.Recording
+    /// None without a reading.
+    current_kg: Option<f64> = .None
+    /// Notifications that are not a valid frame, which are dropped.
+    malformed: u64 = 0
+    priv clock: crimpdeq.Unwrapper = crimpdeq.Unwrapper {}
+    priv clock_from: Option<i64> = .None
+}
+
+pub fn Session.new() -> Session {
+    Session { recording: crimpdeq.Recording.new(crimpdeq.DEFAULT_THRESHOLD_KG) }
+}
+
+/// Whether a recording can start.
+pub fn Session.can_start(s: Session) -> bool {
+    s.link is .Connected && !(s.stage is .Starting | .Recording)
+}
+
+/// Seconds from the recording's first sample to its last.
+pub fn Session.seconds(s: Session) -> f64 {
+    let n = s.recording.samples.len()
+    if n == 0 { 0.0 } else { crimpdeq.seconds(s.recording.samples[n - 1].us) }
+}
+
+pub fn Session.apply(mut s: Session, move update: Update) {
+    match move update {
+        .Scanning => {
+            s.link = .Scanning
+            s.found.clear()
+            s.status = "Scanning for devices..."
+        }
+        .Found { index, name } => {
+            // Devices are found again as they advertise.
+            if index == s.found.len() { s.found.push(move name) }
+            s.status = "Select a device to connect."
+        }
+        .Idle { why } => {
+            s.link = .Idle
+            s.status = move why
+            // The measurement ended with the connection.
+            if s.stage is .Recording { s.finish() } else if s.stage is .Starting { s.stage = .Ready }
+        }
+        .Connecting { name } => {
+            s.link = .Connecting
+            s.found.clear()
+            s.status = "Connecting to $name..."
+        }
+        .Connected { name } => {
+            s.link = .Connected
+            s.found.clear()
+            s.low_battery = false
+            s.status = "Connected to $name"
+        }
+        .Started => if s.stage is .Starting { s.stage = .Recording }
+        .Failed { what } => {
+            s.status = move what
+            if s.stage is .Starting { s.stage = .Ready }
+        }
+        .Notification { bytes } => s.receive(bytes)
+    }
+}
+
+/// Shows a request before the device gets it. False when it does not apply.
+pub fn Session.ask(mut s: Session, request: Request) -> bool {
+    match request {
+        .Scan => s.apply(.Scanning)
+        .Connect { index } => {
+            if index >= s.found.len() { return false }
+            s.apply(.Connecting { name: s.found[index].clone() })
+        }
+        .Start => {
+            if !s.can_start() { return false }
+            s.start()
+        }
+        .Stop => {
+            if !(s.stage is .Recording) { return false }
+            s.finish()
+        }
+        _ => {}
+    }
+    true
+}
+
+/// Clears the last recording, before the device is asked to start.
+priv fn Session.start(mut s: Session) {
+    s.stage = .Starting
+    s.recording = crimpdeq.Recording.new(crimpdeq.DEFAULT_THRESHOLD_KG)
+    s.current_kg = .None
+    s.clock = crimpdeq.Unwrapper {}
+    s.clock_from = .None
+}
+
+priv fn Session.finish(mut s: Session) {
+    s.recording.attempts.end()
+    s.current_kg = .None
+    s.stage = if s.recording.samples.is_empty() { .Ready } else { .Finished }
+}
+
+/// Marks the highest force from now on.
+pub fn Session.reset_peak(mut s: Session) { s.recording.peak = .None }
+
+/// Native platforms deliver one frame per notification, so a malformed one is dropped alone.
+priv fn Session.receive(mut s: Session, bytes: [u8]) {
+    let .Some(frame) = crimpdeq.parse_frame(bytes) else {
+        s.malformed += 1
+        return
+    }
+    let payload = bytes[frame.from..frame.to]
+    let message = crimpdeq.decode(frame.code, payload) catch {
+        crimpdeq.Malformed { .. } => {
+            s.malformed += 1
+            return
+        }
+    }
+    match message {
+        .WeightSamples => s.add_samples(payload)
+        .LowPower => s.low_battery = true
+        // For the screens that this one does not have.
+        _ => {}
+    }
+}
+
+priv fn Session.add_samples(mut s: Session, payload: [u8]) {
+    // Drop the samples still in flight after a stop.
+    if !(s.stage is .Recording) { return }
+    for i in 0..payload.len / crimpdeq.SAMPLE_SIZE {
+        let .Some(raw) = crimpdeq.weight_sample(payload, i) else { continue }
+        let us = raw.us.to_i64()
+        if s.clock.last is .Some(last) && us < last && last + s.clock.offset - (s.clock_from ?? last) < CLOCK_RESTART_US {
+            s.clock = crimpdeq.Unwrapper {}
+            s.clock_from = .None
+        }
+        let time = s.clock.unwrap(raw.us)
+        if s.clock_from is .None { s.clock_from = .Some(time) }
+        s.recording.add(crimpdeq.Sample { kg: raw.kg, us: time })
+        s.current_kg = .Some(raw.kg)
+    }
+}
+
+/// `x` with one decimal, as the app shows forces and times.
+pub fn tenths(x: f64) -> str {
+    let n = std.f64.round(x * 10.0).to_i64()
+    let sign = if n < 0 { "-" } else { "" }
+    let n = n.abs()
+    "$sign${n / 10}.${n % 10}"
+}
+
+pub fn format_kg(kg: f64) -> str { "${tenths(kg)} kg" }
+
+pub fn format_attempt(a: crimpdeq.Attempt) -> str { "${format_kg(a.peak_kg)} · ${tenths(a.seconds)} s" }
+
+/// "01:05".
+pub fn format_clock(seconds: f64) -> str {
+    let s = seconds.to_u64()
+    "${s / 600}${s / 60 % 10}:${s % 60 / 10}${s % 10}"
+}

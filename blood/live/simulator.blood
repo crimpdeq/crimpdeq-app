@@ -1,0 +1,67 @@
+/// A Crimpdeq without the hardware: it answers the screen's requests with the frames that the
+/// firmware sends, so all but the Bluetooth is the same.
+namespace live
+
+const NAME: str = "Crimpdeq (simulated)"
+const SAMPLE_US: u64 = 1000
+const SAMPLES: u64 = 10
+
+/// Pulls of 5 s with 3 s of rest, each 2 kg harder than the last, five in a row. Ends each pull with
+/// a slip.
+pub fn simulated_kg(us: u64) -> f64 {
+    let cycle: u64 = 8_000_000
+    let t = (us % cycle).to_f64() / 1_000_000.0
+    let load = 18.0 + 2.0 * (us / cycle % 5).to_f64()
+    let noise = ((us / SAMPLE_US * 7919) % 101).to_f64() / 101.0 - 0.5
+    let pull = if t < 1.0 { 0.0 } else if t < 1.4 { (t - 1.0) / 0.4 } else if t < 5.8 { 1.0 - 0.03 * (t - 1.4) } else if t < 6.0 { (6.0 - t) * 4.3 } else { 0.0 }
+    load * pull + noise * (0.04 + 0.5 * pull)
+}
+
+/// The notification with the `SAMPLES` samples from `us`.
+pub fn simulated_frame(us: u64, tare_kg: f64) -> Vec<u8> {
+    let bytes: Vec<u8> = [crimpdeq.WEIGHT_CODE, (SAMPLES * crimpdeq.SAMPLE_SIZE).to_u8()]
+    for i in 0..SAMPLES {
+        let at = us + i * SAMPLE_US
+        crimpdeq.push_f32(mut bytes, simulated_kg(at) - tare_kg)
+        bytes.push_u32_le(at.to_u32())
+    }
+    bytes
+}
+
+pub struct Simulator {
+    /// When the measurement started, on the computer's clock.
+    priv started: Option<u64> = .None
+    priv sent_us: u64 = 0
+    priv tare_kg: f64 = 0.0
+}
+
+pub fn Simulator.new() -> Simulator { Simulator {} }
+
+pub fn Simulator.ask(mut m: Simulator, request: Request, now: u64, mut out: Vec<Update>) {
+    match request {
+        .Scan => out.push(.Found { index: 0, name: NAME })
+        .StopScan => out.push(.Idle { why: SCAN_HINT })
+        .Connect { .. } => out.push(.Connected { name: NAME })
+        .Disconnect => {
+            m.started = .None
+            out.push(.Idle { why: "Disconnected" })
+        }
+        .Start => {
+            m.started = .Some(now)
+            m.sent_us = 0
+            out.push(.Started)
+        }
+        .Stop => m.started = .None
+        .Tare => m.tare_kg = simulated_kg(m.sent_us)
+    }
+}
+
+/// The notifications that a Crimpdeq would have sent by `now`.
+pub fn Simulator.poll(mut m: Simulator, now: u64, mut out: Vec<Update>) {
+    let .Some(started) = m.started else { return }
+    let step = SAMPLES * SAMPLE_US
+    while m.sent_us + step <= (now - started) / 1000 {
+        out.push(.Notification { bytes: simulated_frame(m.sent_us, m.tare_kg) })
+        m.sent_us += step
+    }
+}

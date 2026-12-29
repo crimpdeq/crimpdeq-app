@@ -1,0 +1,46 @@
+/// Renders a state of the screen from simulated samples, to look at it without a device:
+/// `live-preview scan|recording|finished|lost --headless-render out.png --frames 2`.
+namespace live.preview
+
+/// A recording of `seconds` from the simulator, still running.
+pub fn recorded(seconds: u64) -> live.Session {
+    let s = connected()
+    let simulator = live.Simulator.new()
+    let out: Vec<live.Update> = []
+    let _ = s.ask(.Start)
+    simulator.ask(.Start, 0, mut out)
+    simulator.poll(seconds * 1_000_000_000, mut out)
+    for next in move out { s.apply(move next) }
+    s
+}
+
+pub fn connected() -> live.Session {
+    let s = live.Session.new()
+    let _ = s.ask(.Scan)
+    s.apply(.Found { index: 0, name: "Crimpdeq" })
+    s.apply(.Connected { name: "Crimpdeq" })
+    s
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost } {
+        let args = std.os.args()
+        let state = if args.is_empty() { "" } else { args[0] }
+        let session = live.Session.new()
+        if state == "scan" {
+            let _ = session.ask(.Scan)
+            session.apply(.Found { index: 0, name: "Crimpdeq" })
+            session.apply(.Found { index: 1, name: "Progressor_1234" })
+        } else if state == "recording" {
+            session = recorded(37)
+        } else if state == "finished" {
+            session = recorded(37)
+            let _ = session.ask(.Stop)
+        } else if state == "lost" {
+            session = recorded(4)
+            session.apply(.Notification { bytes: [4, 0] })
+            session.apply(.Idle { why: "The Crimpdeq disconnected." })
+        }
+        ui.app.run("Preview", live.WIDTH, live.HEIGHT, move session, live.draw, { mut _s, move _msg, mut _cmds => {} })
+    }
+}

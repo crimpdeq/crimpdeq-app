@@ -1,0 +1,78 @@
+/// The window: draws the session, and passes requests and updates between it and the device.
+/// `--simulate` replaces the Bluetooth with a simulated Crimpdeq.
+namespace live
+
+@derive(Copy, Eq)
+priv enum Win { Main }
+
+pub struct App {
+    session: Session
+    radio: Radio = Radio {}
+    simulator: Simulator = Simulator {}
+    simulated: bool
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost, bleed.Native } {
+        let simulated = false
+        for arg in std.os.args() { if arg == "--simulate" { simulated = true } }
+        show(simulated)
+    }
+}
+
+/// Runs the window until it closes.
+priv fn show(simulated: bool) -> u8 needs { ui.WindowHost, bleed.System } {
+    let app = App { session: Session.new(), simulated }
+    let runner = ui.app.Runner.open<Win, Msg>()
+    defer runner.close()
+    let name = if simulated { "Crimpdeq (simulated)" } else { "Crimpdeq" }
+    let spec = ui.app.WindowSpec {
+        kind: .Standard { initial_size: ui.app.Size.new(WIDTH, HEIGHT), min: .Some(ui.app.Size.new(400.0, 560.0)) }
+        capacity: 1024
+    }
+    let status: u8 = 0
+    while runner.next(
+        mut app,
+        { app, mut shell =>
+            shell.window_with(.Main, name, spec)
+            if app.radio.fd is .Some(fd) { shell.fd(fd, .Wake) }
+            // The end of a scan, a tare without samples after it, and the simulator.
+            if app.simulated {
+                shell.every("wake", std.time.millis(10), .Wake)
+            } else if !(app.session.link is .Idle) {
+                shell.every("wake", std.time.millis(250), .Wake)
+            }
+        },
+        { _w, app, mut v => draw(app.session, mut v) },
+        { mut app, move msg, mut cmds => update(mut app, msg, mut cmds) },
+    ) {
+        if runner.has_open_error(.Main) {
+            status = 2
+            break
+        }
+    }
+    app.radio.close()
+    status
+}
+
+priv fn update(mut app: App, msg: Msg, mut cmds: ui.Cmds<Msg>) needs { bleed.System } {
+    let out: Vec<Update> = []
+    match msg {
+        .Wake => if app.simulated { app.simulator.poll(std.sys.Clock.now(), mut out) } else { app.radio.poll(mut out) }
+        .Ask(request) => if app.session.ask(request) {
+            match request {
+                .Scan | .Connect { .. } => cmds.after(std.time.millis(50), .Send(request))
+                _ => cmds.send(.Send(request))
+            }
+        }
+        .Send(request) => if app.simulated {
+            app.simulator.ask(request, std.sys.Clock.now(), mut out)
+        } else {
+            app.radio.ask(request, mut out)
+            // What arrived while it waited does not wake the window again.
+            app.radio.poll(mut out)
+        }
+        .ResetMax => app.session.reset_peak()
+    }
+    for next in move out { app.session.apply(move next) }
+}

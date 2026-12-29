@@ -23,4 +23,6 @@ reference/build.sh dart reference.dart "$work/reference"
   printf ']}\n'
 } > "$work/cases.json"
 blood-anything app record "$work/cases.json" "$work/recording"
-blood-anything app gate "$work/recording" --package .
+# As a binary: blood-anything takes a workspace for one that it generated.
+blood build crimpdeq.main -o "$work/port"
+blood-anything app gate "$work/recording" --binary "$work/port"

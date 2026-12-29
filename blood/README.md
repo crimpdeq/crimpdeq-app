@@ -1,11 +1,9 @@
 # Crimpdeq core in Blood
 
 A port of `lib/protocol/` and `lib/analysis/` to [Blood](https://blood-lang.org), with the best
-benchmark and hold time functions of `lib/models/training_models.dart` that they use. It has no UI,
-Bluetooth or storage, and **the app does not use it yet**: the Flutter app in `lib/` is unchanged.
-
-The rest of the app waits for a UI framework. [Vorma](https://vorma.dev), the planned one, had not
-published its Blood version as of 2026-12-29.
+benchmark and hold time functions of `lib/models/training_models.dart` that they use. **The app does
+not use it yet**: the Flutter app in `lib/` is unchanged. [`live/`](live/README.md) is a trial of
+one screen on it, for macOS.
 
 | File                | Port of                                                                                    |
 | ------------------- | ------------------------------------------------------------------------------------------ |
@@ -15,13 +13,13 @@ published its Blood version as of 2026-12-29.
 | `calibration.blood` | `battery`, `calibration_check`, `calibration_curve`                                        |
 | `training.blood`    | `opengrips_curve`, `warmup`                                                                |
 
-Blood is pre-alpha and breaks compatibility between releases, so `package.blood` pins 0.0.25, the
+Blood is pre-alpha and breaks compatibility between releases, so `workspace.blood` pins 0.0.25, the
 latest version that blood-anything 0.3.0 accepts.
 
 ## Checks
 
 ```sh
-blood check && blood lint && blood test
+blood check && blood lint && blood test     # with live/
 ./verify.sh      # needs dart and blood-anything 0.3.0 on the PATH, and the pub cache filled
 ```
 
