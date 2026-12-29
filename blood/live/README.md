@@ -29,9 +29,9 @@ blood build live.preview.main -o .ports/live-preview
 
 ## Limits
 
-- The window stops responding while it connects, for up to 10 s when the device is gone, and while
-  macOS asks for the Bluetooth permission. `bleed`'s calls wait, and Blood does not let them run on
-  another thread, as `bleed` does not mark its system bindings as thread-safe.
+- The window stops responding while it connects, for up to 10 s when the device is gone. `bleed`'s
+  calls wait, and Blood does not let them run on another thread, as `bleed` does not mark its system
+  bindings as thread-safe.
 - Of the Live tab, it does not save or export recordings, graph a finished one, reconnect to the last
   device, or keep the screen on. The hold threshold is always the default, and the colors are dark.
 - The bundle is signed for the Mac that builds it, so it cannot be given to others.

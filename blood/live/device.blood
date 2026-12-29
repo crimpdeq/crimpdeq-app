@@ -4,7 +4,11 @@
 namespace live
 
 const SECOND: u64 = 1_000_000_000
-const OPEN_TIME: u64 = 60 * SECOND
+const OPEN_TIME: u64 = 5 * SECOND
+/// Enough for macOS to show its prompt, which the window does not wait for.
+const ASK_TIME: u64 = SECOND / 5
+/// `CBManagerAuthorization.notDetermined`: the user has not answered the prompt.
+const UNDECIDED: i64 = 0
 const SCAN_TIME: u64 = 10 * SECOND
 const CONNECT_TIME: u64 = 5 * SECOND
 const COMMAND_TIME: u64 = 2 * SECOND
@@ -16,6 +20,10 @@ const SCAN_HINT: str = "Turn on the Crimpdeq, then scan for it."
 pub struct Radio {
     /// Empty until the first scan, which is when macOS asks for the permission, then one, kept.
     priv ble: Vec<bleed.Ble> = []
+    /// Whether the prompt was shown. Each try leaves a Bluetooth manager behind, so there is one.
+    priv asked: bool = false
+    /// The scan starts once the user answers the prompt.
+    priv waiting: bool = false
     /// Readable when a notification arrived.
     fd: Option<i32> = .None
     priv devices: Vec<bleed.Device> = []
@@ -32,8 +40,9 @@ pub struct Radio {
 pub fn Radio.ask(mut r: Radio, request: Request, mut out: Vec<Update>) needs { bleed.System } {
     try {
         match request {
-            .Scan => r.scan()?
+            .Scan => r.scan(mut out)?
             .StopScan => {
+                r.waiting = false
                 r.stop_scan()
                 out.push(.Idle { why: SCAN_HINT })
             }
@@ -62,6 +71,11 @@ pub fn Radio.ask(mut r: Radio, request: Request, mut out: Vec<Update>) needs { b
 /// Reads everything that arrived, without waiting.
 pub fn Radio.poll(mut r: Radio, mut out: Vec<Update>) needs { bleed.System } {
     try {
+        if r.waiting && !undecided() {
+            r.waiting = false
+            out.push(.Scanning)
+            r.scan(mut out)?
+        }
         while r.next()? is .Some(event) {
             match move event {
                 .Notified { value, .. } => {
@@ -107,11 +121,32 @@ priv fn Radio.next(mut r: Radio) -> Option<bleed.Event> needs { bleed.System } f
     r.ble[0].next(.Some(0))?
 }
 
-priv fn Radio.scan(mut r: Radio) needs { bleed.System } fails { bleed.BleError } {
-    if r.ble.is_empty() {
-        let ble = bleed.Ble.open(.None, OPEN_TIME)?
-        r.fd = .Some(ble.fd())
-        r.ble.push(move ble)
+priv fn undecided() -> bool needs { bleed.System } {
+    bleed.Cb.authorization(bleed.Cb.manager_class()) == UNDECIDED
+}
+
+/// Opens the Bluetooth. False while macOS asks the user, whose answer `poll` looks for.
+priv fn Radio.open(mut r: Radio) -> bool needs { bleed.System } fails { bleed.BleError } {
+    if !r.ble.is_empty() { return true }
+    let asking = undecided()
+    if asking && r.asked { return false }
+    r.asked = asking
+    let ble = bleed.Ble.open(.None, if asking { ASK_TIME } else { OPEN_TIME }) catch {
+        e => {
+            if asking && e is .TimedOut { return false }
+            fail e
+        }
+    }
+    r.fd = .Some(ble.fd())
+    r.ble.push(move ble)
+    true
+}
+
+priv fn Radio.scan(mut r: Radio, mut out: Vec<Update>) needs { bleed.System } fails { bleed.BleError } {
+    if !r.open()? {
+        r.waiting = true
+        out.push(.Asking)
+        return
     }
     r.devices.clear()
     r.names.clear()

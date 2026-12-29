@@ -18,6 +18,8 @@ pub enum Request {
 /// What the device answers, in order.
 pub enum Update {
     Scanning
+    /// The scan waits for the user to allow the Bluetooth.
+    Asking
     Found { index: u64, name: str }
     /// Not scanning, connecting or connected, and why.
     Idle { why: str }
@@ -84,6 +86,7 @@ pub fn Session.apply(mut s: Session, move update: Update) {
             s.found.clear()
             s.status = "Scanning for devices..."
         }
+        .Asking => s.status = "Allow Bluetooth in the macOS prompt to scan."
         .Found { index, name } => {
             // Devices are found again as they advertise.
             if index == s.found.len() { s.found.push(move name) }

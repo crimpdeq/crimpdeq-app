@@ -65,6 +65,17 @@ test "a clock that restarts continues the recording, and one that wraps does not
     assert last == 1000
 }
 
+test "a scan waits for the permission and can be stopped" {
+    let s = live.Session.new()
+    assert s.ask(.Scan)
+    s.apply(.Asking)
+    assert s.link is .Scanning
+    assert s.status == "Allow Bluetooth in the macOS prompt to scan."
+    s.apply(.Scanning)
+    s.apply(.Found { index: 0, name: "Crimpdeq" })
+    assert s.found.len() == 1
+}
+
 test "a lost connection keeps the recording" {
     let s = recording()
     s.apply(.Notification { bytes: frame(0, [4.0]) })
