@@ -193,6 +193,37 @@ void main() {
     await workout.stop();
   });
 
+  testWidgets('sees a release in the batch that ends a hold', (tester) async {
+    final container = _container();
+    addTearDown(container.dispose);
+    final workout = container.read(workoutProvider.notifier);
+    WorkoutState state() => container.read(workoutProvider);
+    var ms = 0;
+    List<WeightMeasurement> samples(double kg, int count) => [
+      for (var i = 0; i < count; i++)
+        WeightMeasurement(weightKg: kg, timestampUs: (ms += 100) * 1000),
+    ];
+
+    for (final rest in [0, 3]) {
+      await workout.startCustom(runOf([_block(rest: rest)]));
+      // The 2 s hold ends within the batch, which also has the release.
+      workout.addSamples([
+        ...samples(0, 1),
+        ...samples(28, 21),
+        ...samples(0, 2),
+      ]);
+      expect(state().actualSeconds.single, closeTo(2, 1e-9));
+      // Pulling again from the next batch on.
+      if (rest > 0) {
+        workout.addSamples(samples(28, 1));
+        await tester.pump(Duration(seconds: rest));
+      }
+      workout.addSamples(samples(28, 10));
+      expect(state().holding, isTrue, reason: '$rest s rest');
+      await workout.stop();
+    }
+  });
+
   testWidgets('keeps short, skipped and redone reps in their place', (
     tester,
   ) async {

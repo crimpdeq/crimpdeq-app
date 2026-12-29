@@ -662,6 +662,10 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
     if (!identical(_trace.points, state.forceTrace)) {
       state = state.copyWith(forceTrace: _trace.points);
     }
+    _track(samples);
+  }
+
+  void _track(List<WeightMeasurement> samples) {
     switch (state.phase) {
       case WorkoutPhase.hold:
         _trackHold(samples);
@@ -676,10 +680,12 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
     final hold = _hold!;
     final target = state.target;
     final endsAtTarget = state.custom != null;
-    for (final sample in samples) {
+    for (final (index, sample) in samples.indexed) {
       hold.add(sample);
-      if (endsAtTarget && hold.heldSeconds >= target) {
+      if (endsAtTarget && (hold.failed || hold.heldSeconds >= target)) {
         finishRep();
+        // The rest of the batch can have the release the next hold waits for.
+        _track(samples.sublist(index + 1));
         return;
       }
     }
