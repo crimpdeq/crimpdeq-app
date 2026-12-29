@@ -65,6 +65,37 @@ test "a clock that restarts continues the recording, and one that wraps does not
     assert last == 1000
 }
 
+test "a start after a tare restarts the clock late in a recording" {
+    // 40 and 90 minutes in: the second one has already wrapped once.
+    for wraps in 0..2u64 {
+        let s = recording()
+        s.apply(.Notification { bytes: frame(0, [1.0]) })
+        s.apply(.Notification { bytes: frame(2_400_000_000, [1.0]) })
+        if wraps == 1 {
+            s.apply(.Notification { bytes: frame(4_294_967_000, [1.0]) })
+            s.apply(.Notification { bytes: frame(1_100_000_000, [1.0]) })
+            s.apply(.Notification { bytes: frame(2_400_000_000, [1.0]) })
+        }
+        let before = s.seconds()
+        s.apply(.Restarted)
+        s.apply(.Notification { bytes: frame(0, [1.0, 1.0]) })
+        assert s.seconds() >= before
+        assert s.seconds() < before + 0.1
+    }
+}
+
+test "samples from before a tare do not show that the device measures again" {
+    let second: u64 = 1_000_000_000
+    let tare = 100 * second
+    let at = tare + second
+    let weight = frame(0, [1.0])
+    assert !live.shows_resumed(weight, tare, at)
+    assert !live.shows_resumed(weight, tare + second / 10, at)
+    assert live.shows_resumed(weight, tare + second / 2, at)
+    assert !live.shows_resumed([4, 0], tare + second / 2, at)
+    assert !live.shows_resumed([], tare + second / 2, at)
+}
+
 test "a scan waits for the permission and can be stopped" {
     let s = live.Session.new()
     assert s.ask(.Scan)

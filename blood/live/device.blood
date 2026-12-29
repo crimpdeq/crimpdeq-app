@@ -15,6 +15,8 @@ const COMMAND_TIME: u64 = 2 * SECOND
 /// Firmware before 2.1 stops measuring after a tare, and ignores a start that comes too soon.
 const TARE_RESUME_TIME: u64 = SECOND
 const TARE_RESUMES: u64 = 3
+/// Samples taken before a tare still arrive for a while, and do not show that it measures again.
+const TARE_SETTLE_TIME: u64 = 3 * SECOND / 10
 const SCAN_HINT: str = "Turn on the Crimpdeq, then scan for it."
 
 pub struct Radio {
@@ -79,7 +81,7 @@ pub fn Radio.poll(mut r: Radio, mut out: Vec<Update>) needs { bleed.System } {
         while r.next()? is .Some(event) {
             match move event {
                 .Notified { value, .. } => {
-                    r.resume_at = .None
+                    if r.resume_at is .Some(at) && shows_resumed(value, std.sys.Clock.now(), at) { r.resume_at = .None }
                     out.push(.Notification { bytes: move value })
                 }
                 .Found(ad) => r.found(ad, mut out)
@@ -102,10 +104,16 @@ pub fn Radio.poll(mut r: Radio, mut out: Vec<Update>) needs { bleed.System } {
         out.push(.Idle { why: "No Crimpdeq found. Turn it on, keep it near this Mac, and disconnect it from other phones and apps, then scan again." })
     }
     if r.resume_at is .Some(at) && now >= at {
-        let _ = r.command(.StartMeasurement, mut out)
+        if r.command(.StartMeasurement, mut out) { out.push(.Restarted) }
         r.resumes += 1
         r.resume_at = if r.resumes < TARE_RESUMES { .Some(now + TARE_RESUME_TIME) } else { .None }
     }
+}
+
+/// Whether a notification shows that the device measures after a tare, `resume_at` being when to
+/// start it again.
+pub fn shows_resumed(bytes: [u8], now: u64, resume_at: u64) -> bool {
+    bytes.len > 0 && bytes[0] == crimpdeq.WEIGHT_CODE && now + TARE_RESUME_TIME >= resume_at + TARE_SETTLE_TIME
 }
 
 /// Stops measuring and disconnects, before the app ends.

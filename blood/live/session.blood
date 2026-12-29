@@ -26,6 +26,8 @@ pub enum Update {
     Connecting { name: str }
     Connected { name: str }
     Started
+    /// The device was started again after a tare that stopped it, which restarts its clock.
+    Restarted
     /// A request failed, and the connection stays.
     Failed { what: str }
     Notification { bytes: Vec<u8> }
@@ -61,6 +63,7 @@ pub struct Session {
     /// Notifications that are not a valid frame, which are dropped.
     malformed: u64 = 0
     priv clock: crimpdeq.Unwrapper = crimpdeq.Unwrapper {}
+    /// The time at the last start: soon after it, a jump back is the clock restarting.
     priv clock_from: Option<i64> = .None
 }
 
@@ -110,6 +113,7 @@ pub fn Session.apply(mut s: Session, move update: Update) {
             s.status = "Connected to $name"
         }
         .Started => if s.stage is .Starting { s.stage = .Recording }
+        .Restarted => if s.clock.last is .Some(last) { s.clock_from = .Some(last + s.clock.offset) }
         .Failed { what } => {
             s.status = move what
             if s.stage is .Starting { s.stage = .Ready }
