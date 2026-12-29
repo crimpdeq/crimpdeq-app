@@ -42,7 +42,7 @@ final class ProgressorNotifierProvider
 }
 
 String _$progressorNotifierHash() =>
-    r'4d373f7110c375b1b46ca317a78b4eb553d9833e';
+    r'3c3f685e5f6bb941a91b54a4437c172c9a426a0e';
 
 abstract class _$ProgressorNotifier extends $Notifier<ProgressorState> {
   ProgressorState build();
