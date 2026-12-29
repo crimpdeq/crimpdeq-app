@@ -56,6 +56,8 @@ pub struct Session {
     /// The names of the devices found, by `index`.
     found: Vec<str> = []
     low_battery: bool = false
+    /// Why the last request failed, or empty.
+    problem: str = ""
     stage: Stage = .Ready
     recording: crimpdeq.Recording
     /// None without a reading.
@@ -98,6 +100,7 @@ pub fn Session.apply(mut s: Session, move update: Update) {
         .Idle { why } => {
             s.link = .Idle
             s.status = move why
+            s.problem = ""
             // The measurement ended with the connection.
             if s.stage is .Recording { s.finish() } else if s.stage is .Starting { s.stage = .Ready }
         }
@@ -113,9 +116,12 @@ pub fn Session.apply(mut s: Session, move update: Update) {
             s.status = "Connected to $name"
         }
         .Started => if s.stage is .Starting { s.stage = .Recording }
-        .Restarted => if s.clock.last is .Some(last) { s.clock_from = .Some(last + s.clock.offset) }
+        .Restarted => {
+            s.problem = ""
+            if s.clock.last is .Some(last) { s.clock_from = .Some(last + s.clock.offset) }
+        }
         .Failed { what } => {
-            s.status = move what
+            s.problem = move what
             if s.stage is .Starting { s.stage = .Ready }
         }
         .Notification { bytes } => s.receive(bytes)
@@ -124,6 +130,7 @@ pub fn Session.apply(mut s: Session, move update: Update) {
 
 /// Shows a request before the device gets it. False when it does not apply.
 pub fn Session.ask(mut s: Session, request: Request) -> bool {
+    s.problem = ""
     match request {
         .Scan => s.apply(.Scanning)
         .Connect { index } => {

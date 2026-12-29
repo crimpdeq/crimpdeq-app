@@ -99,6 +99,10 @@ priv fn button(mut v: ui.View<Msg>, key: str, label: str, look: Look, w: ui.Sizi
     }
 }
 
+priv fn problem(s: Session, mut v: ui.View<Msg>) {
+    if !s.problem.is_empty() { paragraph(mut v, "problem", s.problem, error_color()) }
+}
+
 priv fn connection_card(s: Session, mut v: ui.View<Msg>) {
     card(mut v, "connection", .Hug) { mut v =>
         v.row("head", ui.Box { gap: 12.0, align: .Center }) { mut v =>
@@ -113,6 +117,7 @@ priv fn connection_card(s: Session, mut v: ui.View<Msg>) {
                 .Connected => button(mut v, "disconnect", "Disconnect", .Outlined, .Hug, 44.0, .Some(.Ask(.Disconnect)))
             }
         }
+        problem(s, mut v)
         for i in 0..s.found.len() {
             v.row_ix(i, ui.Box { gap: 12.0, align: .Center }) { mut v =>
                 v.col("name", ui.Box {}) { mut v => write(mut v, "text", s.found[i], 14.0, ui.FACE_MEDIUM, text_color()) }
@@ -146,7 +151,9 @@ priv fn peak_text(s: Session) -> str { if s.recording.peak is .Some(p) { format_
 /// the controls. Fills the height, the graph taking what is left.
 priv fn recording_card(s: Session, mut v: ui.View<Msg>) {
     let graph_w = std.f32.maximum(v.width() - 4.0 * PAD, 120.0)
-    let graph_h = std.f32.maximum(v.height() - (if s.low_battery { 308.0 } else { 280.0 }), 120.0)
+    // The problem may take two lines.
+    let warnings = (if s.low_battery { 28.0 } else { 0.0 }) + (if s.problem.is_empty() { 0.0 } else { 44.0 })
+    let graph_h = std.f32.maximum(v.height() - 280.0 - warnings, 120.0)
     let attempts = s.recording.attempts
     card(mut v, "live", .Fill) { mut v =>
         v.row("head", ui.Box { align: .Center }) { mut v =>
@@ -176,6 +183,7 @@ priv fn recording_card(s: Session, mut v: ui.View<Msg>) {
             }
         }
         if s.low_battery { paragraph(mut v, "battery", "Low battery: charge the Crimpdeq.", error_color()) }
+        problem(s, mut v)
         v.row("controls", ui.Box { gap: 8.0 }) { mut v =>
             button(mut v, "reset", "Reset Max", .Outlined, .Fill, 56.0, .Some(.ResetMax))
             button(mut v, "finish", "Finish", .Filled, .Fill, 56.0, .Some(.Ask(.Stop)))

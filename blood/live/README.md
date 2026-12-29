@@ -24,7 +24,7 @@ open ".ports/Crimpdeq Live.app" --args --simulate           # without a device
 
 ```sh
 blood build live.preview.main -o .ports/live-preview
-.ports/live-preview recording --headless-render out.png --frames 3   # or idle, scan, finished, lost
+.ports/live-preview recording --headless-render out.png --frames 3   # or idle, scan, failed, finished, lost
 ```
 
 ## Limits

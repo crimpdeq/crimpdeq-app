@@ -1,5 +1,5 @@
 /// Renders a state of the screen from simulated samples, to look at it without a device:
-/// `live-preview scan|recording|finished|lost --headless-render out.png --frames 2`.
+/// `live-preview scan|recording|failed|finished|lost --headless-render out.png --frames 2`.
 namespace live.preview
 
 /// A recording of `seconds` from the simulator, still running.
@@ -33,6 +33,10 @@ pub fn main() -> u8 {
             session.apply(.Found { index: 1, name: "Progressor_1234" })
         } else if state == "recording" {
             session = recorded(37)
+        } else if state == "failed" {
+            session = recorded(37)
+            session.apply(.Notification { bytes: [4, 0] })
+            session.apply(.Failed { what: "The Crimpdeq did not take the command: timed out." })
         } else if state == "finished" {
             session = recorded(37)
             let _ = session.ask(.Stop)

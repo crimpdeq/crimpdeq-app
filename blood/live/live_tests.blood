@@ -96,6 +96,19 @@ test "samples from before a tare do not show that the device measures again" {
     assert !live.shows_resumed([], tare + second / 2, at)
 }
 
+test "a failed command shows until the next one or a restart" {
+    let s = recording()
+    s.apply(.Failed { what: "No answer." })
+    assert s.problem == "No answer."
+    assert s.stage is .Recording
+    assert s.status == "Connected to Crimpdeq"
+    s.apply(.Restarted)
+    assert s.problem == ""
+    s.apply(.Failed { what: "No answer." })
+    assert s.ask(.Tare)
+    assert s.problem == ""
+}
+
 test "a scan waits for the permission and can be stopped" {
     let s = live.Session.new()
     assert s.ask(.Scan)
