@@ -1,0 +1,107 @@
+namespace crimpdeq
+
+// Twin of `reference/bench.dart`: the whole path from BLE notifications to the
+// live state, over a recording at 1000 SPS.
+
+/// Samples of a notification.
+const BATCH: u64 = 15
+const FRAME_BYTES: u64 = 2 + BATCH * SAMPLE_SIZE
+
+/// Fills `out` with notifications of pulls and rests.
+priv fn fill_stream(mut out: [u8]) {
+    let r = Rng.new(7)
+    let us: u32 = 0
+    let kg: f64 = 0.0
+    let target: f64 = 0.0
+    for f in 0..out.len() / FRAME_BYTES {
+        let at = f * FRAME_BYTES
+        out[at] = WEIGHT_CODE
+        out[at + 1] = (BATCH * SAMPLE_SIZE).to_u8()
+        if r.below(150) == 0 { target = if r.below(3) == 0 { 0.0 } else { r.between(5.0, 60.0) } }
+        for i in 0..BATCH {
+            kg += (target - kg) * 0.02
+            us += 1000
+            let sample = at + 2 + i * SAMPLE_SIZE
+            let noisy = (kg + r.between(-0.01, 0.01)).to_f32()
+            std.bytes.store_u32_le_slice(mut out, sample, noisy.to_bits())
+            std.bytes.store_u32_le_slice(mut out, sample + 4, us)
+        }
+    }
+}
+
+/// The next notification's samples, on the continuous timeline.
+priv fn read_batch(
+    mut reader: FrameReader,
+    mut clock: Unwrapper,
+    notification: [u8],
+    mut batch: Vec<Sample>,
+) {
+    batch.clear()
+    reader.push(notification)
+    while reader.next() is .Some(frame) {
+        if frame.code != WEIGHT_CODE { continue }
+        for i in 0..(frame.to - frame.from) / SAMPLE_SIZE {
+            let .Some(raw) = weight_sample(reader.payload(frame), i) else { continue }
+            batch.push(Sample { kg: raw.kg, us: clock.unwrap(raw.us) })
+        }
+    }
+}
+
+/// A live recording: the notifications to the stats, the live graph and the
+/// recording. The result depends on every part, to compare it with Dart.
+pub fn bench_live(stream: [u8]) -> f64 {
+    let reader = FrameReader.new()
+    let clock = Unwrapper {}
+    let batch: Vec<Sample> = []
+    let stats = Stats.new()
+    let trace = Trace.new(.Live)
+    let recording = Recording.new(2.0)
+    let hold = Hold.new(2.0, false)
+    let five = FiveSecondMax.new()
+    for f in 0..stream.len() / FRAME_BYTES {
+        read_batch(mut reader, mut clock, stream[f * FRAME_BYTES..(f + 1) * FRAME_BYTES], mut batch)
+        for sample in batch {
+            stats.add(sample)
+            hold.add(sample)
+            five.add(sample)
+            let _ = trace.add(sample)
+            recording.add(sample)
+        }
+    }
+    (stats.peak_kg ?? 0.0) + (stats.peak_rfd ?? 0.0) + (five.best_kg ?? 0.0) + hold.held_seconds()
+        + (trace.points().len() + recording.trace.points().len()).to_f64()
+        + (recording.samples.len() + recording.attempts.ended.len()).to_f64()
+}
+
+/// Waiting for a steady load, as calibration does.
+pub fn bench_steady(stream: [u8]) -> f64 {
+    let reader = FrameReader.new()
+    let clock = Unwrapper {}
+    let batch: Vec<Sample> = []
+    let steady = SteadyLoad.new()
+    let result: f64 = 0.0
+    for f in 0..stream.len() / FRAME_BYTES {
+        read_batch(mut reader, mut clock, stream[f * FRAME_BYTES..(f + 1) * FRAME_BYTES], mut batch)
+        for sample in batch { steady.push(sample) }
+        if steady.check() { result += 1.0 }
+    }
+    result + (steady.load_kg ?? 0.0)
+}
+
+/// A stream of `minutes`.
+pub fn bench_stream(minutes: u64) -> Vec<u8> {
+    let stream: Vec<u8> = Vec.filled(minutes * 60000 / BATCH * FRAME_BYTES, 0)
+    fill_stream(mut stream)
+    stream
+}
+
+// For the WebAssembly build, which `bench.mjs` runs.
+
+@export("crimpdeq_fill")
+pub fn export_fill(mut out: [u8]) { fill_stream(mut out) }
+
+@export("crimpdeq_live")
+pub fn export_live(stream: [u8]) -> f64 { bench_live(stream) }
+
+@export("crimpdeq_steady")
+pub fn export_steady(stream: [u8]) -> f64 { bench_steady(stream) }

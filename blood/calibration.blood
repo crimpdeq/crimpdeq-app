@@ -1,0 +1,304 @@
+namespace crimpdeq
+
+/// Single-cell LiPo resting voltage (mV) for every 5% of charge. 0% is the
+/// firmware's 3300 mV shutdown threshold.
+const CHARGE_MV: [i64; 21] = [
+    3300, 3610, 3690, 3710, 3730, 3750, 3770, 3790, 3800, 3820, 3840,
+    3850, 3870, 3910, 3950, 3980, 4020, 4080, 4110, 4150, 4200,
+]
+
+/// Estimates the state of charge from the voltage the firmware reports. Load
+/// lowers and charging raises the voltage, so the result is approximate.
+pub fn state_of_charge(millivolts: i64) -> i64 {
+    if millivolts <= CHARGE_MV[0] { return 0 }
+    for i in 1..CHARGE_MV.len() {
+        let high = CHARGE_MV[i]
+        if millivolts > high { continue }
+        let low = CHARGE_MV[i - 1]
+        let fraction = (millivolts - low).to_f64() / (high - low).to_f64()
+        return ((i - 1).to_f64() * 5.0 + fraction * 5.0).round().to_i64()
+    }
+    100
+}
+
+/// Raw ADC count (untared) and the known weight that produced it.
+@derive(Copy, Eq, Show)
+pub struct CalibrationPoint { raw: f64, weight_kg: f64 }
+
+/// Error of one calibration point against the line the device applies.
+@derive(Copy, Eq, Show)
+pub struct Residual { point: CalibrationPoint, fitted_kg: f64, error_kg: f64 }
+
+/// How well the device factor fits the calibration points.
+///
+/// The firmware keeps only the slope (`factor` grams per raw count) and relies
+/// on a no-load tare for the offset, so the line has the device slope and
+/// passes through the average zero-weight point, like the firmware fit.
+/// Without a zero-weight point, both use the mean point. Points hold untared
+/// raw counts.
+pub struct CalibrationCheck {
+    residuals: Vec<Residual>
+    max_error_kg: f64
+    rms_error_kg: f64
+}
+
+/// `None` until at least two points define a line.
+pub fn check_calibration(points: [CalibrationPoint], factor: f64) -> Option<CalibrationCheck> {
+    if points.len() < 2 { return .None }
+    let slope = factor / 1000.0
+    let has_zero = false
+    for p in points { if p.weight_kg == 0.0 { has_zero = true } }
+    let raw: f64 = 0.0
+    let kg: f64 = 0.0
+    let n: f64 = 0.0
+    for p in points {
+        if has_zero && p.weight_kg != 0.0 { continue }
+        raw += p.raw
+        kg += p.weight_kg
+        n += 1.0
+    }
+    let anchor_raw = raw / n
+    let anchor_kg = kg / n
+
+    let residuals: Vec<Residual> = Vec.with_capacity(points.len())
+    let max_error: f64 = 0.0
+    let squares: f64 = 0.0
+    for p in points {
+        let fitted = anchor_kg + slope * (p.raw - anchor_raw)
+        let error = fitted - p.weight_kg
+        max_error = std.f64.maximum(max_error, error.abs())
+        squares += error * error
+        residuals.push(Residual { point: p, fitted_kg: fitted, error_kg: error })
+    }
+    .Some(CalibrationCheck {
+        residuals,
+        max_error_kg: max_error,
+        rms_error_kg: (squares / points.len().to_f64()).sqrt(),
+    })
+}
+
+/// Whether the errors measure the calibration quality. The line has a fitted
+/// anchor and slope, so it matches two distinct weights by construction.
+pub fn CalibrationCheck.verifies_fit(c: CalibrationCheck) -> bool {
+    let distinct: u64 = 0
+    for i in 0..c.residuals.len() {
+        let seen = false
+        for j in 0..i {
+            if c.residuals[j].point.weight_kg == c.residuals[i].point.weight_kg { seen = true }
+        }
+        if !seen { distinct += 1 }
+    }
+    distinct >= 3
+}
+
+/// Largest error relative to the heaviest calibration weight.
+pub fn CalibrationCheck.max_error_percent(c: CalibrationCheck) -> f64 {
+    let span = std.f64.NEG_INFINITY
+    for r in c.residuals { span = std.f64.maximum(span, r.point.weight_kg) }
+    if span == 0.0 { 0.0 } else { c.max_error_kg / span * 100.0 }
+}
+
+/// A steady reading in tared ADC counts under a known weight.
+@derive(Copy, Eq, Show)
+pub struct Reading { weight_kg: f64, counts: f64 }
+
+/// Whether the steady reading barely changed although the weight did, such as
+/// when the weight was not hung. Readings are tared ADC counts, because the
+/// factor can change between points, and are compared in kg with the current
+/// `factor`. A change below a tenth of the weight change implies a factor over
+/// 10 times the current one, which the device rejects when the current factor
+/// is near its default.
+pub fn is_reading_unchanged(previous: Reading, now: Reading, factor: f64) -> bool {
+    let weight_change = (now.weight_kg - previous.weight_kg).abs()
+    let reading_change = (now.counts - previous.counts).abs() * factor.abs() / 1000.0
+    weight_change > 0.0 && reading_change < weight_change / 10.0
+}
+
+/// Calibration curve the firmware reports, evaluated with the firmware rules,
+/// so a preview matches the device. The firmware fits and applies the curve;
+/// the app only draws it.
+///
+/// Nonlinear curves use `x = (raw - reference_raw) / scale`, which grows with
+/// the load for either wiring polarity. Past the calibrated range the curve
+/// continues straight with the slope at the end of the range.
+@derive(Copy, Eq, Show)
+pub struct Curve {
+    model: Model
+    coefficients: Coefficients
+    reference_raw: f64
+    scale: f64
+    x_min: f64
+    x_max: f64
+}
+
+@inline
+priv fn clamp(x: f64, low: f64, high: f64) -> f64 {
+    if x < low { low } else if x > high { high } else { x }
+}
+
+/// Absolute load in kg at an untared raw value.
+pub fn Curve.kg(c: Curve, raw: f64) -> f64 {
+    match c.model {
+        .Linear => c.coefficients.b + (raw - c.reference_raw) * c.coefficients.a / 1000.0
+        _ => c.kg_at((raw - c.reference_raw) / c.scale)
+    }
+}
+
+pub fn Curve.kg_at(curve: Curve, x: f64) -> f64 {
+    let k = curve.coefficients
+    match curve.model {
+        .Linear => k.b + k.a * curve.scale * x / 1000.0
+        .Quadratic => {
+            let end = clamp(x, curve.x_min, curve.x_max)
+            (k.a * end + k.b) * end + k.c + (2.0 * k.a * end + k.b) * (x - end)
+        }
+        .Piecewise => {
+            let past = x - k.d
+            k.a + k.b * x + (k.c - k.b) * (if past > 0.0 { past } else { 0.0 })
+        }
+    }
+}
+
+/// Raw values at the ends of the calibrated range, lowest load first.
+pub fn Curve.raw_range(c: Curve) -> (f64, f64) {
+    (c.reference_raw + c.x_min * c.scale, c.reference_raw + c.x_max * c.scale)
+}
+
+/// Breakpoint of a piecewise curve as a raw value.
+pub fn Curve.breakpoint_raw(c: Curve) -> Option<f64> {
+    if c.model != .Piecewise { return .None }
+    .Some(c.reference_raw + c.coefficients.d * c.scale)
+}
+
+@derive(Copy, Eq, Show)
+pub struct Range { min: f64, max: f64 }
+
+/// Calibration as the firmware reports it with `GetCalibrationDetails`.
+pub struct Calibration {
+    info: CalibrationInfo
+    coefficients: Coefficients
+    coordinates: Coordinates
+    fit: FitSummary
+    /// Its load is unknown after a command that changes it, until the device
+    /// reports it again: set `tare.load_kg` to `.None`.
+    tare: Tare
+    points: Vec<FittedPoint>
+}
+
+/// Factor of a linear calibration, `None` for a nonlinear one.
+pub fn Calibration.linear_factor(c: Calibration) -> Option<f64> {
+    if c.info.model == .Linear { .Some(c.coefficients.a) } else { .None }
+}
+
+/// Curve of a calibration fit from points; `None` for the default or a factor
+/// of earlier firmware, which have no reference or range.
+pub fn Calibration.curve(c: Calibration) -> Option<Curve> {
+    if !c.info.has_fit { return .None }
+    let .Some(reference_raw) = c.coordinates.reference_raw else { return .None }
+    let .Some(scale) = c.coordinates.scale else { return .None }
+    let .Some(x_min) = c.coordinates.x_min else { return .None }
+    let .Some(x_max) = c.coordinates.x_max else { return .None }
+    .Some(Curve {
+        model: c.info.model,
+        coefficients: c.coefficients,
+        reference_raw,
+        scale,
+        x_min,
+        x_max,
+    })
+}
+
+/// Loads at the ends of the calibrated range, `None` when unknown.
+pub fn Calibration.load_range(c: Calibration) -> Option<Range> {
+    let .Some(min) = c.fit.load_min_kg else { return .None }
+    let .Some(max) = c.fit.load_max_kg else { return .None }
+    .Some(Range { min, max })
+}
+
+/// Average sensitivity over the calibrated range, in g per raw count, to
+/// compare readings in counts.
+pub fn Calibration.grams_per_count(c: Calibration) -> Option<f64> {
+    if c.linear_factor() is .Some(factor) { return .Some(factor) }
+    let .Some(range) = c.load_range() else { return .None }
+    let .Some(curve) = c.curve() else { return .None }
+    if curve.x_max <= curve.x_min { return .None }
+    .Some((range.max - range.min) * 1000.0 / (curve.scale.abs() * (curve.x_max - curve.x_min)))
+}
+
+/// Whether a tared reading lies outside the calibrated range, so the device
+/// extrapolated it; `None` when the range or the load at the tare is unknown.
+/// The reading plus the load at the tare is the absolute load. Readings within
+/// half a percent of the range of its ends count as inside, so unloaded noise
+/// is not flagged.
+pub fn Calibration.is_outside_range(c: Calibration, reading_kg: f64) -> Option<bool> {
+    let .Some(range) = c.load_range() else { return .None }
+    let .Some(tare_kg) = c.tare.load_kg else { return .None }
+    let tolerance = std.f64.maximum(0.1, 0.005 * (range.max - range.min))
+    let absolute = reading_kg + tare_kg
+    .Some(absolute < range.min - tolerance || absolute > range.max + tolerance)
+}
+
+/// Collects the calibration detail notifications into a `Calibration`.
+pub struct CalibrationReader {
+    priv info: Option<CalibrationInfo>
+    priv coefficients: Option<Coefficients>
+    priv coordinates: Option<Coordinates>
+    priv fit: Option<FitSummary>
+    priv tare: Option<Tare>
+    priv points: Vec<Option<FittedPoint>>
+}
+
+pub fn CalibrationReader.new() -> CalibrationReader {
+    CalibrationReader {
+        info: .None,
+        coefficients: .None,
+        coordinates: .None,
+        fit: .None,
+        tare: .None,
+        points: [],
+    }
+}
+
+/// Returns the calibration once `detail` completes it. An info starts over,
+/// and an end with missing parts, such as a dropped notification, returns
+/// `None`.
+pub fn CalibrationReader.add(mut r: CalibrationReader, detail: Detail) -> Option<Calibration> {
+    match detail {
+        .Info(info) => {
+            r.info = .Some(info)
+            r.coefficients = .None
+            r.coordinates = .None
+            r.fit = .None
+            r.tare = .None
+            r.points.clear()
+        }
+        .Curve { model: _, coefficients } => { r.coefficients = .Some(coefficients) }
+        .Coordinates(coordinates) => { r.coordinates = .Some(coordinates) }
+        .Fit(fit) => { r.fit = .Some(fit) }
+        .Tare(tare) => { r.tare = .Some(tare) }
+        .Point { index, point } => {
+            let i = index.to_u64()
+            while r.points.len() <= i { r.points.push(.None) }
+            r.points[i] = .Some(point)
+        }
+        .End(point_count) => { return r.finish(point_count) }
+    }
+    .None
+}
+
+priv fn CalibrationReader.finish(mut r: CalibrationReader, point_count: u8) -> Option<Calibration> {
+    let ended = r.info
+    r.info = .None
+    let .Some(info) = ended else { return .None }
+    let .Some(coefficients) = r.coefficients else { return .None }
+    let .Some(coordinates) = r.coordinates else { return .None }
+    let .Some(fit) = r.fit else { return .None }
+    let .Some(tare) = r.tare else { return .None }
+    if info.point_count != point_count || r.points.len() < point_count.to_u64() { return .None }
+    let points: Vec<FittedPoint> = Vec.with_capacity(point_count.to_u64())
+    for i in 0..point_count.to_u64() {
+        let .Some(point) = r.points[i] else { return .None }
+        points.push(point)
+    }
+    .Some(Calibration { info, coefficients, coordinates, fit, tare, points })
+}

@@ -1,0 +1,138 @@
+namespace crimpdeq
+
+pub const DEFAULT_THRESHOLD_KG: f64 = 2.0
+const FAILURE_US: i64 = 1000000
+
+/// Times a hold on the Crimpdeq, which stands in for a hung weight. The hold
+/// counts only while the pull is above the threshold, so it starts with the
+/// pull at any force and ends when the force stays at or below the threshold
+/// for a second, once released.
+pub struct Hold {
+    threshold_kg: f64
+    /// A load that stays on, such as an offset or a resting grip, would start
+    /// the hold before the pull: it starts after the force drops to the
+    /// threshold.
+    wait_for_release: bool
+    started: bool
+    failed: bool
+    priv last_us: Option<i64>
+    priv held_us: i64
+    priv held_kg_us: f64
+    priv below_us: i64
+}
+
+pub fn Hold.new(threshold_kg: f64, wait_for_release: bool) -> Hold {
+    Hold {
+        threshold_kg,
+        wait_for_release,
+        started: false,
+        failed: false,
+        last_us: .None,
+        held_us: 0,
+        held_kg_us: 0.0,
+        below_us: 0,
+    }
+}
+
+pub fn Hold.held_seconds(h: Hold) -> f64 { seconds(h.held_us) }
+
+/// Mean force over the time held, `None` before the hang starts.
+pub fn Hold.mean_kg(h: Hold) -> Option<f64> {
+    if h.held_us == 0 { .None } else { .Some(h.held_kg_us / h.held_us.to_f64()) }
+}
+
+pub fn Hold.add(mut h: Hold, sample: Sample) {
+    // A tare or restart moves the timeline back: skip the gap.
+    let last = h.last_us ?? sample.us
+    let dt: i64 = if sample.us < last { 0 } else { sample.us - last }
+    h.last_us = .Some(sample.us)
+    if h.failed { return }
+    let pulling = sample.kg > h.threshold_kg
+    if h.wait_for_release {
+        h.wait_for_release = pulling
+        return
+    }
+    if !h.started {
+        h.started = pulling
+        return
+    }
+    if pulling {
+        h.held_us += dt
+        h.held_kg_us += sample.kg * dt.to_f64()
+        h.below_us = 0
+    } else {
+        h.below_us += dt
+        h.failed = h.below_us >= FAILURE_US
+    }
+}
+
+const LEFT_ON_US: i64 = 3000000
+
+/// Whether a load stays on through the end of a rest: on for 3 s is left on,
+/// such as a resting grip, not the next pull, which then waits for it to drop.
+@derive(Copy, Eq, Show)
+pub struct RestLoad {
+    threshold_kg: f64
+    loaded_since_us: Option<i64> = .None
+    last_us: i64 = 0
+}
+
+pub fn RestLoad.left_on(r: RestLoad) -> bool {
+    r.loaded_since_us is .Some(since) && r.last_us - since >= LEFT_ON_US
+}
+
+pub fn RestLoad.add(mut r: RestLoad, sample: Sample) {
+    // A tare or restart moves the timeline back: the load starts over.
+    if sample.us < r.last_us { r.loaded_since_us = .None }
+    r.last_us = sample.us
+    if sample.kg <= r.threshold_kg {
+        r.loaded_since_us = .None
+    } else if r.loaded_since_us is .None {
+        r.loaded_since_us = .Some(sample.us)
+    }
+}
+
+const FIVE_SECONDS_US: i64 = 5000000
+
+/// Highest mean force over any 5 s of a pull: the force the climber could hold
+/// for 5 s, which OpenGrips takes as the benchmark.
+pub struct FiveSecondMax {
+    best_kg: Option<f64>
+    elapsed_us: i64
+    priv window: std.VecDeque<Sample>
+    priv window_kg: f64
+    priv first_us: Option<i64>
+}
+
+pub fn FiveSecondMax.new() -> FiveSecondMax {
+    FiveSecondMax {
+        best_kg: .None,
+        elapsed_us: 0,
+        window: std.VecDeque.with_capacity(1024),
+        window_kg: 0.0,
+        first_us: .None,
+    }
+}
+
+pub fn FiveSecondMax.add(mut m: FiveSecondMax, sample: Sample) {
+    // A tare or restart moves the timeline back: start a new window.
+    if m.window.back() is .Some(last) && sample.us < last.us {
+        m.window.clear()
+        m.window_kg = 0.0
+        m.first_us = .Some(sample.us - m.elapsed_us)
+    }
+    let first = m.first_us ?? sample.us
+    m.first_us = .Some(first)
+    m.elapsed_us = sample.us - first
+
+    m.window.push_back(sample)
+    m.window_kg += sample.kg
+    // Keep the newest sample that is at least the window older as the start.
+    while covers(m.window, sample.us, FIVE_SECONDS_US) {
+        if m.window.pop_front() is .Some(old) { m.window_kg -= old.kg }
+    }
+    let .Some(oldest) = m.window.front() else { return }
+    if sample.us - oldest.us < FIVE_SECONDS_US { return }
+    let mean = m.window_kg / m.window.len().to_f64()
+    if mean > (m.best_kg ?? std.f64.NEG_INFINITY) { m.best_kg = .Some(mean) }
+}

@@ -1,0 +1,392 @@
+namespace crimpdeq
+
+// Tindeq Progressor BLE protocol, as implemented by the Crimpdeq firmware.
+// Decoding borrows the notification and allocates nothing.
+
+pub const SERVICE_UUID: str = "7e4e1701-1ea6-40c9-9dcc-13d34ffead57"
+pub const NOTIFY_UUID: str = "7e4e1702-1ea6-40c9-9dcc-13d34ffead57"
+pub const WRITE_UUID: str = "7e4e1703-1ea6-40c9-9dcc-13d34ffead57"
+
+/// Calibration points the firmware stores before it ignores new ones.
+pub const MAX_CALIBRATION_POINTS: u64 = 20
+
+/// Response code of the weight samples.
+pub const WEIGHT_CODE: u8 = 1
+/// Response code of every calibration detail.
+pub const DETAIL_CODE: u8 = 10
+pub const SAMPLE_SIZE: u64 = 8
+
+/// Commands written to the control point as `[opcode, payload...]`.
+@derive(Copy, Eq, Show)
+pub enum Command {
+    TareScale
+    StartMeasurement
+    StopMeasurement
+    AddCalibrationPoint
+    GetAppVersion
+    SampleBattery
+    GetCalibration
+    DefaultCalibration
+    SetSampleRate
+    GetSampleRate
+    GetBatteryStatus
+    RemoveCalibrationPoint
+    GetCalibrationDetails
+    SetCalibrationModel
+    SetZero
+}
+
+pub fn Command.op_code(c: Command) -> u8 {
+    match c {
+        .TareScale => 0x64
+        .StartMeasurement => 0x65
+        .StopMeasurement => 0x66
+        .AddCalibrationPoint => 0x69
+        .GetAppVersion => 0x6b
+        .SampleBattery => 0x6f
+        .GetCalibration => 0x72
+        .DefaultCalibration => 0x74
+        .SetSampleRate => 0x75
+        .GetSampleRate => 0x76
+        .GetBatteryStatus => 0x77
+        .RemoveCalibrationPoint => 0x78
+        .GetCalibrationDetails => 0x79
+        .SetCalibrationModel => 0x7a
+        .SetZero => 0x7b
+    }
+}
+
+/// Calibration model of the firmware.
+@derive(Copy, Eq, Show)
+pub enum Model { Linear, Quadratic, Piecewise }
+
+pub fn Model.code(m: Model) -> u8 {
+    match m {
+        .Linear => 0
+        .Quadratic => 1
+        .Piecewise => 2
+    }
+}
+
+pub fn Model.from_code(code: u8) -> Model fails { Malformed } {
+    match code {
+        0 => .Linear
+        1 => .Quadratic
+        2 => .Piecewise
+        _ => fail Malformed { code }
+    }
+}
+
+/// A frame that the protocol does not allow, with the value it refuses.
+@derive(Copy, Eq, Show)
+pub struct Malformed { code: u8 }
+
+/// Highest code of the reasons why the firmware could not apply a calibration
+/// command, listed in `calibration_error`.
+const LAST_CALIBRATION_ERROR: u8 = 15
+
+/// What the calibration error `code` means, empty for an unknown one.
+pub fn calibration_error(code: u8) -> str {
+    match code {
+        1 => "The model needs more points."
+        2 => "The model needs more different loads. Loads within 2% of the load range count as one."
+        3 => "The quadratic model needs a load in the middle half of the range."
+        4 => "Each segment needs at least 3 different loads on its side of the break."
+        5 => "The two segments have almost the same slope, so the points show no break. Use the linear model."
+        6 => "The fit is implausible for the load cell. Check that each weight was hung and entered correctly."
+        7 => "The curve bends more than a load cell does. Check the points for a wrong one."
+        8 => "The curve would read less as the load grows. Check the points for a wrong one."
+        9 => "A point or coefficient is not a number."
+        10 => "The points do not determine the curve."
+        11 => "The firmware does not support this model."
+        12 => "The device holds no more points."
+        13 => "The device has no such point."
+        14 => "The device failed to read the load cell."
+        15 => "The load cell is not unloaded: the reading is over 1 kg from the calibrated zero. Remove the load, or tare instead."
+        _ => ""
+    }
+}
+
+/// What a calibration command did.
+@derive(Copy, Eq, Show)
+pub enum Disposition { Applied, Pending, Rejected }
+
+/// Last calibration command the device ran, with its outcome.
+@derive(Copy, Eq, Show)
+pub struct CommandResult {
+    op_code: u8
+    disposition: Disposition
+    /// A `calibration_error` code, 0 for none.
+    error: u8
+}
+
+@derive(Copy, Eq, Show)
+pub struct CalibrationInfo {
+    version: u8
+    /// A bit per `Model.code`.
+    supported: u8
+    model: Model
+    point_count: u8
+    /// Whether the calibration was fit from points, so its range is known.
+    has_fit: bool
+    /// Why the stored points are not applied, 0 when they are.
+    pending: u8
+    last_command: Option<CommandResult>
+}
+
+@derive(Copy, Eq, Show)
+pub struct Coordinates {
+    reference_raw: Option<f64>
+    scale: Option<f64>
+    x_min: Option<f64>
+    x_max: Option<f64>
+}
+
+@derive(Copy, Eq, Show)
+pub struct FitSummary {
+    rms_kg: Option<f64>
+    max_abs_kg: Option<f64>
+    load_min_kg: Option<f64>
+    load_max_kg: Option<f64>
+}
+
+@derive(Copy, Eq, Show)
+pub struct Tare { load_kg: Option<f64>, zero_shift: f64 }
+
+/// Calibration point with the load the device curve gives it.
+@derive(Copy, Eq, Show)
+pub struct FittedPoint { raw: f64, weight_kg: f64, fitted_kg: Option<f64> }
+
+/// Coefficients in the firmware order: linear `[factor, offset]`, quadratic
+/// `[a, b, c]`, piecewise `[c, m1, m2, breakpoint]`.
+@derive(Copy, Eq, Show)
+pub struct Coefficients { a: f64, b: f64, c: f64, d: f64 }
+
+/// One notification of the calibration details: info first, then the curve,
+/// coordinates, fit, tare, each point and the end. Unknown values are NaN on
+/// the wire, `None` here.
+@derive(Copy, Eq, Show)
+pub enum Detail {
+    Info(CalibrationInfo)
+    Curve { model: Model, coefficients: Coefficients }
+    Coordinates(Coordinates)
+    Fit(FitSummary)
+    Tare(Tare)
+    Point { index: u8, point: FittedPoint }
+    End { point_count: u8 }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Message {
+    /// Response to a version or battery command, matched to its request by the
+    /// caller, who has the payload.
+    Response
+    /// Read them with `weight_sample`.
+    WeightSamples
+    /// Sent before the battery runs out; the device then turns itself off.
+    LowPower
+    /// Applied as `kg = (raw - tare) * factor / 1000`; NaN for a nonlinear
+    /// calibration.
+    Factor { factor: f64 }
+    CalibrationPoint { raw: f64, weight_kg: f64 }
+    SampleRate { hz: u16 }
+    Battery { percent: u8, charging: bool }
+    PointRemoved { removed: bool }
+    Calibration(Detail)
+}
+
+/// Whether a frame with response `code` can carry `len` payload bytes. Unknown
+/// codes can carry any, as newer firmware may add them.
+@inline
+pub fn is_valid_length(code: u8, len: u64) -> bool {
+    match code {
+        1 => len % SAMPLE_SIZE == 0
+        4 => len == 0
+        5 => len == 4
+        6 => len == 8
+        7 => len == 2
+        8 => len == 2
+        9 => len == 1
+        10 => len >= 1 && len <= 18
+        _ => true
+    }
+}
+
+/// Where a frame's payload is, in the buffer it was read from.
+@derive(Copy, Eq, Show)
+pub struct Frame { code: u8, from: u64, to: u64 }
+
+/// Finds the frame of a notification that carries one, as native platforms
+/// deliver them. `None` when the length byte does not match.
+pub fn parse_frame(notification: [u8]) -> Option<Frame> {
+    let n = notification.len()
+    if n < 2 || n != 2 + notification[1].to_u64() { return .None }
+    .Some(Frame { code: notification[0], from: 2, to: n })
+}
+
+/// Reassembles frames from notification chunks, as Web Bluetooth may split or
+/// batch them. A read cursor consumes the frames, so none is copied twice.
+pub struct FrameReader { priv buffer: Vec<u8>, priv at: u64 }
+
+pub fn FrameReader.new() -> FrameReader {
+    FrameReader { buffer: Vec.with_capacity(512), at: 0 }
+}
+
+/// Adds a notification. Read its frames with `next` before adding another.
+pub fn FrameReader.push(mut r: FrameReader, chunk: [u8]) {
+    if r.at == r.buffer.len() {
+        r.buffer.clear()
+    } else if r.at > 0 {
+        r.buffer.drop_front(r.at)
+    }
+    r.at = 0
+    for b in chunk { r.buffer.push(b) }
+}
+
+/// The next complete frame. A known code with a length it cannot have is a
+/// corrupted header, so it drops the buffer instead of swallowing the next
+/// frames.
+pub fn FrameReader.next(mut r: FrameReader) -> Option<Frame> {
+    let left = r.buffer.len() - r.at
+    if left < 2 { return .None }
+    let code = r.buffer[r.at]
+    let len = r.buffer[r.at + 1].to_u64()
+    if !is_valid_length(code, len) {
+        r.buffer.clear()
+        r.at = 0
+        return .None
+    }
+    if left < 2 + len { return .None }
+    let from = r.at + 2
+    r.at = from + len
+    .Some(Frame { code, from, to: from + len })
+}
+
+/// The payload of a frame from `next`.
+pub fn FrameReader.payload(r: FrameReader, f: Frame) -> [u8] {
+    r.buffer.view_of()[f.from..f.to]
+}
+
+@inline
+priv fn f32_at(payload: [u8], at: u64) -> f64 {
+    std.f32.from_bits(std.bytes.load_u32_le(payload, at)).to_f64()
+}
+
+@inline
+priv fn finite_at(payload: [u8], at: u64) -> Option<f64> {
+    let v = f32_at(payload, at)
+    if v.is_finite() { .Some(v) } else { .None }
+}
+
+/// One weight sample: the timestamp counts microseconds since the measurement
+/// started and wraps at 2^32.
+@derive(Copy, Eq, Show)
+pub struct RawSample { kg: f64, us: u32 }
+
+/// Sample `i` of a weight payload. `None` for a non-finite weight, which is
+/// not a reading and would poison the stats.
+@inline
+pub fn weight_sample(payload: [u8], i: u64) -> Option<RawSample> {
+    let at = i * SAMPLE_SIZE
+    let kg = f32_at(payload, at)
+    if !kg.is_finite() { return .None }
+    .Some(RawSample { kg, us: std.bytes.load_u32_le(payload, at + 4) })
+}
+
+pub fn decode(code: u8, payload: [u8]) -> Message fails { Malformed } {
+    if !is_valid_length(code, payload.len()) { fail Malformed { code } }
+    match code {
+        0 => .Response
+        1 => .WeightSamples
+        4 => .LowPower
+        5 => .Factor(f32_at(payload, 0))
+        6 => .CalibrationPoint { raw: f32_at(payload, 0), weight_kg: f32_at(payload, 4) }
+        7 => .SampleRate(std.bytes.load_u16_le(payload, 0))
+        8 => .Battery { percent: payload[0], charging: payload[1] != 0 }
+        9 => .PointRemoved(payload[0] != 0)
+        10 => .Calibration(decode_detail(payload)?)
+        _ => fail Malformed { code }
+    }
+}
+
+const DETAIL_LENGTHS: [u64; 7] = [10, 18, 17, 17, 9, 14, 2]
+
+priv fn checked_error(code: u8) -> u8 fails { Malformed } {
+    if code > LAST_CALIBRATION_ERROR { fail Malformed { code } }
+    code
+}
+
+priv fn decode_detail(p: [u8]) -> Detail fails { Malformed } {
+    let kind = p[0]
+    if kind >= 7 { fail Malformed { code: kind } }
+    if p.len() != DETAIL_LENGTHS[kind.to_u64()] { fail Malformed { code: kind } }
+    match kind {
+        0 => .Info(decode_info(p)?)
+        1 => .Curve {
+            model: Model.from_code(p[1])?,
+            coefficients: Coefficients {
+                a: f32_at(p, 2),
+                b: f32_at(p, 6),
+                c: f32_at(p, 10),
+                d: f32_at(p, 14),
+            },
+        }
+        2 => .Coordinates(Coordinates {
+            reference_raw: finite_at(p, 1),
+            scale: finite_at(p, 5),
+            x_min: finite_at(p, 9),
+            x_max: finite_at(p, 13),
+        })
+        3 => .Fit(FitSummary {
+            rms_kg: finite_at(p, 1),
+            max_abs_kg: finite_at(p, 5),
+            load_min_kg: finite_at(p, 9),
+            load_max_kg: finite_at(p, 13),
+        })
+        4 => .Tare(Tare { load_kg: finite_at(p, 1), zero_shift: finite_at(p, 5) ?? 0.0 })
+        5 => .Point {
+            index: p[1],
+            point: FittedPoint {
+                raw: f32_at(p, 2),
+                weight_kg: f32_at(p, 6),
+                fitted_kg: finite_at(p, 10),
+            },
+        }
+        _ => .End(p[1])
+    }
+}
+
+priv fn decode_info(p: [u8]) -> CalibrationInfo fails { Malformed } {
+    let model = Model.from_code(p[3])?
+    let pending = checked_error(p[6])?
+    let last: Option<CommandResult> = .None
+    if p[7] != 0 {
+        let disposition: Disposition = match p[8] {
+            0 => .Applied
+            1 => .Pending
+            2 => .Rejected
+            _ => fail Malformed { code: p[8] }
+        }
+        last = .Some(CommandResult { op_code: p[7], disposition, error: checked_error(p[9])? })
+    }
+    CalibrationInfo {
+        version: p[1],
+        supported: p[2] & 7,
+        model,
+        point_count: p[4],
+        has_fit: p[5] & 1 != 0,
+        pending,
+        last_command: last,
+    }
+}
+
+/// Battery voltage in millivolts from a `SampleBattery` response.
+pub fn battery_millivolts(payload: [u8]) -> u32 fails { Malformed } {
+    if payload.len() != 4 { fail Malformed { code: 0 } }
+    std.bytes.load_u32_le(payload, 0)
+}
+
+/// Appends a command's `f32` argument.
+pub fn push_f32(mut out: Vec<u8>, value: f64) {
+    out.push_u32_le(value.to_f32().to_bits())
+}
