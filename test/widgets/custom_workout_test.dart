@@ -1,0 +1,414 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:crimpdeq/models/custom_models.dart';
+import 'package:crimpdeq/models/progressor_models.dart';
+import 'package:crimpdeq/models/training_models.dart';
+import 'package:crimpdeq/protocol/progressor_protocol.dart';
+import 'package:crimpdeq/providers/custom_provider.dart';
+import 'package:crimpdeq/providers/progressor_provider.dart';
+import 'package:crimpdeq/providers/recordings_provider.dart';
+import 'package:crimpdeq/providers/schedule_provider.dart';
+import 'package:crimpdeq/providers/training_provider.dart';
+import 'package:crimpdeq/providers/workout_feedback_provider.dart';
+import 'package:crimpdeq/screens/crimpdeq_screen.dart';
+import 'package:crimpdeq/theme.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_blue_plus/flutter_blue_plus.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../support/custom_training.dart';
+import '../support/fake_notifications.dart';
+
+const _deviceId = '00:11:22:33:44:55';
+
+/// Connected without Bluetooth; the test feeds the samples.
+class _Progressor extends ProgressorNotifier {
+  final samples = StreamController<List<WeightMeasurement>>.broadcast(
+    sync: true,
+  );
+  int _ms = 0;
+
+  @override
+  ProgressorState build() => ProgressorState(
+    connection: DeviceConnection(
+      device: BluetoothDevice.fromId(_deviceId),
+      deviceName: 'Progressor_1A2B',
+      writeCharacteristic: BluetoothCharacteristic(
+        remoteId: const DeviceIdentifier(_deviceId),
+        serviceUuid: Guid(progressorServiceUuid),
+        characteristicUuid: Guid(progressorWriteCharUuid),
+      ),
+      bluetoothReady: true,
+      status: 'Connected to Progressor',
+    ),
+  );
+
+  @override
+  Stream<List<WeightMeasurement>> get sampleBatches => samples.stream;
+
+  @override
+  Future<void> startMeasurement() async =>
+      state = state.copyWith.measurement(isMeasuring: true);
+
+  @override
+  Future<void> stopMeasurement() async =>
+      state = state.copyWith.measurement(isMeasuring: false);
+
+  /// Samples of [kg] every 100 ms.
+  void pull(double kg, double seconds) {
+    for (var i = 0; i < (seconds * 10).round(); i++) {
+      samples.add([WeightMeasurement(weightKg: kg, timestampUs: _ms * 1000)]);
+      _ms += 100;
+    }
+    state = state.copyWith.measurement(currentKg: kg);
+  }
+}
+
+class _Silent extends WorkoutFeedback {
+  @override
+  Future<void> play(WorkoutCue cue) async {}
+
+  @override
+  Future<void> keepScreenOn(bool on) async {}
+}
+
+Map<String, Object> _stored(CustomTraining training) => {
+  'custom.grips': jsonEncode(training.grips),
+  'custom.gripMaxes': jsonEncode(training.maxes),
+  'custom.workouts': jsonEncode(training.templates),
+  'custom.sessions': jsonEncode(training.sessions),
+};
+
+/// Opens the app on a 360 dp phone.
+Future<(_Progressor, ProviderContainer)> _pump(
+  WidgetTester tester, {
+  CustomTraining stored = noCustomTraining,
+  double textScale = 1,
+}) async {
+  tester.view.physicalSize = const Size(1080, 2340);
+  tester.view.devicePixelRatio = 3;
+  tester.platformDispatcher.textScaleFactorTestValue = textScale;
+  addTearDown(tester.view.reset);
+  addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+  SharedPreferences.setMockInitialValues(_stored(stored));
+  final progressor = _Progressor();
+  final container = ProviderContainer(
+    overrides: [
+      progressorProvider.overrideWith(() => progressor),
+      workoutFeedbackProvider.overrideWithValue(_Silent()),
+      trainingNotificationsProvider.overrideWithValue(FakeNotifications()),
+      recordingsDirectoryProvider.overrideWith((ref) async => null),
+    ],
+  );
+  addTearDown(container.dispose);
+  await tester.pumpWidget(
+    UncontrolledProviderScope(
+      container: container,
+      child: MaterialApp(theme: buildDarkTheme(), home: const CrimpdeqScreen()),
+    ),
+  );
+  await tester.pumpAndSettle();
+  return (progressor, container);
+}
+
+Future<void> _tap(WidgetTester tester, Finder finder) async {
+  await tester.ensureVisible(finder);
+  await tester.pumpAndSettle();
+  await tester.tap(finder);
+  await tester.pumpAndSettle();
+}
+
+Future<void> _openCustom(WidgetTester tester) =>
+    _tap(tester, find.text('Custom'));
+
+Finder _button(String label) => find.ancestor(
+  of: find.text(label),
+  matching: find.bySubtype<ButtonStyleButton>(),
+);
+
+bool _enabled(WidgetTester tester, String label) =>
+    tester.widget<ButtonStyleButton>(_button(label)).onPressed != null;
+
+Finder _field(String label) => find.widgetWithText(TextFormField, label);
+
+Future<void> _type(WidgetTester tester, Finder field, String text) async {
+  await tester.ensureVisible(field);
+  await tester.enterText(field, text);
+  await tester.pumpAndSettle();
+}
+
+/// Loads the app's fonts: every glyph of the default test font is a square,
+/// far wider than the text a phone has to fit.
+Future<void> _loadFonts() async {
+  for (final (family, weights) in [
+    ('Inter', ['Regular', 'Medium', 'SemiBold', 'Bold', 'ExtraBold']),
+    ('SpaceGrotesk', ['Regular', 'Medium', 'SemiBold', 'Bold']),
+  ]) {
+    final loader = FontLoader(family);
+    for (final weight in weights) {
+      loader.addFont(rootBundle.load('assets/fonts/$family-$weight.ttf'));
+    }
+    await loader.load();
+  }
+}
+
+void main() {
+  setUpAll(_loadFonts);
+
+  testWidgets('builds, runs and saves a workout from scratch', (tester) async {
+    final (progressor, container) = await _pump(tester);
+    CustomTraining training() =>
+        container.read(customTrainingProvider).requireValue;
+
+    // The custom workouts need no OpenGrips benchmark.
+    await _openCustom(tester);
+    await _tap(tester, _button('New Workout'));
+    await _tap(tester, _button('Save Workout'));
+    expect(find.text('Enter a name'), findsOne);
+    expect(find.text('Choose a grip'), findsOne);
+    expect(training().templates, isEmpty);
+    await _type(tester, _field('Name'), 'Pockets');
+
+    // A grip created from the builder is chosen in its block.
+    await _tap(tester, find.byTooltip('New grip'));
+    expect(_enabled(tester, 'Save Grip'), isFalse);
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Name').last,
+      'Two-finger pocket',
+    );
+    await tester.pumpAndSettle();
+    await _tap(tester, find.text('Passive'));
+    await _tap(tester, find.text('Middle two'));
+    await _tap(tester, _button('Save Grip'));
+    expect(training().grips.single.details, 'Passive · middle, ring');
+    expect(find.text('Passive · middle, ring'), findsOne);
+    expect(find.textContaining('No left hand max yet'), findsOne);
+
+    // The rests follow the reps and sets.
+    await _type(tester, _field('Sets'), '1');
+    expect(find.text('Set rest (s)'), findsNothing);
+    await _type(tester, _field('Reps'), '2');
+    await _type(tester, _field('Hold (s)'), '0');
+    expect(find.text('1 to 3600'), findsOne);
+    await _type(tester, _field('Hold (s)'), '5');
+    await _type(tester, _field('Rep rest (s)'), '10');
+    await _type(tester, _field('Intensity (% of max)'), '60');
+    expect(find.text('20 s'), findsOne);
+
+    await _tap(tester, _button('Save Workout'));
+    expect(find.text('1 block · 2 holds · 20 s'), findsOne);
+
+    // Without a max it does not start, and tells where it is missing.
+    await _tap(tester, find.text('Pockets'));
+    expect(find.text('Block 1 · Left hand max missing'), findsOne);
+    expect(_enabled(tester, 'Start Workout'), isFalse);
+    await _tap(tester, _button('Enter'));
+    await tester.enterText(find.widgetWithText(TextField, 'Max (kg)'), '0');
+    await tester.pump();
+    expect(_enabled(tester, 'Save Max'), isFalse);
+    await tester.enterText(find.widgetWithText(TextField, 'Max (kg)'), '25,5');
+    await tester.pump();
+    expect(find.text('New max: 25.5 kg'), findsOne);
+    await _tap(tester, _button('Save Max'));
+    expect(training().maxes.single.source, MaxSource.entered);
+    expect(find.text('60% of 25.5 kg = 15.3 kg'), findsOne);
+
+    // The timer takes over the home page.
+    await _tap(tester, _button('Start Workout'));
+    expect(find.text('HOLD'), findsOne);
+    expect(find.text('Rep 1 of 2'), findsOne);
+    expect(find.text('Left hand · Two-finger pocket'), findsOne);
+    progressor
+      ..pull(0, 0.3)
+      ..pull(15, 2);
+    await tester.pump();
+    expect(find.text('Hold 00:05 at 15.3 kg'), findsOne);
+    progressor.pull(15, 4);
+    await tester.pump();
+    expect(find.text('REST'), findsOne);
+    expect(find.text('Rest between reps'), findsOne);
+    expect(find.text('Next: Left hand · Two-finger pocket'), findsOne);
+    expect(find.textContaining('Redo'), findsNothing);
+    progressor.pull(0, 1);
+    await tester.pump(const Duration(seconds: 10));
+    progressor
+      ..pull(12, 2)
+      ..pull(0, 1.2);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Workout complete'), findsOne);
+    expect(find.text('Done'), findsNWidgets(2));
+    expect(find.text('Short'), findsOne);
+    await tester.ensureVisible(find.byType(Slider));
+    await tester.drag(find.byType(Slider), const Offset(40, 0));
+    await tester.pumpAndSettle();
+    await _tap(tester, _button('Save Results'));
+    await _tap(tester, _button('View History'));
+
+    expect(find.text('Pockets'), findsOne);
+    expect(find.textContaining('1/2 reps'), findsOne);
+    await _tap(tester, find.text('Pockets'));
+    expect(find.text('60% of 25.5 kg = 15.3 kg'), findsOne);
+    await _tap(tester, find.byTooltip('Delete'));
+    await _tap(tester, find.widgetWithText(TextButton, 'Delete'));
+    expect(training().sessions, isEmpty);
+    expect(find.text('No workouts yet'), findsOne);
+  });
+
+  testWidgets('measures a max, saved only once confirmed', (tester) async {
+    final (progressor, container) = await _pump(tester, stored: training);
+    List<GripMax> maxes() =>
+        container.read(customTrainingProvider).requireValue.maxes;
+    await tester.tap(find.widgetWithText(NavigationDestination, 'Benchmarks'));
+    await tester.pumpAndSettle();
+    await _tap(tester, _button('Open My Grips'));
+    expect(find.textContaining('Left 40.0 kg · Right —'), findsOne);
+    await _tap(tester, find.text('20 mm edge'));
+
+    Future<void> test(double kg) async {
+      progressor
+        ..pull(0, 1)
+        ..pull(kg, 0.1)
+        ..pull(10, 1);
+      await tester.pump();
+      expect(tester.widget<ButtonStyleButton>(_button('Tare')).enabled, false);
+      await _tap(tester, _button('Stop'));
+    }
+
+    await _tap(tester, _button('Measure').first);
+    await _tap(tester, _button('Start Test'));
+    await test(1.5);
+    // The 10 kg of the pull is the peak here.
+    expect(find.text('Use 10.0 kg'), findsOne);
+    await _tap(tester, _button('Retry'));
+    await test(42);
+    await _tap(tester, _button('Cancel'));
+    expect(maxes(), hasLength(2));
+
+    await _tap(tester, _button('Measure').first);
+    expect(find.textContaining('Use '), findsNothing);
+    await _tap(tester, _button('Start Test'));
+    // The back gesture stops the test and leaves it.
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(container.read(gripMaxRecorderProvider).recording, isFalse);
+    expect(find.text('Max history'), findsOne);
+
+    await _tap(tester, _button('Measure').first);
+    await _tap(tester, _button('Start Test'));
+    await test(38);
+    await _tap(tester, _button('Use 38.0 kg'));
+    // The latest one counts, though lower.
+    expect(find.text('38.0 kg'), findsOne);
+    expect(maxes().last.source, MaxSource.measured);
+    expect(maxes().last.hand, Hand.left);
+  });
+
+  testWidgets('edits, copies and reorders the blocks', (tester) async {
+    final (_, container) = await _pump(tester, stored: training);
+    WorkoutTemplate saved() =>
+        container.read(customTrainingProvider).requireValue.templates.first;
+    await _openCustom(tester);
+    expect(find.text('2 blocks · 10 holds · 4:04'), findsOne);
+    await _tap(tester, find.byTooltip('Workout actions'));
+    await _tap(tester, find.text('Edit'));
+
+    Future<void> act(int block, String action) async {
+      await _tap(tester, find.byTooltip('Block actions').at(block));
+      await _tap(tester, find.text(action));
+    }
+
+    expect(find.text('70% of 40.0 kg = 28.0 kg'), findsOne);
+    await act(0, 'Duplicate for other hand');
+    expect(find.textContaining('No right hand max yet'), findsOne);
+    await act(2, 'Move up');
+    await _tap(tester, _button('Save Workout'));
+    expect(
+      [for (final block in saved().blocks) (block.gripId, block.hand)],
+      [('edge', Hand.left), ('pocket', Hand.right), ('edge', Hand.right)],
+    );
+    expect(saved().blocks[2].toJson(), {
+      ...edgeBlock.toJson(),
+      'hand': 'right',
+    });
+
+    // Leaving with changes asks first.
+    await _tap(tester, find.byTooltip('Workout actions'));
+    await _tap(tester, find.text('Edit'));
+    await act(0, 'Remove');
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await _tap(tester, find.text('Discard'));
+    expect(saved().blocks, hasLength(3));
+    expect(find.text('My Grips'), findsOne);
+  });
+
+  testWidgets('keeps the fingers of a used grip, and relinks an archived one', (
+    tester,
+  ) async {
+    final (_, container) = await _pump(tester, stored: training);
+    CustomTraining now() => container.read(customTrainingProvider).requireValue;
+    await _openCustom(tester);
+    await _tap(tester, _button('My Grips'));
+    await _tap(tester, find.text('20 mm edge'));
+
+    // Another name is the same grip, other fingers are not.
+    await _tap(tester, find.byTooltip('Edit grip'));
+    await tester.enterText(find.widgetWithText(TextField, 'Name'), 'Edge 20');
+    await _tap(tester, _button('Save Grip'));
+    expect(now().grips.first.id, 'edge');
+    expect(now().grips.first.name, 'Edge 20');
+    await _tap(tester, find.byTooltip('Edit grip'));
+    await _tap(tester, find.widgetWithText(FilterChip, 'Little'));
+    await _tap(tester, _button('Save Grip'));
+    await _tap(tester, _button('Save as New'));
+    expect(now().grips, hasLength(3));
+    expect(now().grips.first.fingers, edge.fingers);
+    expect(find.text('No max yet'), findsNWidgets(2));
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await _tap(tester, find.text('Edge 20').first);
+    await _tap(tester, find.byTooltip('Archive grip'));
+    expect(find.textContaining('Used by Edge and pockets'), findsOne);
+    await _tap(tester, find.text('Choose later'));
+    await _tap(tester, find.text('Two-finger pocket').last);
+    await _tap(tester, _button('Archive'));
+    expect(now().grips.first.archived, isTrue);
+    expect(now().templates.single.blocks.first.gripId, 'pocket');
+    await _tap(tester, find.text('Archived (1)'));
+    await _tap(tester, _button('Restore'));
+    expect(now().grips.first.archived, isFalse);
+  });
+
+  for (final scale in [1.0, 1.6]) {
+    testWidgets('fits a phone at $scale× text', (tester) async {
+      final (progressor, _) = await _pump(
+        tester,
+        stored: training,
+        textScale: scale,
+      );
+      await _openCustom(tester);
+      await _tap(tester, find.byTooltip('Workout actions'));
+      await _tap(tester, find.text('Edit'));
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await _tap(tester, find.text('Edge and pockets'));
+      await _tap(tester, _button('Start Workout'));
+      progressor
+        ..pull(0, 0.3)
+        ..pull(28, 3)
+        ..pull(0, 1.2);
+      await tester.pump();
+      // A short rep can be held again.
+      expect(find.byTooltip('rep 1 held 2.9 s of 7 s'), findsOne);
+      expect(find.text('Redo Rep 1'), findsOne);
+      await _tap(tester, _button('Stop'));
+      await _tap(tester, _button('Discard'));
+    });
+  }
+}

@@ -1395,6 +1395,8 @@ void main() {
     // Too light for even the Power target to start a hold.
     await tester.enterText(weight, '0.5');
     await tester.pump();
+    await tester.ensureVisible(save);
+    await tester.pumpAndSettle();
     await tester.tap(save);
     await tester.pump();
     expect(find.textContaining('A workout needs more than 3.0 kg'), findsOne);
@@ -1404,6 +1406,8 @@ void main() {
     await tester.pump();
     await tester.enterText(find.widgetWithText(TextField, 'Held (s)'), '10');
     await tester.pump();
+    await tester.ensureVisible(save);
+    await tester.pumpAndSettle();
     await tester.tap(save);
     await tester.pumpAndSettle();
     // The left hand's best, the right hand without one.

@@ -1,0 +1,603 @@
+import 'dart:math';
+
+import 'training_models.dart';
+
+/// How the fingers load a grip.
+enum GripMode {
+  active('Active'),
+  passive('Passive');
+
+  const GripMode(this.label);
+
+  final String label;
+}
+
+enum Finger {
+  thumb('thumb'),
+  indexFinger('index'),
+  middle('middle'),
+  ring('ring'),
+  little('little');
+
+  const Finger(this.label);
+
+  final String label;
+}
+
+/// Finger selections most grips use.
+const fingerPresets = {
+  'Four fingers': {
+    Finger.indexFinger,
+    Finger.middle,
+    Finger.ring,
+    Finger.little,
+  },
+  'Front three': {Finger.indexFinger, Finger.middle, Finger.ring},
+  'Back three': {Finger.middle, Finger.ring, Finger.little},
+  'Middle two': {Finger.middle, Finger.ring},
+};
+
+/// An ID for a grip, max, workout or session, which keeps it apart from those
+/// of other devices in a backup.
+String newId() {
+  final random = Random();
+  return [
+    DateTime.now().microsecondsSinceEpoch.toRadixString(36),
+    for (var i = 0; i < 2; i++) random.nextInt(0xFFFFFFFF).toRadixString(36),
+  ].join('-');
+}
+
+/// A grip of the user: how the fingers load what the [name] tells, such as
+/// "20 mm edge".
+class Grip {
+  const Grip({
+    required this.id,
+    required this.name,
+    required this.mode,
+    required this.fingers,
+    this.archived = false,
+  });
+
+  Grip.fromJson(Map<String, Object?> json)
+    : id = json['id']! as String,
+      name = json['name']! as String,
+      mode = GripMode.values.byName(json['mode']! as String),
+      fingers = {
+        for (final finger in json['fingers']! as List)
+          Finger.values.byName(finger as String),
+      },
+      archived = json['archived']! as bool;
+
+  final String id;
+  final String name;
+  final GripMode mode;
+
+  /// At least one.
+  final Set<Finger> fingers;
+
+  /// Hidden from the new blocks, with its maxes kept.
+  final bool archived;
+
+  Grip copyWith({String? name, bool? archived}) => Grip(
+    id: id,
+    name: name ?? this.name,
+    mode: mode,
+    fingers: fingers,
+    archived: archived ?? this.archived,
+  );
+
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'name': name,
+    'mode': mode.name,
+    'fingers': [
+      for (final finger in Finger.values)
+        if (fingers.contains(finger)) finger.name,
+    ],
+    'archived': archived,
+  };
+
+  /// "Active · index, middle, ring, little".
+  String get details =>
+      '${mode.label} · '
+      '${[for (final finger in Finger.values)
+        if (fingers.contains(finger)) finger.label].join(', ')}';
+}
+
+enum MaxSource {
+  /// The highest reading of a max test.
+  measured('Measured'),
+
+  /// Typed in by the user.
+  entered('Entered');
+
+  const MaxSource(this.label);
+
+  final String label;
+}
+
+/// A max force of one hand on a grip.
+class GripMax {
+  const GripMax({
+    required this.id,
+    required this.gripId,
+    required this.hand,
+    required this.kg,
+    required this.source,
+    required this.date,
+  });
+
+  GripMax.fromJson(Map<String, Object?> json)
+    : id = json['id']! as String,
+      gripId = json['gripId']! as String,
+      hand = Hand.values.byName(json['hand']! as String),
+      kg = (json['kg']! as num).toDouble(),
+      source = MaxSource.values.byName(json['source']! as String),
+      date = DateTime.parse(json['date']! as String);
+
+  final String id;
+  final String gripId;
+  final Hand hand;
+  final double kg;
+  final MaxSource source;
+  final DateTime date;
+
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'gripId': gripId,
+    'hand': hand.name,
+    'kg': kg,
+    'source': source.name,
+    'date': date.toIso8601String(),
+  };
+}
+
+/// The latest max of [hand] on the grip, even when lower than an earlier one:
+/// the user confirmed it. Null without one, whatever the other hand's.
+GripMax? currentMax(List<GripMax> maxes, String gripId, Hand hand) => maxes
+    .where((entry) => entry.gripId == gripId && entry.hand == hand)
+    .lastOrNull;
+
+/// The holds of one hand on one grip in a custom workout.
+class WorkoutBlock {
+  const WorkoutBlock({
+    required this.gripId,
+    required this.hand,
+    required this.sets,
+    required this.reps,
+    required this.holdSeconds,
+    required this.repRestSeconds,
+    required this.setRestSeconds,
+    required this.changeoverSeconds,
+    required this.percent,
+  });
+
+  WorkoutBlock.fromJson(Map<String, Object?> json)
+    : gripId = json['gripId']! as String,
+      hand = Hand.values.byName(json['hand']! as String),
+      sets = json['sets']! as int,
+      reps = json['reps']! as int,
+      holdSeconds = json['holdSeconds']! as int,
+      repRestSeconds = json['repRestSeconds']! as int,
+      setRestSeconds = json['setRestSeconds']! as int,
+      changeoverSeconds = json['changeoverSeconds']! as int,
+      percent = json['percent'] as int?;
+
+  static const maxCount = 99;
+  static const maxSeconds = 3600;
+
+  final String gripId;
+  final Hand hand;
+  final int sets;
+
+  /// Per set.
+  final int reps;
+  final int holdSeconds;
+  final int repRestSeconds;
+  final int setRestSeconds;
+
+  /// Rest before the next block, unused by the last one.
+  final int changeoverSeconds;
+
+  /// Target as a percentage of the hand's max, null without a target.
+  final int? percent;
+
+  /// Whether the counts and times make a schedule, such as in a backup.
+  bool get isValid {
+    bool within(int value, int min, int max) => value >= min && value <= max;
+    return within(sets, 1, maxCount) &&
+        within(reps, 1, maxCount) &&
+        within(holdSeconds, 1, maxSeconds) &&
+        within(repRestSeconds, 0, maxSeconds) &&
+        within(setRestSeconds, 0, maxSeconds) &&
+        within(changeoverSeconds, 0, maxSeconds) &&
+        within(percent ?? 1, 1, 100);
+  }
+
+  /// This block with another grip.
+  WorkoutBlock withGrip(String gripId) => WorkoutBlock(
+    gripId: gripId,
+    hand: hand,
+    sets: sets,
+    reps: reps,
+    holdSeconds: holdSeconds,
+    repRestSeconds: repRestSeconds,
+    setRestSeconds: setRestSeconds,
+    changeoverSeconds: changeoverSeconds,
+    percent: percent,
+  );
+
+  Map<String, Object?> toJson() => {
+    'gripId': gripId,
+    'hand': hand.name,
+    'sets': sets,
+    'reps': reps,
+    'holdSeconds': holdSeconds,
+    'repRestSeconds': repRestSeconds,
+    'setRestSeconds': setRestSeconds,
+    'changeoverSeconds': changeoverSeconds,
+    'percent': percent,
+  };
+}
+
+/// What a rest of a custom workout comes between.
+enum RestKind {
+  reps('Rest between reps'),
+  sets('Rest between sets'),
+  changeover('Rest before the next block');
+
+  const RestKind(this.label);
+
+  final String label;
+}
+
+/// A hold of a custom workout, after [restSeconds] since the previous one.
+/// [block] is an index, [set] and [rep] are 1-based. The first hold has no
+/// [rest].
+typedef CustomHold = ({
+  int block,
+  int set,
+  int rep,
+  RestKind? rest,
+  int restSeconds,
+});
+
+/// The holds of [blocks] in order: the timer, the preview and the results
+/// follow it.
+List<CustomHold> customSchedule(List<WorkoutBlock> blocks) {
+  final holds = <CustomHold>[];
+  for (final (index, block) in blocks.indexed) {
+    for (var set = 1; set <= block.sets; set++) {
+      for (var rep = 1; rep <= block.reps; rep++) {
+        final (rest, restSeconds) = rep > 1
+            ? (RestKind.reps, block.repRestSeconds)
+            : set > 1
+            ? (RestKind.sets, block.setRestSeconds)
+            : index > 0
+            ? (RestKind.changeover, blocks[index - 1].changeoverSeconds)
+            : (null, 0);
+        holds.add((
+          block: index,
+          set: set,
+          rep: rep,
+          rest: rest,
+          restSeconds: restSeconds,
+        ));
+      }
+    }
+  }
+  return holds;
+}
+
+/// The holds, time under load and planned time of [blocks].
+({int holds, int loadSeconds, int totalSeconds}) customTotals(
+  List<WorkoutBlock> blocks,
+) {
+  final schedule = customSchedule(blocks);
+  var loadSeconds = 0;
+  var restSeconds = 0;
+  for (final hold in schedule) {
+    loadSeconds += blocks[hold.block].holdSeconds;
+    restSeconds += hold.restSeconds;
+  }
+  return (
+    holds: schedule.length,
+    loadSeconds: loadSeconds,
+    totalSeconds: loadSeconds + restSeconds,
+  );
+}
+
+/// A custom workout, saved to run again.
+class WorkoutTemplate {
+  const WorkoutTemplate({
+    required this.id,
+    required this.name,
+    required this.blocks,
+  });
+
+  WorkoutTemplate.fromJson(Map<String, Object?> json)
+    : id = json['id']! as String,
+      name = json['name']! as String,
+      blocks = [
+        for (final block in json['blocks']! as List)
+          WorkoutBlock.fromJson(block as Map<String, Object?>),
+      ];
+
+  final String id;
+  final String name;
+
+  /// At least one.
+  final List<WorkoutBlock> blocks;
+
+  Map<String, Object?> toJson() => {'id': id, 'name': name, 'blocks': blocks};
+}
+
+/// A block as it runs: its grip and max when the workout started, which later
+/// changes leave as they were.
+class RunBlock {
+  const RunBlock({
+    required this.block,
+    required this.grip,
+    required this.maxKg,
+  });
+
+  RunBlock.fromJson(Map<String, Object?> json)
+    : block = WorkoutBlock.fromJson(json['block']! as Map<String, Object?>),
+      grip = Grip.fromJson(json['grip']! as Map<String, Object?>),
+      maxKg = (json['maxKg'] as num?)?.toDouble();
+
+  final WorkoutBlock block;
+  final Grip grip;
+
+  /// Null without a target.
+  final double? maxKg;
+
+  double? get targetKg => switch ((maxKg, block.percent)) {
+    (final maxKg?, final percent?) => maxKg * percent / 100,
+    _ => null,
+  };
+
+  Map<String, Object?> toJson() => {
+    'block': block,
+    'grip': grip,
+    'maxKg': maxKg,
+  };
+}
+
+/// A custom workout as it runs.
+class CustomRun {
+  CustomRun({
+    required this.id,
+    required this.templateId,
+    required this.name,
+    required this.blocks,
+  });
+
+  CustomRun.fromJson(Map<String, Object?> json)
+    : id = json['id']! as String,
+      templateId = json['templateId']! as String,
+      name = json['name']! as String,
+      blocks = [
+        for (final block in json['blocks']! as List)
+          RunBlock.fromJson(block as Map<String, Object?>),
+      ];
+
+  /// Of the session it saves, so its results save once.
+  final String id;
+  final String templateId;
+  final String name;
+
+  /// At least one.
+  final List<RunBlock> blocks;
+
+  late final List<CustomHold> schedule = customSchedule([
+    for (final block in blocks) block.block,
+  ]);
+
+  RunBlock blockOf(CustomHold hold) => blocks[hold.block];
+
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'templateId': templateId,
+    'name': name,
+    'blocks': blocks,
+  };
+}
+
+enum RepStatus {
+  completed('Done'),
+  short('Short'),
+  skipped('Skipped');
+
+  const RepStatus(this.label);
+
+  final String label;
+
+  static RepStatus of(double heldSeconds, int targetSeconds) => heldSeconds <= 0
+      ? skipped
+      : heldSeconds < targetSeconds
+      ? short
+      : completed;
+}
+
+/// A rep done in a custom workout, with its mean force, null when skipped.
+typedef CustomRep = ({CustomHold hold, double heldSeconds, double? forceKg});
+
+/// The reps done of [run], in its order, from their times and mean forces.
+List<CustomRep> customReps(
+  CustomRun run,
+  List<double> heldSeconds,
+  List<double?> forcesKg,
+) => [
+  for (final (index, seconds) in heldSeconds.indexed)
+    (hold: run.schedule[index], heldSeconds: seconds, forceKg: forcesKg[index]),
+];
+
+/// Mean force over [reps], weighted by their time. Null when none was held.
+double? meanRepForceKg(Iterable<CustomRep> reps) {
+  var seconds = 0.0;
+  var kgSeconds = 0.0;
+  for (final (hold: _, :heldSeconds, :forceKg) in reps) {
+    if (forceKg == null) continue;
+    seconds += heldSeconds;
+    kgSeconds += forceKg * heldSeconds;
+  }
+  return seconds == 0 ? null : kgSeconds / seconds;
+}
+
+/// The results of a custom workout.
+class CustomSession {
+  CustomSession({
+    required this.run,
+    required this.startedAt,
+    required this.endedAt,
+    required this.endedEarly,
+    required this.heldSeconds,
+    required this.forcesKg,
+    required this.perceivedExertion,
+    required this.notes,
+  });
+
+  CustomSession.fromJson(Map<String, Object?> json)
+    : run = CustomRun.fromJson(json['run']! as Map<String, Object?>),
+      startedAt = DateTime.parse(json['startedAt']! as String),
+      endedAt = DateTime.parse(json['endedAt']! as String),
+      endedEarly = switch (json['endedEarly'] as String?) {
+        final name? => WorkoutEnd.values.byName(name),
+        null => null,
+      },
+      heldSeconds = [
+        for (final seconds in json['heldSeconds']! as List)
+          (seconds as num).toDouble(),
+      ],
+      forcesKg = [
+        for (final kg in json['forcesKg']! as List) (kg as num?)?.toDouble(),
+      ],
+      perceivedExertion = json['perceivedExertion']! as int,
+      notes = json['notes']! as String;
+
+  final CustomRun run;
+  final DateTime startedAt;
+
+  /// When the last rep ended.
+  final DateTime endedAt;
+
+  /// Null when every rep was done.
+  final WorkoutEnd? endedEarly;
+
+  /// Of each rep done, in the order of the run's schedule.
+  final List<double> heldSeconds;
+
+  /// Mean force of each rep done, null when skipped.
+  final List<double?> forcesKg;
+
+  /// 1 (easy) to 10 (extreme).
+  final int perceivedExertion;
+  final String notes;
+
+  String get id => run.id;
+
+  late final List<CustomRep> reps = customReps(run, heldSeconds, forcesKg);
+
+  /// Time under load over the reps.
+  double get loadSeconds => heldSeconds.fold(0, (a, b) => a + b);
+
+  /// Force times time held over the reps.
+  double get workloadKgS => (meanRepForceKg(reps) ?? 0) * loadSeconds;
+
+  /// Whether the results fit the workout, such as in a backup.
+  bool get isValid =>
+      run.blocks.isNotEmpty &&
+      run.blocks.every((block) => block.block.isValid) &&
+      heldSeconds.length == forcesKg.length &&
+      heldSeconds.length <= run.schedule.length;
+
+  Map<String, Object?> toJson() => {
+    'run': run,
+    'startedAt': startedAt.toIso8601String(),
+    'endedAt': endedAt.toIso8601String(),
+    'endedEarly': endedEarly?.name,
+    'heldSeconds': heldSeconds,
+    'forcesKg': forcesKg,
+    'perceivedExertion': perceivedExertion,
+    'notes': notes,
+  };
+}
+
+/// The grips of the user with their maxes in date order, the custom workouts,
+/// and their sessions in date order.
+typedef CustomTraining = ({
+  List<Grip> grips,
+  List<GripMax> maxes,
+  List<WorkoutTemplate> templates,
+  List<CustomSession> sessions,
+});
+
+const CustomTraining noCustomTraining = (
+  grips: [],
+  maxes: [],
+  templates: [],
+  sessions: [],
+);
+
+/// Why a block keeps a custom workout from starting.
+enum BlockIssue { gripMissing, gripArchived, maxMissing, targetTooLight }
+
+/// A block of a custom workout with the grip and max it would start with now.
+typedef ResolvedBlock = ({
+  WorkoutBlock block,
+  Grip? grip,
+  double? maxKg,
+  double? targetKg,
+  BlockIssue? issue,
+});
+
+/// [block] with its grip and its hand's current max in [training]. A target
+/// needs to pull more than [thresholdKg] for its holds to count.
+ResolvedBlock resolveBlock(
+  WorkoutBlock block,
+  CustomTraining training, {
+  required double thresholdKg,
+}) {
+  final gripId = block.gripId;
+  final grip = training.grips.where((grip) => grip.id == gripId).firstOrNull;
+  final maxKg = currentMax(training.maxes, gripId, block.hand)?.kg;
+  final percent = block.percent;
+  final targetKg = maxKg == null || percent == null
+      ? null
+      : maxKg * percent / 100;
+  return (
+    block: block,
+    grip: grip,
+    maxKg: maxKg,
+    targetKg: targetKg,
+    issue: grip == null
+        ? BlockIssue.gripMissing
+        : grip.archived
+        ? BlockIssue.gripArchived
+        : percent != null && maxKg == null
+        ? BlockIssue.maxMissing
+        : targetKg != null && targetKg <= thresholdKg
+        ? BlockIssue.targetTooLight
+        : null,
+  );
+}
+
+/// [template] ready to run with its resolved [blocks], null while one has an
+/// issue.
+CustomRun? customRun(WorkoutTemplate template, List<ResolvedBlock> blocks) {
+  if (blocks.isEmpty || blocks.any((block) => block.issue != null)) return null;
+  return CustomRun(
+    id: newId(),
+    templateId: template.id,
+    name: template.name,
+    blocks: [
+      for (final (:block, :grip, :maxKg, targetKg: _, issue: _) in blocks)
+        RunBlock(
+          block: block,
+          grip: grip!,
+          maxKg: block.percent == null ? null : maxKg,
+        ),
+    ],
+  );
+}

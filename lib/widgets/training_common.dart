@@ -154,6 +154,41 @@ class ScrollingPage extends StatelessWidget {
   }
 }
 
+/// A page opened over the training pages, which scrolls.
+class DetailPage extends StatelessWidget {
+  const DetailPage({
+    super.key,
+    required this.title,
+    required this.children,
+    this.actions = const [],
+  });
+
+  final String title;
+  final List<Widget> actions;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: Text(title), actions: actions),
+      body: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: SizedBox.expand(
+            child: ScrollingPage(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [const SizedBox(height: 8), ...children],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// A running timer: the whole height, so its controls stay on screen, or
 /// scrolling when its content does not fit, such as with large text.
 class TimerLayout extends StatelessWidget {
@@ -312,7 +347,8 @@ class RepBars extends StatelessWidget {
     return Row(
       children: [
         for (final (rep, target) in targets.indexed) ...[
-          if (rep > 0) const SizedBox(width: 4),
+          // Narrower between the many reps a custom set can have.
+          if (rep > 0) SizedBox(width: targets.length > 30 ? 1 : 4),
           Expanded(
             child: Tooltip(
               message: switch (actual.elementAtOrNull(rep)) {
@@ -408,6 +444,34 @@ class ToolAndHand extends StatelessWidget {
   }
 }
 
+/// What the workout timer shows of the current rep, or of the next one during
+/// a rest.
+typedef TimerView = ({
+  /// Where the rep is in the workout.
+  String position,
+
+  /// The hand and the custom grip, null for an OpenGrips workout.
+  ({String name, String details})? grip,
+
+  /// Who pulls next, when the hands or grips change.
+  String? puller,
+
+  /// The instructions while holding and during a rest.
+  String holding,
+  String next,
+
+  /// The rep just done, short of its target, to hold again.
+  ({int rep, String message})? redo,
+
+  /// Null without a target.
+  double? targetKg,
+  CurveSection section,
+
+  /// Of the reps shown together: their targets, and the times of those done.
+  List<int> targets,
+  List<double> actual,
+});
+
 /// Why a workout or warm-up cannot start on the device, null when it can.
 String? watchStartBlocked(WidgetRef ref) {
   if (!watchConnected(ref)) return 'Connect your Crimpdeq to start.';
@@ -483,7 +547,7 @@ double watchHoldThreshold(WidgetRef ref) =>
     ref.watch(holdThresholdProvider).value ?? HoldTracker.defaultThresholdKg;
 
 /// Tares the Crimpdeq, unloaded, so the forces start from zero. Off during a
-/// counting hold, whose load a tare would zero.
+/// counting hold or a max test, whose load a tare would zero.
 class TareButton extends ConsumerWidget {
   const TareButton({super.key});
 
@@ -500,6 +564,9 @@ class TareButton extends ConsumerWidget {
           warmupProvider.select(
             (warmup) => warmup.phase == WorkoutPhase.hold && warmup.holding,
           ),
+        ) ||
+        ref.watch(
+          gripMaxRecorderProvider.select((recording) => recording.recording),
         );
     return OutlinedButton.icon(
       onPressed: watchConnected(ref) && !holding

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/foundation.dart';
@@ -9,8 +10,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../analysis/force_trace.dart';
 import '../analysis/hold_tracker.dart';
 import '../analysis/opengrips_curve.dart';
+import '../models/custom_models.dart';
 import '../models/progressor_models.dart';
 import '../models/training_models.dart';
+import 'custom_provider.dart';
 import 'live_provider.dart';
 import 'progressor_provider.dart';
 import 'schedule_provider.dart';
@@ -330,6 +333,8 @@ class BenchmarkSelectionNotifier extends Notifier<BenchmarkSelection> {
 typedef BenchmarkRecording = ({
   bool recording,
   double elapsedSeconds,
+
+  /// The best 5 s, or the highest reading of a max test.
   double? bestKg,
 
   /// The latest force of the pull.
@@ -351,7 +356,18 @@ final benchmarkRecorderProvider =
       BenchmarkRecorder.new,
     );
 
+/// Records a max test of a grip: the highest single reading, however short,
+/// from the start until it is stopped.
+final gripMaxRecorderProvider =
+    NotifierProvider<BenchmarkRecorder, BenchmarkRecording>(
+      () => BenchmarkRecorder(maxTest: true),
+    );
+
 class BenchmarkRecorder extends Notifier<BenchmarkRecording> {
+  BenchmarkRecorder({this.maxTest = false});
+
+  final bool maxTest;
+
   StreamSubscription<List<WeightMeasurement>>? _samples;
   bool _startedMeasurement = false;
   // Recording starts after the measurement does: a second tap meanwhile
@@ -411,9 +427,15 @@ class BenchmarkRecorder extends Notifier<BenchmarkRecording> {
         otherRunning: () =>
             ref.read(workoutProvider).isRunning ||
             ref.read(warmupProvider).isRunning ||
-            ref.read(liveRecorderProvider).recording,
+            ref.read(liveRecorderProvider).recording ||
+            ref
+                .read(
+                  maxTest ? benchmarkRecorderProvider : gripMaxRecorderProvider,
+                )
+                .recording,
         begin: (started) {
           _startedMeasurement = started;
+          double? highestKg;
           final fiveSecondMax = FiveSecondMax();
           final trace = ForceTrace();
           final pull = HoldTracker(thresholdKg: thresholdKg);
@@ -428,17 +450,18 @@ class BenchmarkRecorder extends Notifier<BenchmarkRecording> {
               for (final sample in samples) {
                 fiveSecondMax.add(sample);
                 pull.add(sample);
+                highestKg = max(highestKg ?? sample.weightKg, sample.weightKg);
               }
               trace.addAll(samples);
               // Publish at the displayed resolution, a tenth of a second.
               final next = (
                 recording: true,
                 elapsedSeconds: (fiveSecondMax.elapsedUs ~/ 100000) / 10,
-                bestKg: fiveSecondMax.bestKg,
+                bestKg: maxTest ? highestKg : fiveSecondMax.bestKg,
                 trace: trace.points,
               );
               if (next != state) state = next;
-              if (pull.failed) unawaited(stop());
+              if (pull.failed && !maxTest) unawaited(stop());
             },
           );
         },
@@ -472,6 +495,9 @@ class BenchmarkRecorder extends Notifier<BenchmarkRecording> {
 /// threshold, and the rests count down. With both hands, each hand rests
 /// since its own previous hold, so alternating holds the other hand during
 /// the rest.
+///
+/// A custom workout runs its own schedule instead, with one rest after each
+/// hold, and its holds end at their target.
 final workoutProvider = NotifierProvider<WorkoutNotifier, WorkoutState>(
   WorkoutNotifier.new,
 );
@@ -555,6 +581,10 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
     _endEarly(WorkoutEnd.measurementFailed);
   }
 
+  /// Starts a custom workout.
+  Future<void> startCustom(CustomRun run) =>
+      _start(() => WorkoutState(custom: run, startedAt: DateTime.now()));
+
   /// Starts a workout of [plans], one per hand.
   Future<void> start(
     List<WorkoutPlan> plans, {
@@ -578,6 +608,16 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
         }
       }
     }
+    await _start(
+      () => WorkoutState(
+        plans: plans,
+        alternating: alternating,
+        startedAt: DateTime.now(),
+      ),
+    );
+  }
+
+  Future<void> _start(WorkoutState Function() initial) async {
     if (state.isRunning || _starting) return;
     _starting = true;
     try {
@@ -589,6 +629,7 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
         otherRunning: () =>
             ref.read(warmupProvider).isRunning ||
             ref.read(benchmarkRecorderProvider).recording ||
+            ref.read(gripMaxRecorderProvider).recording ||
             ref.read(liveRecorderProvider).recording,
         begin: (started) {
           _startedMeasurement = started;
@@ -603,11 +644,7 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
               .read(progressorProvider.notifier)
               .sampleBatches
               .listen(addSamples);
-          state = WorkoutState(
-            plans: plans,
-            alternating: alternating,
-            startedAt: DateTime.now(),
-          );
+          state = initial();
           _restedSeconds.updateAll((_, _) => 0);
           _startTicker();
           _next();
@@ -637,14 +674,21 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
 
   void _trackHold(List<WeightMeasurement> samples) {
     final hold = _hold!;
-    samples.forEach(hold.add);
+    final target = state.target;
+    final endsAtTarget = state.custom != null;
+    for (final sample in samples) {
+      hold.add(sample);
+      if (endsAtTarget && hold.heldSeconds >= target) {
+        finishRep();
+        return;
+      }
+    }
     if (hold.failed) {
       finishRep();
       return;
     }
     // Publish at the displayed resolution, a tenth of a second.
     final heldSeconds = (hold.heldSeconds * 10).floor() / 10;
-    final target = state.target;
     if (state.heldSeconds < target && heldSeconds >= target) {
       _cue(WorkoutCue.go);
     }
@@ -721,6 +765,7 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
         jsonEncode({
           'plans': [for (final plan in workout.plans) _planToJson(plan)],
           'alternating': workout.alternating,
+          'custom': workout.custom,
           'actualSeconds': workout.actualSeconds,
           'repForcesKg': workout.repForcesKg,
           'endedEarly': workout.endedEarly?.name,
@@ -748,6 +793,10 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
           _planFromJson(plan as Map<String, Object?>),
       ],
       alternating: json['alternating']! as bool,
+      custom: switch (json['custom'] as Map<String, Object?>?) {
+        final run? => CustomRun.fromJson(run),
+        null => null,
+      },
       phase: WorkoutPhase.done,
       actualSeconds: [
         for (final seconds in json['actualSeconds']! as List)
@@ -830,27 +879,44 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
     // day belong to their own day and rest.
     final date = workout.endedAt!;
     try {
-      await ref.read(trainingLogProvider.notifier).addWorkouts([
-        for (final (index, plan) in workout.plans.indexed)
-          if (workout.actualSecondsOf(index).any((seconds) => seconds > 0))
-            WorkoutRecord(
-              date: date,
-              tool: plan.tool,
-              hand: plan.hand,
-              section: plan.section,
-              targetForceKg: plan.targetForceKg,
-              forceKg: workout.meanForceKgOf(index),
-              restSeconds: plan.restSeconds,
-              targetSeconds: _savedTargets(workout, index),
-              actualSeconds: workout.actualSecondsOf(index),
-              repForcesKg: workout.repForcesKgOf(index),
-              durationSeconds: workout.endedAt!
-                  .difference(workout.startedAt!)
-                  .inSeconds,
-              perceivedExertion: perceivedExertion,
-              notes: notes,
-            ),
-      ]);
+      if (workout.custom case final run?) {
+        await ref
+            .read(customTrainingProvider.notifier)
+            .addSession(
+              CustomSession(
+                run: run,
+                startedAt: workout.startedAt!,
+                endedAt: date,
+                endedEarly: workout.endedEarly,
+                heldSeconds: workout.actualSeconds,
+                forcesKg: workout.repForcesKg,
+                perceivedExertion: perceivedExertion,
+                notes: notes,
+              ),
+            );
+      } else {
+        await ref.read(trainingLogProvider.notifier).addWorkouts([
+          for (final (index, plan) in workout.plans.indexed)
+            if (workout.actualSecondsOf(index).any((seconds) => seconds > 0))
+              WorkoutRecord(
+                date: date,
+                tool: plan.tool,
+                hand: plan.hand,
+                section: plan.section,
+                targetForceKg: plan.targetForceKg,
+                forceKg: workout.meanForceKgOf(index),
+                restSeconds: plan.restSeconds,
+                targetSeconds: _savedTargets(workout, index),
+                actualSeconds: workout.actualSecondsOf(index),
+                repForcesKg: workout.repForcesKgOf(index),
+                durationSeconds: workout.endedAt!
+                    .difference(workout.startedAt!)
+                    .inSeconds,
+                perceivedExertion: perceivedExertion,
+                notes: notes,
+              ),
+        ]);
+      }
       // Leaving the results meanwhile starts over with another workout.
       if (identical(state, workout)) state = state.copyWith(saved: true);
     } finally {
@@ -882,7 +948,11 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
 
   /// The rest the current rep's hand still needs.
   int get _restLeft =>
-      state.plan.restBefore(state.rep) - _restedSeconds[state.plan.hand]!;
+      state.restBefore -
+      // A custom workout rests since its previous hold, of either hand.
+      (state.custom == null
+          ? _restedSeconds[state.plan.hand]!
+          : _restedSeconds.values.reduce(min));
 
   /// Counts each hand's rest, and the current rest down to its hold.
   void _tick() {
@@ -904,7 +974,11 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
     _hold = null;
     final remaining = _restLeft;
     if (remaining <= 0) {
-      _startHold(afterRest: false);
+      // The end cue of a custom hold starts the one straight after it.
+      _startHold(
+        afterRest: false,
+        cue: state.custom == null || state.actualSeconds.isEmpty,
+      );
       return;
     }
     _restLoad = RestLoad(thresholdKg: _thresholdKg);
@@ -930,13 +1004,16 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
   /// threshold however long the rest was. At the start or straight after
   /// the previous hold, whose pull may still be on, it waits for any load,
   /// such as an offset, to drop first. Its first sample shows whether there
-  /// is one.
-  void _startHold({required bool afterRest}) {
-    final leftOn = _restLoad?.leftOn ?? false;
+  /// is one. A custom hold ends while pulling, so the next one also waits for
+  /// a release that did not come during a short or skipped rest.
+  void _startHold({required bool afterRest, bool cue = true}) {
+    final load = _restLoad;
+    final leftOn = load?.leftOn ?? false;
+    final released = state.custom == null || (load?.released ?? false);
     _restLoad = null;
     _hold = HoldTracker(
       thresholdKg: _thresholdKg,
-      waitForRelease: !afterRest || leftOn,
+      waitForRelease: !afterRest || leftOn || !released,
     );
     state = state.copyWith(
       phase: WorkoutPhase.hold,
@@ -945,14 +1022,19 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
       waitingForRelease: leftOn,
       heldSeconds: 0,
     );
-    _cue(WorkoutCue.go);
+    if (cue) _cue(WorkoutCue.go);
   }
 
   void _endRep(double heldSeconds, double? forceKg) {
     if (state.phase != WorkoutPhase.hold) return;
-    _restedSeconds[state.plan.hand] = 0;
+    if (state.custom == null) {
+      _restedSeconds[state.plan.hand] = 0;
+    } else {
+      _restedSeconds.updateAll((_, _) => 0);
+      _cue(WorkoutCue.go);
+    }
     _startTicker();
-    final last = state.actualSeconds.length + 1 == state.schedule.length;
+    final last = state.actualSeconds.length + 1 == state.totalReps;
     state = state.copyWith(
       phase: last ? WorkoutPhase.done : WorkoutPhase.hold,
       actualSeconds: [...state.actualSeconds, heldSeconds],

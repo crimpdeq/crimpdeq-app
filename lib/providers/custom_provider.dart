@@ -1,0 +1,238 @@
+import 'dart:convert';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../models/custom_models.dart';
+import 'training_provider.dart';
+
+/// What the Workout page trains.
+enum WorkoutMode {
+  /// The workouts suggested on the force curve.
+  openGrips('OpenGrips'),
+
+  /// The workouts the user built.
+  custom('Custom');
+
+  const WorkoutMode(this.label);
+
+  final String label;
+}
+
+/// The Workout page's mode, kept while switching pages.
+final workoutModeProvider = NotifierProvider<WorkoutModeNotifier, WorkoutMode>(
+  WorkoutModeNotifier.new,
+);
+
+class WorkoutModeNotifier extends Notifier<WorkoutMode> {
+  @override
+  WorkoutMode build() => WorkoutMode.openGrips;
+
+  void select(WorkoutMode mode) => state = mode;
+}
+
+/// The grips, their maxes, and the custom workouts with their sessions,
+/// stored on this device apart from the OpenGrips training log.
+final customTrainingProvider =
+    AsyncNotifierProvider<CustomTrainingNotifier, CustomTraining>(
+      CustomTrainingNotifier.new,
+    );
+
+class CustomTrainingNotifier extends AsyncNotifier<CustomTraining> {
+  static const _gripsKey = 'custom.grips';
+  static const _maxesKey = 'custom.gripMaxes';
+  static const _templatesKey = 'custom.workouts';
+  static const _sessionsKey = 'custom.sessions';
+
+  @override
+  Future<CustomTraining> build() async {
+    final prefs = await SharedPreferences.getInstance();
+    List<T> read<T>(String key, T Function(Map<String, Object?>) fromJson) => [
+      for (final json in jsonDecode(prefs.getString(key) ?? '[]') as List)
+        fromJson(json as Map<String, Object?>),
+    ];
+    return (
+      grips: read(_gripsKey, Grip.fromJson),
+      maxes: read(_maxesKey, GripMax.fromJson),
+      templates: read(_templatesKey, WorkoutTemplate.fromJson),
+      sessions: read(_sessionsKey, CustomSession.fromJson),
+    );
+  }
+
+  /// Adds [grip], or replaces the one with its ID.
+  Future<void> saveGrip(Grip grip) => _update(
+    (training) =>
+        _with(training, grips: _saved(training.grips, grip, (grip) => grip.id)),
+  );
+
+  /// Archives [grip]. With a [replacement], the blocks that use it change to
+  /// that grip.
+  Future<void> archiveGrip(Grip grip, {Grip? replacement}) => _update(
+    (training) => _with(
+      training,
+      grips: _saved(
+        training.grips,
+        grip.copyWith(archived: true),
+        (grip) => grip.id,
+      ),
+      templates: replacement == null
+          ? null
+          : [
+              for (final template in training.templates)
+                WorkoutTemplate(
+                  id: template.id,
+                  name: template.name,
+                  blocks: [
+                    for (final block in template.blocks)
+                      block.gripId == grip.id
+                          ? block.withGrip(replacement.id)
+                          : block,
+                  ],
+                ),
+            ],
+    ),
+  );
+
+  Future<void> addMax(GripMax max) =>
+      _update((training) => _with(training, maxes: [...training.maxes, max]));
+
+  Future<void> deleteMax(GripMax max) => _update(
+    (training) => _with(
+      training,
+      maxes: [
+        for (final other in training.maxes)
+          if (other.id != max.id) other,
+      ],
+    ),
+  );
+
+  /// Adds [template], or replaces the one with its ID.
+  Future<void> saveTemplate(WorkoutTemplate template) => _update(
+    (training) => _with(
+      training,
+      templates: _saved(
+        training.templates,
+        template,
+        (template) => template.id,
+      ),
+    ),
+  );
+
+  /// Its sessions stay, with the workout as it ran.
+  Future<void> deleteTemplate(WorkoutTemplate template) => _update(
+    (training) => _with(
+      training,
+      templates: [
+        for (final other in training.templates)
+          if (other.id != template.id) other,
+      ],
+    ),
+  );
+
+  /// Adds [session] once, however often its results are saved.
+  Future<void> addSession(CustomSession session) => _update(
+    (training) => _with(
+      training,
+      sessions: inDateOrder(
+        _saved(training.sessions, session, (session) => session.id),
+        (session) => session.endedAt,
+      ),
+    ),
+  );
+
+  Future<void> deleteSession(CustomSession session) => _update(
+    (training) => _with(
+      training,
+      sessions: [
+        for (final other in training.sessions)
+          if (other.id != session.id) other,
+      ],
+    ),
+  );
+
+  /// Adds the entries of [imported], such as from a backup, whose IDs are not
+  /// here: the ones here keep their edits. Returns how many it added.
+  Future<int> merge(CustomTraining imported) async {
+    var added = 0;
+    List<T> merged<T>(
+      List<T> entries,
+      List<T> incoming,
+      String Function(T entry) id,
+    ) {
+      final known = {for (final entry in entries) id(entry)};
+      final fresh = [
+        for (final entry in incoming)
+          if (known.add(id(entry))) entry,
+      ];
+      added += fresh.length;
+      return [...entries, ...fresh];
+    }
+
+    await _update(
+      (training) => (
+        grips: merged(training.grips, imported.grips, (grip) => grip.id),
+        maxes: inDateOrder(
+          merged(training.maxes, imported.maxes, (max) => max.id),
+          (max) => max.date,
+        ),
+        templates: merged(
+          training.templates,
+          imported.templates,
+          (template) => template.id,
+        ),
+        sessions: inDateOrder(
+          merged(training.sessions, imported.sessions, (session) => session.id),
+          (session) => session.endedAt,
+        ),
+      ),
+    );
+    return added;
+  }
+
+  static CustomTraining _with(
+    CustomTraining training, {
+    List<Grip>? grips,
+    List<GripMax>? maxes,
+    List<WorkoutTemplate>? templates,
+    List<CustomSession>? sessions,
+  }) => (
+    grips: grips ?? training.grips,
+    maxes: maxes ?? training.maxes,
+    templates: templates ?? training.templates,
+    sessions: sessions ?? training.sessions,
+  );
+
+  /// [entries] with [entry] in the place of the one with its ID, or last.
+  static List<T> _saved<T>(
+    List<T> entries,
+    T entry,
+    String Function(T entry) id,
+  ) => entries.any((other) => id(other) == id(entry))
+      ? [
+          for (final other in entries)
+            if (id(other) == id(entry)) entry else other,
+        ]
+      : [...entries, entry];
+
+  // The last update, so the next one reads the training after it is stored.
+  Future<void> _updated = Future.value();
+
+  /// Applies [change] and stores it, after the pending updates, so
+  /// overlapping updates cannot drop each other.
+  Future<void> _update(
+    CustomTraining Function(CustomTraining training) change,
+  ) {
+    final update = _updated.then((_) async {
+      final training = change(await future);
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_gripsKey, jsonEncode(training.grips));
+      await prefs.setString(_maxesKey, jsonEncode(training.maxes));
+      await prefs.setString(_templatesKey, jsonEncode(training.templates));
+      await prefs.setString(_sessionsKey, jsonEncode(training.sessions));
+      state = AsyncData(training);
+    });
+    // A failed update fails its caller, not the later updates.
+    _updated = update.catchError((_) {});
+    return update;
+  }
+}

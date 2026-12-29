@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/backup.dart';
+import '../providers/custom_provider.dart';
 import '../providers/theme_mode_provider.dart';
 import '../providers/training_provider.dart';
 import '../providers/warmup_provider.dart';
@@ -100,12 +101,14 @@ class _BackupCardState extends ConsumerState<_BackupCard> {
   Future<void> _export(BuildContext context) async {
     final log = await ref.read(trainingLogProvider.future);
     final bodyWeights = await ref.read(bodyWeightsProvider.future);
+    final custom = await ref.read(customTrainingProvider.future);
     final now = DateTime.now();
     final json = encodeBackup((
       benchmarks: log.benchmarks,
       workouts: log.workouts,
       readiness: log.readiness,
       bodyWeights: bodyWeights,
+      custom: custom,
     ), exportedAt: now);
     try {
       if (!context.mounted) return;
@@ -145,12 +148,17 @@ class _BackupCardState extends ConsumerState<_BackupCard> {
           )) +
           await ref
               .read(bodyWeightsProvider.notifier)
-              .merge(backup.bodyWeights);
+              .merge(backup.bodyWeights) +
+          await ref.read(customTrainingProvider.notifier).merge(backup.custom);
       final total =
           backup.benchmarks.length +
           backup.workouts.length +
           backup.readiness.length +
-          backup.bodyWeights.length;
+          backup.bodyWeights.length +
+          backup.custom.grips.length +
+          backup.custom.maxes.length +
+          backup.custom.templates.length +
+          backup.custom.sessions.length;
       final present = total - added;
       _show(
         'Imported $added ${added == 1 ? 'entry' : 'entries'}'
@@ -177,8 +185,8 @@ class _BackupCardState extends ConsumerState<_BackupCard> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            'Export your benchmarks, workouts, readiness checks and body '
-            'weights as a file, to keep it or move it to another device. '
+            'Export your benchmarks, grips, workouts, readiness checks and '
+            'body weights as a file, to keep it or move it to another device. '
             'Importing one adds what this device does not have yet. Live '
             'recordings export on their own, as CSV.',
             style: Theme.of(context).textTheme.bodySmall,

@@ -8,6 +8,7 @@ import '../providers/navigation_provider.dart';
 import '../providers/progressor_provider.dart';
 import '../providers/training_provider.dart';
 import 'connection_widgets.dart';
+import 'grip_widgets.dart';
 import 'training_charts.dart';
 import 'training_common.dart';
 
@@ -63,6 +64,8 @@ class BenchmarksTab extends ConsumerWidget {
               const SizedBox(height: 16),
               _ToolBenchmarks(tool: tool, benchmarks: benchmarks),
             ],
+          const SizedBox(height: 16),
+          const GripsCard(),
         ],
       ),
     );

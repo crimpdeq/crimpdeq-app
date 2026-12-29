@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:crimpdeq/analysis/opengrips_curve.dart';
 import 'package:crimpdeq/models/backup.dart';
+import 'package:crimpdeq/models/custom_models.dart';
 import 'package:crimpdeq/models/training_models.dart';
 import 'package:crimpdeq/providers/schedule_provider.dart';
 import 'package:crimpdeq/providers/training_provider.dart';
@@ -51,6 +52,7 @@ void main() {
     workouts: [_workout(2)],
     readiness: [_readiness],
     bodyWeights: [_weight(1, 70.2)],
+    custom: noCustomTraining,
   );
 
   test('reads back the backup it writes', () {
