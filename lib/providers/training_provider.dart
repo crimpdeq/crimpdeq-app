@@ -193,8 +193,31 @@ class TrainingLogNotifier extends AsyncNotifier<TrainingLog> {
     return added;
   }
 
-  /// Puts [log] back, such as when the rest of a backup is not stored.
-  Future<void> restore(TrainingLog log) => _update((_) => log);
+  /// Takes out what [merge] added of [imported], such as when the rest of a
+  /// backup is not stored. The entries here before, and those saved since,
+  /// stay: they are other objects, even when equal.
+  Future<void> undoMerge(TrainingLog imported) {
+    final added = Set<Object>.identity()
+      ..addAll(imported.benchmarks)
+      ..addAll(imported.workouts)
+      ..addAll(imported.readiness);
+    return _update(
+      (log) => (
+        benchmarks: [
+          for (final entry in log.benchmarks)
+            if (!added.contains(entry)) entry,
+        ],
+        workouts: [
+          for (final entry in log.workouts)
+            if (!added.contains(entry)) entry,
+        ],
+        readiness: [
+          for (final entry in log.readiness)
+            if (!added.contains(entry)) entry,
+        ],
+      ),
+    );
+  }
 
   // The last update, so the next one reads the log after it is stored.
   Future<void> _updated = Future.value();
@@ -282,8 +305,18 @@ class BodyWeightsNotifier extends AsyncNotifier<List<BodyWeight>> {
     return added;
   }
 
-  /// Puts [weights] back, such as when the rest of a backup is not stored.
-  Future<void> restore(List<BodyWeight> weights) => _update((_) => weights);
+  /// Takes out what [merge] added of [imported], such as when the rest of a
+  /// backup is not stored. The weights here before, and those saved since,
+  /// stay.
+  Future<void> undoMerge(List<BodyWeight> imported) {
+    final added = Set<Object>.identity()..addAll(imported);
+    return _update(
+      (weights) => [
+        for (final weight in weights)
+          if (!added.contains(weight)) weight,
+      ],
+    );
+  }
 
   // The last update, so the next one reads the weights after it is stored.
   Future<void> _updated = Future.value();

@@ -12,27 +12,26 @@ final importBackupProvider = Provider<Future<int> Function(Backup backup)>(
     final log = ref.read(trainingLogProvider.notifier);
     final weights = ref.read(bodyWeightsProvider.notifier);
     final custom = ref.read(customTrainingProvider.notifier);
-    final logBefore = await ref.read(trainingLogProvider.future);
-    final weightsBefore = await ref.read(bodyWeightsProvider.future);
+    final importedLog = (
+      benchmarks: backup.benchmarks,
+      workouts: backup.workouts,
+      readiness: backup.readiness,
+    );
     // Read first, so data that does not load fails before anything is added.
     await ref.read(customTrainingProvider.future);
     var added = 0;
     try {
-      added += await log.merge((
-        benchmarks: backup.benchmarks,
-        workouts: backup.workouts,
-        readiness: backup.readiness,
-      ));
+      added += await log.merge(importedLog);
       added += await weights.merge(backup.bodyWeights);
       // Last, and stored all or none, so it never needs to go back.
       return added + await custom.merge(backup.custom);
     } catch (_) {
-      for (final restore in [
-        () => log.restore(logBefore),
-        () => weights.restore(weightsBefore),
+      for (final undo in [
+        () => log.undoMerge(importedLog),
+        () => weights.undoMerge(backup.bodyWeights),
       ]) {
         try {
-          await restore();
+          await undo();
         } catch (error) {
           // The first failure is the one to report.
           debugPrint('Could not undo the import: $error');

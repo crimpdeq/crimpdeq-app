@@ -260,6 +260,56 @@ void main() {
     expect(await container.read(importBackupProvider)(imported), 10);
   });
 
+  test('keeps what is saved while an import fails', () async {
+    DecliningStore.install({
+      'training.benchmarks': jsonEncode([_benchmark(5, 29)]),
+    }).declined.add('custom.sessions');
+    final container = ProviderContainer(
+      overrides: [
+        trainingNotificationsProvider.overrideWithValue(FakeNotifications()),
+      ],
+    );
+    addTearDown(container.dispose);
+    final log = container.read(trainingLogProvider.notifier);
+    final weights = container.read(bodyWeightsProvider.notifier);
+    await container.read(trainingLogProvider.future);
+    await container.read(bodyWeightsProvider.future);
+
+    // Saved once the import has added its log, before it fails.
+    Future<void>? saves;
+    container.listen(trainingLogProvider, (_, next) {
+      if (saves != null || next.value!.workouts.isEmpty) return;
+      saves = Future.wait([
+        log.addBenchmark(_benchmark(20, 33)),
+        weights.add(_weight(20, 68)),
+      ]);
+    });
+    await expectLater(
+      container.read(importBackupProvider)((
+        benchmarks: backup.benchmarks,
+        workouts: backup.workouts,
+        readiness: backup.readiness,
+        bodyWeights: backup.bodyWeights,
+        custom: training,
+      )),
+      throwsA(isA<StorageException>()),
+    );
+    await saves;
+    final after = await container.read(trainingLogProvider.future);
+    expect(
+      [for (final benchmark in after.benchmarks) benchmark.forceKg],
+      [29, 33],
+    );
+    expect(after.workouts, isEmpty);
+    expect(
+      [
+        for (final weight in await container.read(bodyWeightsProvider.future))
+          weight.kg,
+      ],
+      [68],
+    );
+  });
+
   test(
     'leaves out the damaged entries stored earlier, and keeps them',
     () async {
