@@ -296,7 +296,7 @@ as EnergySystems?,
 /// @nodoc
 mixin _$WorkoutSetup {
 
- String? get tool; Hand? get hand; WorkoutHands get hands; CurveSection? get section; WorkoutPlan? get plan;
+ String? get tool; Hand? get hand; WorkoutHands? get hands; CurveSection? get section; WorkoutPlan? get plan;
 /// Create a copy of WorkoutSetup
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -332,7 +332,7 @@ abstract mixin class $WorkoutSetupCopyWith<$Res>  {
   factory $WorkoutSetupCopyWith(WorkoutSetup value, $Res Function(WorkoutSetup) _then) = _$WorkoutSetupCopyWithImpl;
 @useResult
 $Res call({
- String? tool, Hand? hand, WorkoutHands hands, CurveSection? section, WorkoutPlan? plan
+ String? tool, Hand? hand, WorkoutHands? hands, CurveSection? section, WorkoutPlan? plan
 });
 
 
@@ -349,12 +349,12 @@ class _$WorkoutSetupCopyWithImpl<$Res>
 
 /// Create a copy of WorkoutSetup
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? tool = freezed,Object? hand = freezed,Object? hands = null,Object? section = freezed,Object? plan = freezed,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? tool = freezed,Object? hand = freezed,Object? hands = freezed,Object? section = freezed,Object? plan = freezed,}) {
   return _then(WorkoutSetup(
 tool: freezed == tool ? _self.tool : tool // ignore: cast_nullable_to_non_nullable
 as String?,hand: freezed == hand ? _self.hand : hand // ignore: cast_nullable_to_non_nullable
-as Hand?,hands: null == hands ? _self.hands : hands // ignore: cast_nullable_to_non_nullable
-as WorkoutHands,section: freezed == section ? _self.section : section // ignore: cast_nullable_to_non_nullable
+as Hand?,hands: freezed == hands ? _self.hands : hands // ignore: cast_nullable_to_non_nullable
+as WorkoutHands?,section: freezed == section ? _self.section : section // ignore: cast_nullable_to_non_nullable
 as CurveSection?,plan: freezed == plan ? _self.plan : plan // ignore: cast_nullable_to_non_nullable
 as WorkoutPlan?,
   ));
@@ -450,7 +450,7 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String? tool,  Hand? hand,  WorkoutHands hands,  CurveSection? section,  WorkoutPlan? plan)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String? tool,  Hand? hand,  WorkoutHands? hands,  CurveSection? section,  WorkoutPlan? plan)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _WorkoutSetup() when $default != null:
 return $default(_that.tool,_that.hand,_that.hands,_that.section,_that.plan);case _:
@@ -471,7 +471,7 @@ return $default(_that.tool,_that.hand,_that.hands,_that.section,_that.plan);case
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String? tool,  Hand? hand,  WorkoutHands hands,  CurveSection? section,  WorkoutPlan? plan)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String? tool,  Hand? hand,  WorkoutHands? hands,  CurveSection? section,  WorkoutPlan? plan)  $default,) {final _that = this;
 switch (_that) {
 case _WorkoutSetup():
 return $default(_that.tool,_that.hand,_that.hands,_that.section,_that.plan);}
@@ -488,7 +488,7 @@ return $default(_that.tool,_that.hand,_that.hands,_that.section,_that.plan);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String? tool,  Hand? hand,  WorkoutHands hands,  CurveSection? section,  WorkoutPlan? plan)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String? tool,  Hand? hand,  WorkoutHands? hands,  CurveSection? section,  WorkoutPlan? plan)?  $default,) {final _that = this;
 switch (_that) {
 case _WorkoutSetup() when $default != null:
 return $default(_that.tool,_that.hand,_that.hands,_that.section,_that.plan);case _:
@@ -503,12 +503,12 @@ return $default(_that.tool,_that.hand,_that.hands,_that.section,_that.plan);case
 
 
 class _WorkoutSetup implements WorkoutSetup {
-  const _WorkoutSetup({this.tool, this.hand, this.hands = WorkoutHands.one, this.section, this.plan});
+  const _WorkoutSetup({this.tool, this.hand, this.hands, this.section, this.plan});
   
 
 @override final  String? tool;
 @override final  Hand? hand;
-@override@JsonKey() final  WorkoutHands hands;
+@override final  WorkoutHands? hands;
 @override final  CurveSection? section;
 @override final  WorkoutPlan? plan;
 
@@ -544,7 +544,7 @@ abstract mixin class _$WorkoutSetupCopyWith<$Res> implements $WorkoutSetupCopyWi
   factory _$WorkoutSetupCopyWith(_WorkoutSetup value, $Res Function(_WorkoutSetup) _then) = __$WorkoutSetupCopyWithImpl;
 @override @useResult
 $Res call({
- String? tool, Hand? hand, WorkoutHands hands, CurveSection? section, WorkoutPlan? plan
+ String? tool, Hand? hand, WorkoutHands? hands, CurveSection? section, WorkoutPlan? plan
 });
 
 
@@ -561,12 +561,12 @@ class __$WorkoutSetupCopyWithImpl<$Res>
 
 /// Create a copy of WorkoutSetup
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? tool = freezed,Object? hand = freezed,Object? hands = null,Object? section = freezed,Object? plan = freezed,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? tool = freezed,Object? hand = freezed,Object? hands = freezed,Object? section = freezed,Object? plan = freezed,}) {
   return _then(_WorkoutSetup(
 tool: freezed == tool ? _self.tool : tool // ignore: cast_nullable_to_non_nullable
 as String?,hand: freezed == hand ? _self.hand : hand // ignore: cast_nullable_to_non_nullable
-as Hand?,hands: null == hands ? _self.hands : hands // ignore: cast_nullable_to_non_nullable
-as WorkoutHands,section: freezed == section ? _self.section : section // ignore: cast_nullable_to_non_nullable
+as Hand?,hands: freezed == hands ? _self.hands : hands // ignore: cast_nullable_to_non_nullable
+as WorkoutHands?,section: freezed == section ? _self.section : section // ignore: cast_nullable_to_non_nullable
 as CurveSection?,plan: freezed == plan ? _self.plan : plan // ignore: cast_nullable_to_non_nullable
 as WorkoutPlan?,
   ));

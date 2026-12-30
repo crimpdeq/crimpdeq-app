@@ -41,6 +41,13 @@ class CustomWorkouts extends ConsumerWidget {
     if (training == null) {
       return const Center(child: CircularProgressIndicator());
     }
+    // The last one done first, to repeat it.
+    final lastId = training.sessions.lastOrNull?.run.templateId;
+    final templates = [
+      for (final last in [true, false])
+        for (final template in training.templates)
+          if ((template.id == lastId) == last) template,
+    ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -61,12 +68,17 @@ class CustomWorkouts extends ConsumerWidget {
           child: training.templates.isEmpty
               ? const Text(
                   'Build your own workout: choose the grips, holds, rests, '
-                  'reps and sets, at a percentage of your max.',
+                  'reps and sets, at a percentage of your max. New Workout '
+                  'starts from an example, 3 sets of 6 repeaters, to change '
+                  'as you like.',
                 )
               : Column(
                   children: [
-                    for (final template in training.templates)
-                      _TemplateTile(template: template),
+                    for (final template in templates)
+                      _TemplateTile(
+                        template: template,
+                        last: template.id == lastId,
+                      ),
                   ],
                 ),
         ),
@@ -111,9 +123,12 @@ Future<void> _openEditor(BuildContext context, [WorkoutTemplate? template]) =>
 enum _TemplateAction { edit, duplicate, delete }
 
 class _TemplateTile extends ConsumerWidget {
-  const _TemplateTile({required this.template});
+  const _TemplateTile({required this.template, required this.last});
 
   final WorkoutTemplate template;
+
+  /// The last one done.
+  final bool last;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -123,6 +138,7 @@ class _TemplateTile extends ConsumerWidget {
       leading: const Icon(Icons.play_circle_outline),
       title: Text(template.name),
       subtitle: Text(
+        '${last ? 'Last workout · ' : ''}'
         '${_plural(template.blocks.length, 'block')} · '
         '${_plural(totals.holds, 'hold')} · '
         '${formatDuration(totals.totalSeconds)}',

@@ -407,16 +407,30 @@ Future<void> _select(WidgetTester tester, String label) async {
   await tester.pumpAndSettle();
 }
 
-/// Taps a workout section's chip, scrolling its row to it first.
-Future<void> _tapChip(WidgetTester tester, String label) async {
-  final chip = find.widgetWithText(ChoiceChip, label);
-  await tester.ensureVisible(chip);
+/// Opens the choices of the next workout.
+Future<void> _changeWorkout(WidgetTester tester) async {
+  final change = find.text('Change Workout');
+  await tester.ensureVisible(change);
   await tester.pumpAndSettle();
-  await tester.tap(chip);
+  await tester.tap(change);
+  await tester.pumpAndSettle();
 }
 
-bool _chipSelected(WidgetTester tester, String label) =>
-    tester.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, label)).selected;
+/// Chooses a workout type in the next workout's choices.
+Future<void> _selectType(WidgetTester tester, String label) async {
+  await _changeWorkout(tester);
+  final type = find.ancestor(
+    of: find.textContaining(RegExp('^$label( · suggested)?\$')),
+    matching: find.byType(ListTile),
+  );
+  await tester.ensureVisible(type);
+  await tester.pumpAndSettle();
+  await tester.tap(type);
+  await tester.pumpAndSettle();
+  expect(tester.widget<ListTile>(type).selected, isTrue);
+  await tester.pageBack();
+  await tester.pumpAndSettle();
+}
 
 /// Details as the provider assembles them from the firmware notifications.
 CalibrationDetails _details({
@@ -1230,15 +1244,20 @@ void main() {
       deviceTools: false,
     );
 
-    expect(_chipSelected(tester, 'Endurance'), isTrue);
+    expect(find.text('Endurance'), findsOne);
     expect(find.text('Suggested'), findsOneWidget);
+    expect(find.text('Photon · Right hand'), findsOne);
     expect(find.text('6.8 kg'), findsOneWidget);
     expect(find.text('3:13'), findsOneWidget);
+    await _changeWorkout(tester);
     expect(find.text('No Endurance workouts yet.'), findsOneWidget);
-
-    await _tapChip(tester, 'Power');
+    expect(find.text('6.8 kg · 3:13 first hold · 4 reps'), findsOne);
+    await tester.ensureVisible(find.text('Done'));
+    await tester.tap(find.text('Done'));
     await tester.pumpAndSettle();
-    expect(_chipSelected(tester, 'Power'), isTrue);
+
+    await _selectType(tester, 'Power');
+    expect(find.text('Power'), findsOne);
     expect(find.text('Suggested'), findsNothing);
     expect(find.text('20.0 kg'), findsOneWidget);
     expect(find.widgetWithText(StatTile, '6'), findsOneWidget);
@@ -1331,13 +1350,12 @@ void main() {
     expect(find.textContaining('target is too light'), findsNWidgets(2));
     expect(tester.widget<FilledButton>(start).onPressed, isNull);
 
-    await _tapChip(tester, 'Power');
-    await tester.pumpAndSettle();
+    await _selectType(tester, 'Power');
     expect(find.textContaining('target is too light'), findsNothing);
     expect(tester.widget<FilledButton>(start).onPressed, isNotNull);
 
     // A lower threshold lets the light target start a hold.
-    await _tapChip(tester, 'Endurance');
+    await _selectType(tester, 'Endurance');
     await ProviderScope.containerOf(tester.element(find.byType(CrimpdeqScreen)))
         .read(holdThresholdProvider.notifier)
         .set(1);
@@ -1383,30 +1401,60 @@ void main() {
     expect(hand.selected, {Hand.left});
   });
 
-  testWidgets('keeps the workout types in one row, the selected in view', (
-    tester,
-  ) async {
-    SharedPreferences.setMockInitialValues({
-      'training.benchmarks': '[$_benchmark]',
-    });
-    tester.view.physicalSize = const Size(1080, 2340);
-    tester.view.devicePixelRatio = 3.0;
-    addTearDown(tester.view.reset);
-    await _pumpScreen(
+  for (final (date, bothHands, workout) in [
+    // Before the benchmark, which moves the default to its own hand.
+    ('2026-10-25', false, 'Photon · Right hand'),
+    ('2026-10-27', false, 'Photon · Left hand'),
+    ('2026-10-27', true, 'Photon · Left hand, then right'),
+  ]) {
+    testWidgets('repeats the hands of the last workout: $workout', (
       tester,
-      ProgressorState(connection: _connected),
-      deviceTools: false,
-    );
-    ProviderScope.containerOf(tester.element(find.byType(CrimpdeqScreen)))
-        .read(workoutSetupProvider.notifier)
-        .selectSection(CurveSection.power);
-    await tester.pumpAndSettle();
+    ) async {
+      SharedPreferences.setMockInitialValues({
+        'training.benchmarks':
+            '[{"date":"2026-10-24T10:00:00.000","tool":"Photon",'
+            '"hand":"left","forceKg":30},$_benchmark]',
+        'training.workouts': [
+          for (final hand in ['left', if (bothHands) 'right'])
+            '{"date":"${date}T18:00:00.000","tool":"Photon",'
+                '"hand":"$hand","section":"strength","targetForceKg":12,'
+                '"forceKg":12,"restSeconds":20,"targetSeconds":[50,36],'
+                '"actualSeconds":[50,36],"perceivedExertion":7,"notes":""}',
+        ].toString(),
+      });
+      tester.view.physicalSize = const Size(1080, 2340);
+      tester.view.devicePixelRatio = 3.0;
+      addTearDown(tester.view.reset);
+      await _pumpScreen(
+        tester,
+        ProgressorState(connection: _connected),
+        deviceTools: false,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(workout), findsOne);
+      // The whole workout, without scrolling to the button above the bar.
+      expect(
+        tester.getRect(find.text('Change Workout')).bottom,
+        lessThan(tester.getRect(find.text('Start Workout')).top),
+      );
+    });
+  }
 
-    Rect chip(String label) =>
-        tester.getRect(find.widgetWithText(ChoiceChip, label));
-    expect(chip('Power').top, chip('Endurance').top);
-    expect(chip('Power').right, lessThanOrEqualTo(360));
-    expect(chip('Power').left, greaterThanOrEqualTo(0));
+  testWidgets('opens the Workout page in its last mode', (tester) async {
+    for (final mode in ['OpenGrips', 'Custom', 'OpenGrips']) {
+      await _pumpScreen(
+        tester,
+        ProgressorState(connection: _connected),
+        deviceTools: false,
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Custom workouts'),
+        mode == 'Custom' ? findsOne : findsNothing,
+      );
+      await _select(tester, mode == 'Custom' ? 'OpenGrips' : 'Custom');
+      await tester.pumpWidget(const SizedBox());
+    }
   });
 
   testWidgets('shapes the rep targets by energy systems once switched on', (
@@ -1432,6 +1480,7 @@ void main() {
       await tester.pumpAndSettle();
     }
 
+    await _changeWorkout(tester);
     await tap(find.text('Customize'));
     // The template, without the sliders that would change it.
     expect(find.textContaining('Power: '), findsNothing);
@@ -1513,7 +1562,7 @@ void main() {
         .deleteBenchmark(log.benchmarks.first);
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
-    expect(find.text('Photon'), findsOneWidget);
+    expect(find.text('Photon · Right hand'), findsOneWidget);
   });
 
   for (final (benchmarks, tool, hand) in [
@@ -1713,7 +1762,7 @@ void main() {
 
     await tester.tap(find.text('Open Workout'));
     await tester.pumpAndSettle();
-    expect(_chipSelected(tester, 'Endurance'), isTrue);
+    expect(find.text('Endurance'), findsOne);
     expect(find.text('7.5 kg'), findsOneWidget);
   });
 
@@ -2060,13 +2109,17 @@ void main() {
     );
     await tester.pump();
 
-    // The latest benchmark's Spark, an hour after the Photon workout.
+    // The next workout on Photon needs no rest.
+    expect(find.textContaining('Rest before'), findsNothing);
+    // One on Spark waits for an hour after it.
+    await _changeWorkout(tester);
+    await _select(tester, 'Spark');
+    await tester.pageBack();
+    // Not until it settles: the rest counts down.
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 1));
     expect(find.text('Rest before Spark'), findsOne);
     expect(find.textContaining(RegExp(r'^4[45]:\d\d$')), findsOne);
-    // The other hand on Photon needs no rest.
-    await tester.tap(find.text('Photon').first);
-    await tester.pump();
-    expect(find.textContaining('Rest before'), findsNothing);
   });
 
   testWidgets('schedules reminders and the end of the rest', (tester) async {
@@ -2199,7 +2252,7 @@ void main() {
 
     expect(find.text('Connect your Crimpdeq'), findsOneWidget);
     expect(find.text('Scan'), findsOneWidget);
-    expect(_chipSelected(tester, 'Endurance'), isTrue);
+    expect(find.text('Endurance'), findsOne);
     final start = find.widgetWithText(FilledButton, 'Start Workout');
     await tester.ensureVisible(start);
     expect(tester.widget<FilledButton>(start).onPressed, isNull);
@@ -2241,9 +2294,8 @@ void main() {
       deviceTools: false,
     );
     await tester.pumpAndSettle();
-    await _tapChip(tester, 'Power');
-    await tester.pumpAndSettle();
-    expect(_chipSelected(tester, 'Power'), isTrue);
+    await _selectType(tester, 'Power');
+    expect(find.text('Power'), findsOne);
 
     await _openBenchmarks(tester);
     await tester.ensureVisible(find.text('Enter a held weight instead'));
@@ -2259,7 +2311,7 @@ void main() {
     await tester.pageBack();
     await tester.pumpAndSettle();
     await _openPage(tester, 'Workout');
-    expect(_chipSelected(tester, 'Power'), isTrue);
+    expect(find.text('Power'), findsOne);
   });
 
   final strength = WorkoutPlan.forSection(
@@ -3372,7 +3424,10 @@ void main() {
     await tester.pumpAndSettle();
     final start = find.widgetWithText(FilledButton, 'Start Workout');
 
+    await _changeWorkout(tester);
     await _select(tester, 'Both in turn');
+    await tester.pageBack();
+    await tester.pumpAndSettle();
     expect(
       find.text(
         'Record a benchmark for Photon with the Left hand to train both '
@@ -3394,6 +3449,7 @@ void main() {
         );
     await tester.pumpAndSettle();
     // The new benchmark is the latest, which moves the default hand.
+    await _changeWorkout(tester);
     await _select(tester, 'Right');
     // The 193 s Endurance first hold does not fit in the 20 s rest.
     bool alternateEnabled() => tester
@@ -3407,7 +3463,7 @@ void main() {
     expect(find.textContaining('Alternate needs at least 203 s'), findsOne);
 
     final setup = ProviderScope.containerOf(
-      tester.element(find.byType(CrimpdeqScreen)),
+      tester.element(find.byType(CrimpdeqScreen, skipOffstage: false)),
     ).read(workoutSetupProvider.notifier);
     final fits = WorkoutPlan.forSection(
       tool: 'Photon',
@@ -3426,6 +3482,9 @@ void main() {
       ),
       findsOne,
     );
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('Photon · Alternating hands, right first'), findsOne);
     // The Endurance targets of 30 and 20 kg benchmarks.
     expect(find.text('Right force'), findsOne);
     expect(find.text('6.8 kg'), findsOne);
@@ -3438,7 +3497,7 @@ void main() {
     // A rest that no longer fits blocks the start.
     setup.updatePlan(fits.copyWith(restSeconds: 49));
     await tester.pumpAndSettle();
-    expect(find.textContaining('Alternate needs at least 50 s'), findsOne);
+    expect(find.text('Alternate needs a longer rest to start.'), findsOne);
     expect(tester.widget<FilledButton>(start).onPressed, isNull);
 
     setup.updatePlan(fits);
@@ -3667,6 +3726,35 @@ void main() {
     await _select(tester, 'Spark');
     expect(container.read(workoutSetupProvider).tool, 'Spark');
   });
+
+  for (final tool in trainingTools) {
+    testWidgets('warms up for a repeated workout with $tool', (tester) async {
+      SharedPreferences.setMockInitialValues({
+        'training.benchmarks': '[$_allBenchmarks]',
+        // Later than the benchmarks.
+        'training.workouts':
+            '[{"date":"2026-12-24T18:00:00.000","tool":"$tool",'
+            '"hand":"left","section":"strength","targetForceKg":12,'
+            '"forceKg":12,"restSeconds":20,"targetSeconds":[50,36],'
+            '"actualSeconds":[50,36],"perceivedExertion":7,"notes":""}]',
+      });
+      await _pumpScreen(
+        tester,
+        ProgressorState(connection: _connected),
+        deviceTools: false,
+      );
+      await _openPage(tester, 'Warm-up');
+      await _select(tester, 'Before training');
+      expect(
+        tester
+            .widget<SegmentedButton<String?>>(
+              find.byType(SegmentedButton<String?>),
+            )
+            .selected,
+        {tool},
+      );
+    });
+  }
 
   testWidgets('makes the warm-up heavy before a heavy workout', (tester) async {
     SharedPreferences.setMockInitialValues({

@@ -40,8 +40,8 @@ A Flutter app for calibrating, testing and communicating with [Crimpdeq](https:/
     check pulls Photon as hard as possible with each hand; its best 5 s against the benchmark is
     stored as a readiness history, apart from benchmarks and workouts. The Readiness card also
     runs one on its own, such as after warming up on the wall
-  - Workout: the suggested workout type with its targets, a Start button above the fold, and a
-    full-screen timer with sound cues and the screen kept on. Each hold waits for a pull above a
+  - Workout: the next workout with its targets and a Start button, on the tool and hands of the last
+    one and the suggested type, which Change Workout edits, and a full-screen timer with sound cues and the screen kept on. Each hold waits for a pull above a
     threshold (2 kg by default, set in Settings), even once its rest is over, and a live graph
     shows the last 15 s of force with the current reading and a Tare button. A workout trains one
     hand or both, each at its own benchmark: in turn (every rep of one hand, then the other) or

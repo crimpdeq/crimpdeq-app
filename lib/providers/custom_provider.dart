@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -20,16 +21,35 @@ enum WorkoutMode {
   final String label;
 }
 
-/// The Workout page's mode, kept while switching pages.
+/// The Workout page's mode, stored on this device.
 final workoutModeProvider = NotifierProvider<WorkoutModeNotifier, WorkoutMode>(
   WorkoutModeNotifier.new,
 );
 
 class WorkoutModeNotifier extends Notifier<WorkoutMode> {
-  @override
-  WorkoutMode build() => WorkoutMode.openGrips;
+  static const _key = 'training.workoutMode';
 
-  void select(WorkoutMode mode) => state = mode;
+  /// The user chose, which the stored mode does not undo.
+  bool _selected = false;
+
+  @override
+  WorkoutMode build() {
+    unawaited(_restore());
+    return WorkoutMode.openGrips;
+  }
+
+  Future<void> _restore() async {
+    final stored = (await SharedPreferences.getInstance()).getString(_key);
+    if (stored == WorkoutMode.custom.name && !_selected && ref.mounted) {
+      state = WorkoutMode.custom;
+    }
+  }
+
+  Future<void> select(WorkoutMode mode) async {
+    _selected = true;
+    state = mode;
+    await (await SharedPreferences.getInstance()).setString(_key, mode.name);
+  }
 }
 
 /// The grips, their maxes, and the custom workouts with their sessions,
