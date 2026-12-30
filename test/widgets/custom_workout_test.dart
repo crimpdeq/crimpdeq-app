@@ -18,9 +18,9 @@ import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/custom_training.dart';
+import '../support/declining_store.dart';
 import '../support/fake_notifications.dart';
 
 const _deviceId = '00:11:22:33:44:55';
@@ -83,6 +83,9 @@ Map<String, Object> _stored(CustomTraining training) => {
   'custom.sessions': jsonEncode(training.sessions),
 };
 
+/// The storage of the app opened last.
+late DecliningStore _store;
+
 /// Opens the app on a 360 dp phone.
 Future<(_Progressor, ProviderContainer)> _pump(
   WidgetTester tester, {
@@ -94,7 +97,7 @@ Future<(_Progressor, ProviderContainer)> _pump(
   tester.platformDispatcher.textScaleFactorTestValue = textScale;
   addTearDown(tester.view.reset);
   addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-  SharedPreferences.setMockInitialValues(_stored(stored));
+  _store = DecliningStore.install(_stored(stored));
   final progressor = _Progressor();
   final container = ProviderContainer(
     overrides: [
@@ -355,7 +358,16 @@ void main() {
 
     // Then the other hand, with a new pull.
     await test(35);
+    // No pull starts while it saves, which clears it once stored.
+    final stored = Completer<void>();
+    _store.ready = stored.future;
     await _tap(tester, _button('Use 35.0 kg'));
+    final retry = _button('Retry');
+    expect(tester.widget<ButtonStyleButton>(retry).enabled, isFalse);
+    stored.complete();
+    await tester.pumpAndSettle();
+    final start = _button('Start Test');
+    expect(tester.widget<ButtonStyleButton>(start).enabled, isTrue);
     expect(
       [for (final max in maxes()) (max.hand, max.kg)],
       [(Hand.right, 38), (Hand.left, 35)],

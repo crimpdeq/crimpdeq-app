@@ -849,7 +849,8 @@ class _PeakForcePageState extends ConsumerState<_PeakForcePage> {
     final peakKg = recording.bestKg;
     final pulled = peakKg != null && peakKg > thresholdKg;
     final finished = !recording.recording && recording.elapsedSeconds > 0;
-    final start = isConnected && !_starting ? _start : null;
+    // Not while it saves either, which clears the pull once stored.
+    final start = isConnected && !_starting && !_saving ? _start : null;
     const tall = Size.fromHeight(48);
 
     return StopOnLeave(

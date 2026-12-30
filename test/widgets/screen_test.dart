@@ -1424,6 +1424,19 @@ void main() {
       store.ready = stored.future;
       await tester.tap(button);
       await tester.tap(button);
+      await tester.pump();
+      // Nor a pull, which the save clears once stored.
+      expect(
+        tester
+            .widget<ButtonStyleButton>(
+              find.ancestor(
+                of: find.textContaining(RegExp(r'^(Pull Again|Start Pull)$')),
+                matching: find.bySubtype<ButtonStyleButton>(),
+              ),
+            )
+            .onPressed,
+        isNull,
+      );
       stored.complete();
     }
 

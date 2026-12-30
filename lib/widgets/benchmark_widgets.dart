@@ -292,7 +292,10 @@ class _AddBenchmarkState extends ConsumerState<_AddBenchmark> {
     final isConnected = watchConnected(ref);
     final windowSeconds =
         FiveSecondMax.windowUs / Duration.microsecondsPerSecond;
-    final start = workoutRunning || !isConnected || _starting ? null : _start;
+    // Not while it saves either, which clears the pull once stored.
+    final start = workoutRunning || !isConnected || _starting || _saving
+        ? null
+        : _start;
     const tall = Size.fromHeight(48);
 
     return StopOnLeave(
