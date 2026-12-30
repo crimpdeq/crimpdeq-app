@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../analysis/force_target.dart';
 import '../analysis/opengrips_curve.dart';
 import '../analysis/warmup.dart';
 import '../models/training_models.dart';
@@ -318,7 +319,7 @@ class _WarmupTimer extends ConsumerWidget {
         target: forceKg == null
             ? null
             : (
-                kg: forceKg,
+                force: ForceTarget(forceKg),
                 thresholdKg: holdPhase && !pulling ? thresholdKg : null,
                 section: CurveSection.of(forceKg, step.benchmarkKg),
               ),

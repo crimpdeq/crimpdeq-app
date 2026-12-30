@@ -1,5 +1,6 @@
 import 'dart:math';
 
+import '../analysis/force_target.dart';
 import 'training_models.dart';
 
 /// How the fingers load a grip.
@@ -192,6 +193,9 @@ class WorkoutBlock {
     required this.setRestSeconds,
     required this.changeoverSeconds,
     required this.percent,
+    this.percentTo,
+    this.kg,
+    this.kgTo,
   });
 
   WorkoutBlock.fromJson(Map<String, Object?> json)
@@ -203,9 +207,15 @@ class WorkoutBlock {
       repRestSeconds = json['repRestSeconds']! as int,
       setRestSeconds = json['setRestSeconds']! as int,
       changeoverSeconds = json['changeoverSeconds']! as int,
-      percent = json['percent'] as int?;
+      percent = json['percent'] as int?,
+      percentTo = json['percentTo'] as int?,
+      kg = (json['kg'] as num?)?.toDouble(),
+      kgTo = (json['kgTo'] as num?)?.toDouble();
 
   static const maxCount = 99;
+
+  /// Highest target in kg, more than any grip holds.
+  static const maxTargetKg = 500.0;
   static const maxSeconds = 3600;
 
   final String gripId;
@@ -221,8 +231,31 @@ class WorkoutBlock {
   /// Rest before the next block, unused by the last one.
   final int changeoverSeconds;
 
-  /// Target as a percentage of the hand's max, null without a target.
+  /// Target as a percentage of the hand's max, null without one.
   final int? percent;
+
+  /// The highest percentage of a range from [percent], null for one value.
+  final int? percentTo;
+
+  /// Target in kg, in place of the [percent].
+  final double? kg;
+
+  /// The highest force of a range from [kg], null for one value.
+  final double? kgTo;
+
+  /// Null without a target, or without the max that it is a percentage of.
+  ForceTarget? target(double? handMaxKg) {
+    ForceTarget of(double kg, double? to) =>
+        to == null ? ForceTarget(kg) : ForceTarget.range(kg, to);
+    if (kg case final kg?) return of(kg, kgTo);
+    final percent = this.percent;
+    if (percent == null || handMaxKg == null) return null;
+    final percentTo = this.percentTo;
+    return of(
+      handMaxKg * percent / 100,
+      percentTo == null ? null : handMaxKg * percentTo / 100,
+    );
+  }
 
   /// Whether the counts and times make a schedule, such as in a backup.
   bool get isValid {
@@ -233,21 +266,35 @@ class WorkoutBlock {
         within(repRestSeconds, 0, maxSeconds) &&
         within(setRestSeconds, 0, maxSeconds) &&
         within(changeoverSeconds, 0, maxSeconds) &&
-        within(percent ?? 1, 1, 100);
+        within(percent ?? 1, 1, 100) &&
+        (percentTo == null ||
+            percent != null && within(percentTo!, percent! + 1, 100)) &&
+        (kg == null ? kgTo == null : percent == null && kg! > 0) &&
+        (kgTo ?? kg ?? 0) <= maxTargetKg &&
+        (kgTo == null || kgTo! > kg!);
   }
 
   /// This block with another grip.
-  WorkoutBlock withGrip(String gripId) => WorkoutBlock(
-    gripId: gripId,
-    hand: hand,
-    sets: sets,
-    reps: reps,
-    holdSeconds: holdSeconds,
-    repRestSeconds: repRestSeconds,
-    setRestSeconds: setRestSeconds,
-    changeoverSeconds: changeoverSeconds,
-    percent: percent,
-  );
+  WorkoutBlock withGrip(String gripId) => _copy(gripId: gripId, targeted: true);
+
+  /// This block without a force to aim at.
+  WorkoutBlock withoutTarget() => _copy(gripId: gripId, targeted: false);
+
+  WorkoutBlock _copy({required String gripId, required bool targeted}) =>
+      WorkoutBlock(
+        gripId: gripId,
+        hand: hand,
+        sets: sets,
+        reps: reps,
+        holdSeconds: holdSeconds,
+        repRestSeconds: repRestSeconds,
+        setRestSeconds: setRestSeconds,
+        changeoverSeconds: changeoverSeconds,
+        percent: targeted ? percent : null,
+        percentTo: targeted ? percentTo : null,
+        kg: targeted ? kg : null,
+        kgTo: targeted ? kgTo : null,
+      );
 
   Map<String, Object?> toJson() => {
     'gripId': gripId,
@@ -259,6 +306,10 @@ class WorkoutBlock {
     'setRestSeconds': setRestSeconds,
     'changeoverSeconds': changeoverSeconds,
     'percent': percent,
+    // Apps up to 4.2 read a target in kg as none, and a range as its start.
+    'percentTo': ?percentTo,
+    'kg': ?kg,
+    'kgTo': ?kgTo,
   };
 }
 
@@ -357,11 +408,7 @@ class WorkoutTemplate {
 /// A block as it runs: its grip and max when the workout started, which later
 /// changes leave as they were.
 class RunBlock {
-  const RunBlock({
-    required this.block,
-    required this.grip,
-    required this.maxKg,
-  });
+  RunBlock({required this.block, required this.grip, required this.maxKg});
 
   RunBlock.fromJson(Map<String, Object?> json)
     : block = WorkoutBlock.fromJson(json['block']! as Map<String, Object?>),
@@ -371,13 +418,10 @@ class RunBlock {
   final WorkoutBlock block;
   final Grip grip;
 
-  /// Null without a target.
+  /// Null without a target as a percentage of it.
   final double? maxKg;
 
-  double? get targetKg => switch ((maxKg, block.percent)) {
-    (final maxKg?, final percent?) => maxKg * percent / 100,
-    _ => null,
-  };
+  late final ForceTarget? target = block.target(maxKg);
 
   Map<String, Object?> toJson() => {
     'block': block,
@@ -470,24 +514,42 @@ enum RepStatus {
       : completed;
 }
 
-/// A rep done in a custom workout, with its mean force, null when skipped.
-typedef CustomRep = ({CustomHold hold, double heldSeconds, double? forceKg});
+/// A rep done in a custom workout, with its mean force, null when skipped, and
+/// the time held on its target, null without one.
+typedef CustomRep = ({
+  CustomHold hold,
+  double heldSeconds,
+  double? forceKg,
+  double? inRangeSeconds,
+});
 
 /// The reps done of [run], in its order, from their times and mean forces.
 List<CustomRep> customReps(
   CustomRun run,
   List<double> heldSeconds,
   List<double?> forcesKg,
+  List<double?>? inRangeSeconds,
 ) => [
   for (final (index, seconds) in heldSeconds.indexed)
-    (hold: run.schedule[index], heldSeconds: seconds, forceKg: forcesKg[index]),
+    (
+      hold: run.schedule[index],
+      heldSeconds: seconds,
+      forceKg: forcesKg[index],
+      inRangeSeconds: inRangeSeconds?[index],
+    ),
 ];
+
+/// Time held on the target over [reps], null when none has one.
+double? inRangeSecondsOf(Iterable<CustomRep> reps) {
+  final seconds = [for (final rep in reps) ?rep.inRangeSeconds];
+  return seconds.isEmpty ? null : seconds.fold<double>(0, (a, b) => a + b);
+}
 
 /// Mean force over [reps], weighted by their time. Null when none was held.
 double? meanRepForceKg(Iterable<CustomRep> reps) {
   var seconds = 0.0;
   var kgSeconds = 0.0;
-  for (final (hold: _, :heldSeconds, :forceKg) in reps) {
+  for (final CustomRep(:heldSeconds, :forceKg) in reps) {
     if (forceKg == null) continue;
     seconds += heldSeconds;
     kgSeconds += forceKg * heldSeconds;
@@ -504,6 +566,7 @@ class CustomSession {
     required this.endedEarly,
     required this.heldSeconds,
     required this.forcesKg,
+    this.inRangeSeconds,
     required this.perceivedExertion,
     required this.notes,
   });
@@ -523,6 +586,12 @@ class CustomSession {
       forcesKg = [
         for (final kg in json['forcesKg']! as List) (kg as num?)?.toDouble(),
       ],
+      inRangeSeconds = switch (json['inRangeSeconds'] as List?) {
+        final reps? => [
+          for (final seconds in reps) (seconds as num?)?.toDouble(),
+        ],
+        null => null,
+      },
       perceivedExertion = json['perceivedExertion']! as int,
       notes = json['notes']! as String;
 
@@ -541,13 +610,22 @@ class CustomSession {
   /// Mean force of each rep done, null when skipped.
   final List<double?> forcesKg;
 
+  /// Time held on the target in each rep done, null without a target. Null
+  /// for the sessions saved up to app 4.2.
+  final List<double?>? inRangeSeconds;
+
   /// 1 (easy) to 10 (extreme).
   final int perceivedExertion;
   final String notes;
 
   String get id => run.id;
 
-  late final List<CustomRep> reps = customReps(run, heldSeconds, forcesKg);
+  late final List<CustomRep> reps = customReps(
+    run,
+    heldSeconds,
+    forcesKg,
+    inRangeSeconds,
+  );
 
   /// Time under load over the reps.
   double get loadSeconds => heldSeconds.fold(0, (a, b) => a + b);
@@ -565,6 +643,9 @@ class CustomSession {
       heldSeconds.length <= run.schedule.length &&
       heldSeconds.every((seconds) => seconds >= 0 && seconds.isFinite) &&
       forcesKg.every((kg) => (kg ?? 0).isFinite) &&
+      (inRangeSeconds == null ||
+          inRangeSeconds!.length == heldSeconds.length &&
+              inRangeSeconds!.every((seconds) => (seconds ?? 0).isFinite)) &&
       perceivedExertion >= 1 &&
       perceivedExertion <= 10;
 
@@ -575,6 +656,7 @@ class CustomSession {
     'endedEarly': endedEarly?.name,
     'heldSeconds': heldSeconds,
     'forcesKg': forcesKg,
+    'inRangeSeconds': ?inRangeSeconds,
     'perceivedExertion': perceivedExertion,
     'notes': notes,
   };
@@ -612,7 +694,7 @@ typedef ResolvedBlock = ({
   WorkoutBlock block,
   Grip? grip,
   double? maxKg,
-  double? targetKg,
+  ForceTarget? target,
   BlockIssue? issue,
 });
 
@@ -626,22 +708,19 @@ ResolvedBlock resolveBlock(
   final gripId = block.gripId;
   final grip = training.grips.where((grip) => grip.id == gripId).firstOrNull;
   final maxKg = currentMax(training.maxes, gripId, block.hand)?.kg;
-  final percent = block.percent;
-  final targetKg = maxKg == null || percent == null
-      ? null
-      : maxKg * percent / 100;
+  final target = block.target(maxKg);
   return (
     block: block,
     grip: grip,
     maxKg: maxKg,
-    targetKg: targetKg,
+    target: target,
     issue: grip == null
         ? BlockIssue.gripMissing
         : grip.archived
         ? BlockIssue.gripArchived
-        : percent != null && maxKg == null
+        : block.percent != null && maxKg == null
         ? BlockIssue.maxMissing
-        : targetKg != null && targetKg <= thresholdKg
+        : target != null && target.lightestKg <= thresholdKg
         ? BlockIssue.targetTooLight
         : null,
   );
@@ -667,9 +746,9 @@ CustomRun? customRun(
     name: template.name,
     measured: measured,
     blocks: [
-      for (final (:block, :grip, :maxKg, targetKg: _, issue: _) in blocks)
+      for (final (:block, :grip, :maxKg, target: _, issue: _) in blocks)
         RunBlock(
-          block: block,
+          block: measured ? block : block.withoutTarget(),
           grip: grip!,
           maxKg: block.percent == null || !measured ? null : maxKg,
         ),

@@ -25,14 +25,24 @@ String formatBlock(WorkoutBlock block) => [
   if (block.sets > 1) '${formatDuration(block.setRestSeconds)} between sets',
 ].join(' · ');
 
-/// The target of [block] before it has a max: "70% of max".
-String formatPlannedTarget(WorkoutBlock block) => switch (block.percent) {
-  final percent? => '$percent% of max',
-  null => 'No force target',
-};
+/// The target of [block] before it has a max: "70% of max" or "12.0 kg".
+String formatPlannedTarget(WorkoutBlock block) => block.percent == null
+    ? switch (block.target(null)) {
+        final target? => formatTarget(target),
+        null => 'No force target',
+      }
+    : '${_formatPercent(block)} of max';
 
-String _formatTarget(int percent, double maxKg) =>
-    '$percent% of ${formatKg(maxKg)} = ${formatKg(maxKg * percent / 100)}';
+String _formatPercent(WorkoutBlock block) =>
+    '${block.percent}${block.percentTo == null ? '' : '–${block.percentTo}'}%';
+
+/// The target of [block] from its hand's max, null when it has none: "70% of
+/// 40.0 kg = 28.0 kg".
+String _formatTarget(WorkoutBlock block, double? maxKg) =>
+    block.percent == null || maxKg == null
+    ? formatPlannedTarget(block)
+    : '${_formatPercent(block)} of ${formatKg(maxKg)} = '
+          '${formatTarget(block.target(maxKg)!)}';
 
 /// The saved custom workouts, to run, edit, duplicate or delete.
 class CustomWorkouts extends ConsumerWidget {
@@ -64,12 +74,15 @@ class CustomWorkouts extends ConsumerWidget {
             title: 'How custom workouts work',
             content:
                 'A workout has one or more blocks, each with a grip, a hand, '
-                'its sets, reps, holds and rests, and a target as a '
-                'percentage of the max of that hand on that grip. The targets '
-                'follow a new max from the next workout on.\n\n'
+                'its sets, reps, holds and rests, and a target: a percentage '
+                'of the max of that hand on that grip, or a force in kg, as '
+                'one value or a range. The percentages follow a new max from '
+                'the next workout on.\n\n'
                 'Each hold starts when you pull above the hold threshold and '
                 'ends at its time, or a second after you let go. Pull close '
-                'to the target: the time counts anywhere above the threshold. '
+                'to the target: the time counts anywhere above the threshold, '
+                'and after each set you see how much of it was in range, '
+                'within 5% of a single value. '
                 'Release before each new pull.\n\n'
                 'Without a Crimpdeq, such as on a hangboard, a workout can '
                 'run on its timer only: a countdown starts each hold, and no '
@@ -398,8 +411,7 @@ class _BlockPreview extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final textTheme = theme.textTheme;
-    final (:block, :grip, :maxKg, :targetKg, :issue) = resolved;
-    final percent = block.percent;
+    final (:block, :grip, :maxKg, :target, :issue) = resolved;
     return TitledCard(
       title: 'Block ${index + 1} · ${grip?.name ?? 'No grip'}',
       child: Column(
@@ -408,13 +420,8 @@ class _BlockPreview extends StatelessWidget {
           if (grip != null) Text(grip.details, style: textTheme.bodySmall),
           Text('${block.hand.label} hand · ${formatBlock(block)}'),
           const SizedBox(height: 4),
-          Text(
-            percent == null || maxKg == null
-                ? formatPlannedTarget(block)
-                : _formatTarget(percent, maxKg),
-            style: textTheme.titleMedium,
-          ),
-          if (max case final max? when percent != null)
+          Text(_formatTarget(block, maxKg), style: textTheme.titleMedium),
+          if (max case final max? when block.percent != null)
             Text(maxOfHandLabel(max), style: textTheme.bodySmall),
           if (issue != null) ...[
             const SizedBox(height: 8),
@@ -423,7 +430,7 @@ class _BlockPreview extends StatelessWidget {
                 BlockIssue.gripMissing => 'its grip is not on this device. Choose another one.',
                 BlockIssue.gripArchived => 'its grip is archived. Choose another one, or restore it in My grips.',
                 BlockIssue.maxMissing => '${block.hand.label} hand max missing',
-                BlockIssue.targetTooLight => 'the ${formatKg(targetKg!)} target is too light to start a hold above ${formatKg(thresholdKg)}. Raise it, or lower the threshold in Settings.',
+                BlockIssue.targetTooLight => 'the ${formatTarget(target!)} target is too light to start a hold above ${formatKg(thresholdKg)}. Raise it, or lower the threshold in Settings.',
               }}',
               style: textTheme.bodyMedium?.copyWith(
                 color: theme.colorScheme.error,
@@ -445,13 +452,41 @@ class _BlockPreview extends StatelessWidget {
   }
 }
 
+/// What a block's target is in.
+enum _TargetUnit {
+  percent('% of max'),
+  kg('kg'),
+  none('No target');
+
+  const _TargetUnit(this.label);
+
+  final String label;
+}
+
+/// A force as it is typed, with either decimal separator.
+double? _parseKg(String text) =>
+    double.tryParse(text.trim().replaceAll(',', '.'));
+
+String _kgText(double? kg) => kg == null
+    ? ''
+    : kg == kg.roundToDouble()
+    ? '${kg.round()}'
+    : '$kg';
+
 /// A block as it is typed, which may not be one yet.
 class _DraftBlock {
   _DraftBlock(WorkoutBlock block)
     : gripId = block.gripId.isEmpty ? null : block.gripId,
       hand = block.hand,
-      targeted = block.percent != null,
+      unit = block.percent != null
+          ? _TargetUnit.percent
+          : block.kg != null
+          ? _TargetUnit.kg
+          : _TargetUnit.none,
       percent = TextEditingController(text: '${block.percent ?? 70}'),
+      percentTo = TextEditingController(text: '${block.percentTo ?? ''}'),
+      kg = TextEditingController(text: _kgText(block.kg)),
+      kgTo = TextEditingController(text: _kgText(block.kgTo)),
       sets = TextEditingController(text: '${block.sets}'),
       reps = TextEditingController(text: '${block.reps}'),
       holdSeconds = TextEditingController(text: '${block.holdSeconds}'),
@@ -479,8 +514,13 @@ class _DraftBlock {
 
   String? gripId;
   Hand hand;
-  bool targeted;
+  _TargetUnit unit;
   final TextEditingController percent;
+
+  /// Empty for a single value, like [kgTo].
+  final TextEditingController percentTo;
+  final TextEditingController kg;
+  final TextEditingController kgTo;
   final TextEditingController sets;
   final TextEditingController reps;
   final TextEditingController holdSeconds;
@@ -493,6 +533,9 @@ class _DraftBlock {
 
   List<TextEditingController> get _fields => [
     percent,
+    percentTo,
+    kg,
+    kgTo,
     sets,
     reps,
     holdSeconds,
@@ -505,7 +548,7 @@ class _DraftBlock {
   _DraftBlock copy({required Hand hand}) {
     final copy = _DraftBlock.initial(gripId: gripId)
       ..hand = hand
-      ..targeted = targeted;
+      ..unit = unit;
     for (final (index, field) in _fields.indexed) {
       copy._fields[index].text = field.text;
     }
@@ -522,7 +565,7 @@ class _DraftBlock {
   List<Object?> get content => [
     gripId,
     hand,
-    targeted,
+    unit,
     for (final field in _fields) field.text,
   ];
 
@@ -540,6 +583,8 @@ class _DraftBlock {
       return shown ? -1 : 0;
     }
 
+    final inPercent = unit == _TargetUnit.percent;
+    final inKg = unit == _TargetUnit.kg;
     final block = WorkoutBlock(
       gripId: gripId ?? '',
       hand: hand,
@@ -549,7 +594,15 @@ class _DraftBlock {
       repRestSeconds: rest(repRestSeconds, shown: hasRepRest),
       setRestSeconds: rest(setRestSeconds, shown: hasSetRest),
       changeoverSeconds: rest(changeoverSeconds, shown: !last),
-      percent: targeted ? _parse(percent) ?? 0 : null,
+      // Zero is no target, so the block is not one yet.
+      percent: inPercent ? _parse(percent) ?? 0 : null,
+      percentTo: inPercent && percentTo.text.isNotEmpty
+          ? _parse(percentTo) ?? 0
+          : null,
+      kg: inKg ? _parseKg(kg.text) ?? 0 : null,
+      kgTo: inKg && kgTo.text.trim().isNotEmpty
+          ? _parseKg(kgTo.text) ?? 0
+          : null,
     );
     return block.isValid ? block : null;
   }
@@ -782,7 +835,7 @@ class _BlockEditor extends ConsumerWidget {
         if (!grip.archived || grip.id == block.gripId) grip,
     ];
     final grip = grips.where((grip) => grip.id == block.gripId).firstOrNull;
-    final percent = int.tryParse(block.percent.text);
+    final typed = block.toBlock(last: last);
     final max = grip == null
         ? null
         : currentMax(training.maxes, grip.id, block.hand);
@@ -881,21 +934,43 @@ class _BlockEditor extends ConsumerWidget {
             ),
           ],
           const SizedBox(height: 16),
-          SegmentedButton<bool>(
-            segments: const [
-              ButtonSegment(value: true, label: Text('% of max')),
-              ButtonSegment(value: false, label: Text('No force target')),
-            ],
-            selected: {block.targeted},
-            showSelectedIcon: false,
-            onSelectionChanged: (selection) {
-              block.targeted = selection.single;
+          ChoiceSegments<_TargetUnit>(
+            options: _TargetUnit.values,
+            label: (unit) => unit.label,
+            selected: block.unit,
+            onSelected: (unit) {
+              block.unit = unit;
               onChanged();
             },
           ),
-          if (block.targeted) ...[
+          if (block.unit == _TargetUnit.kg) ...[
             const SizedBox(height: 12),
-            _NumberField('Intensity (% of max)', block.percent, max: 100),
+            _FieldRow([
+              _KgField('Target (kg)', block.kg),
+              _KgField('Up to (kg)', block.kgTo, from: block.kg),
+            ]),
+          ],
+          if (block.unit == _TargetUnit.percent) ...[
+            const SizedBox(height: 12),
+            _FieldRow([
+              _NumberField('Target (% of max)', block.percent, max: 100),
+              _NumberField(
+                'Up to (% of max)',
+                block.percentTo,
+                min: (int.tryParse(block.percent.text) ?? 0) + 1,
+                max: 100,
+                optional: true,
+              ),
+            ]),
+          ],
+          if (block.unit != _TargetUnit.none) ...[
+            const SizedBox(height: 4),
+            Text(
+              'Fill in Up to for a range. A single value counts within 5%.',
+              style: textTheme.bodySmall,
+            ),
+          ],
+          if (block.unit == _TargetUnit.percent) ...[
             if (grip != null) ...[
               const SizedBox(height: 8),
               if (max == null) ...[
@@ -906,11 +981,8 @@ class _BlockEditor extends ConsumerWidget {
                 ),
                 const SizedBox(height: 8),
                 MaxButtons(grip: grip, hand: block.hand),
-              ] else if (percent != null && percent >= 1 && percent <= 100) ...[
-                Text(
-                  _formatTarget(percent, max.kg),
-                  style: textTheme.titleSmall,
-                ),
+              ] else if (typed != null) ...[
+                Text(_formatTarget(typed, max.kg), style: textTheme.titleSmall),
                 Text(maxOfHandLabel(max), style: textTheme.bodySmall),
               ],
             ],
@@ -947,12 +1019,16 @@ class _NumberField extends StatelessWidget {
     this.controller, {
     this.min = 1,
     this.max = WorkoutBlock.maxSeconds,
+    this.optional = false,
   });
 
   final String label;
   final TextEditingController controller;
   final int min;
   final int max;
+
+  /// Whether it can stay empty.
+  final bool optional;
 
   @override
   Widget build(BuildContext context) {
@@ -966,10 +1042,42 @@ class _NumberField extends StatelessWidget {
       autovalidateMode: AutovalidateMode.onUserInteraction,
       decoration: InputDecoration(labelText: label),
       validator: (text) {
+        if (optional && text!.isEmpty) return null;
         final value = int.tryParse(text!);
         return value == null || value < min || value > max
             ? '$min to $max'
             : null;
+      },
+    );
+  }
+}
+
+/// A target in kg. The end of a range [from] another field, which can stay
+/// empty, is over it.
+class _KgField extends StatelessWidget {
+  const _KgField(this.label, this.controller, {this.from});
+
+  final String label;
+  final TextEditingController controller;
+  final TextEditingController? from;
+
+  @override
+  Widget build(BuildContext context) {
+    final from = this.from;
+    return TextFormField(
+      controller: controller,
+      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+      autovalidateMode: AutovalidateMode.onUserInteraction,
+      decoration: InputDecoration(labelText: label),
+      validator: (text) {
+        if (from != null && text!.trim().isEmpty) return null;
+        final kg = _parseKg(text!);
+        final over = from == null ? 0.0 : _parseKg(from.text) ?? 0;
+        // NaN passes no comparison.
+        return kg != null && kg > over && kg <= WorkoutBlock.maxTargetKg
+            ? null
+            : 'Over ${_kgText(over)}, up to '
+                  '${WorkoutBlock.maxTargetKg.round()}';
       },
     );
   }
@@ -982,29 +1090,48 @@ TimerView customTimerView(WorkoutState workout) {
   final hold = workout.customHold;
   final current = run.blockOf(hold);
   final block = current.block;
-  final targetKg = current.targetKg;
+  final target = current.target;
   final resting = workout.phase == WorkoutPhase.rest;
   final time =
       '${formatClock(block.holdSeconds)}'
-      '${targetKg == null ? '' : ' at ${formatKg(targetKg)}'}';
+      '${target == null ? '' : ' at ${formatTarget(target)}'}';
   final place = [
     if (run.blocks.length > 1)
       'Block ${hold.block + 1} of ${run.blocks.length}',
     if (block.sets > 1) 'Set ${hold.set} of ${block.sets}',
     'Rep ${hold.rep} of ${block.reps}',
   ].join(' · ');
-  final reps = customReps(run, workout.actualSeconds, workout.repForcesKg);
+  final reps = customReps(
+    run,
+    workout.actualSeconds,
+    workout.repForcesKg,
+    workout.repInRangeSeconds,
+  );
 
   ({int rep, String message})? redo;
   if (reps.lastOrNull case final last?) {
-    final target = run.blockOf(last.hold).block.holdSeconds;
-    if (RepStatus.of(last.heldSeconds, target) != RepStatus.completed) {
+    final seconds = run.blockOf(last.hold).block.holdSeconds;
+    if (RepStatus.of(last.heldSeconds, seconds) != RepStatus.completed) {
       redo = (
         rep: last.hold.rep,
         message:
             'rep ${last.hold.rep} held ${formatHeld(last.heldSeconds)} of '
-            '$target s',
+            '$seconds s',
       );
+    }
+  }
+
+  // Once its set is over.
+  String? inRange;
+  if (reps.lastOrNull?.hold case final done?
+      when resting && hold.rest != RestKind.reps) {
+    final set = reps.where(
+      (rep) => rep.hold.block == done.block && rep.hold.set == done.set,
+    );
+    if (inRangeSecondsOf(set) case final seconds?) {
+      final held = set.fold(0.0, (sum, rep) => sum + rep.heldSeconds);
+      inRange =
+          'Last set: ${formatHeld(seconds)} of ${formatHeld(held)} in range';
     }
   }
   return (
@@ -1017,10 +1144,12 @@ TimerView customTimerView(WorkoutState workout) {
     ),
     next: '$place\n$time',
     redo: redo,
-    targetKg: targetKg,
-    section: targetKg == null
-        ? CurveSection.strength
-        : CurveSection.of(targetKg, current.maxKg!),
+    inRange: inRange,
+    target: target,
+    section: switch ((target, current.maxKg)) {
+      (final target?, final maxKg?) => CurveSection.of(target.middleKg, maxKg),
+      _ => CurveSection.strength,
+    },
     targets: List.filled(block.reps, block.holdSeconds),
     actual: [
       for (final rep in reps)
@@ -1087,7 +1216,8 @@ class _BlockResults extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
-    final RunBlock(block: plan, :grip, :maxKg, :targetKg) = block;
+    final RunBlock(block: plan, :grip, :maxKg, :target) = block;
+    final inRange = inRangeSecondsOf(reps);
     final meanKg = meanRepForceKg(reps);
     final heldSeconds = reps.fold(0.0, (sum, rep) => sum + rep.heldSeconds);
     return Column(
@@ -1099,8 +1229,8 @@ class _BlockResults extends StatelessWidget {
         ),
         Text(grip.details, style: textTheme.bodySmall),
         Text(formatBlock(plan), style: textTheme.bodySmall),
-        if (maxKg != null)
-          Text(_formatTarget(plan.percent!, maxKg), style: textTheme.bodySmall),
+        if (target != null)
+          Text(_formatTarget(plan, maxKg), style: textTheme.bodySmall),
         const SizedBox(height: 8),
         if (reps.isEmpty)
           const Text('Not reached.')
@@ -1113,10 +1243,12 @@ class _BlockResults extends StatelessWidget {
               ),
               StatTile(
                 label: 'Target',
-                value: targetKg == null ? '—' : formatKg(targetKg),
+                value: target == null ? '—' : formatTarget(target),
               ),
             ],
             StatTile(label: 'Under load', value: formatHeld(heldSeconds)),
+            if (inRange != null)
+              StatTile(label: 'In range', value: formatHeld(inRange)),
             StatTile(
               label: 'Done',
               value: '${_completed(reps, plan)}/${plan.sets * plan.reps}',
@@ -1142,7 +1274,7 @@ class _BlockResults extends StatelessWidget {
                     Text(label, style: textTheme.bodySmall),
                 ],
               ),
-              for (final (:hold, heldSeconds: held, :forceKg) in reps)
+              for (final CustomRep(:hold, heldSeconds: held, :forceKg) in reps)
                 TableRow(
                   children: [
                     Text('${hold.set}'),

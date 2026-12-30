@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../analysis/force_target.dart';
 import '../analysis/opengrips_curve.dart';
 import '../models/custom_models.dart';
 import '../models/training_models.dart';
@@ -742,7 +743,8 @@ TimerView _openGripsTimerView(WorkoutState workout) {
         'rep $rep, ${formatClock(target)} at $targetKg'
         '${target == planned ? '' : ' (planned ${formatClock(planned)})'}',
     redo: redo,
-    targetKg: plan.targetForceKg,
+    inRange: null,
+    target: ForceTarget(plan.targetForceKg),
     section: plan.section,
     targets: targets,
     actual: workout.actualSecondsOf(workout.current.plan),
@@ -750,28 +752,26 @@ TimerView _openGripsTimerView(WorkoutState workout) {
 }
 
 /// The force against its target, such as "0.4 kg above 8.0 kg", in green
-/// within the target band.
+/// within the target band or range.
 class _ForceVsTarget extends ConsumerWidget {
-  const _ForceVsTarget({required this.targetKg});
+  const _ForceVsTarget({required this.target});
 
   /// Null without a target.
-  final double? targetKg;
+  final ForceTarget? target;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final targetKg = this.targetKg;
+    final target = this.target;
     final currentKg = _watchCurrentKg(ref);
-    final off = targetKg == null || currentKg == null
-        ? null
-        : currentKg - targetKg;
-    final onTarget = off != null && isOnTarget(currentKg!, targetKg!);
+    final off = currentKg == null ? null : target?.offsetOf(currentKg);
+    final onTarget = off != null && target!.contains(currentKg!);
     return Text(
-      targetKg == null
+      target == null
           ? 'Keep pulling'
           : off == null || onTarget
-          ? '${onTarget ? 'On target' : 'Target'}: ${formatKg(targetKg)}'
-          : '${formatKg(off.abs())} ${off > 0 ? 'above' : 'below'} '
-                '${formatKg(targetKg)}',
+          ? '${onTarget ? 'On target' : 'Target'}: ${formatTarget(target)}'
+          : '${formatKg(off.byKg.abs())} ${off.byKg > 0 ? 'above' : 'below'} '
+                '${formatKg(off.ofKg)}',
       style: Theme.of(context).textTheme.titleMedium?.copyWith(
         color: onTarget ? gainColor(context) : null,
         fontFeatures: const [FontFeature.tabularFigures()],
@@ -823,7 +823,7 @@ class _WorkoutTimer extends ConsumerWidget {
       progress = (workout.heldSeconds / target).clamp(0, 1);
       instruction = pulling
           ? workout.measured
-                ? _ForceVsTarget(targetKg: view.targetKg)
+                ? _ForceVsTarget(target: view.target)
                 : Text(
                     'Hold',
                     style: textTheme.titleMedium,
@@ -843,7 +843,7 @@ class _WorkoutTimer extends ConsumerWidget {
       clock = formatClock(workout.restRemainingSeconds);
       progress = 1 - workout.restRemainingSeconds / workout.restBefore;
       instruction = Text(
-        view.next,
+        [?view.inRange, view.next].join('\n'),
         style: textTheme.bodyLarge,
         textAlign: TextAlign.center,
       );
@@ -894,9 +894,9 @@ class _WorkoutTimer extends ConsumerWidget {
           workoutProvider.select((workout) => workout.forceTrace),
         ),
         currentKg: _watchCurrentKg(ref),
-        target: switch (view.targetKg) {
-          final kg? => (
-            kg: kg,
+        target: switch (view.target) {
+          final force? => (
+            force: force,
             thresholdKg: holdPhase && !pulling ? thresholdKg : null,
             section: view.section,
           ),
@@ -1196,7 +1196,12 @@ class _WorkoutResultsState extends ConsumerState<_WorkoutResults> {
           if (workout.custom case final run?)
             CustomResults(
               run: run,
-              reps: customReps(run, workout.actualSeconds, workout.repForcesKg),
+              reps: customReps(
+                run,
+                workout.actualSeconds,
+                workout.repForcesKg,
+                workout.repInRangeSeconds,
+              ),
             ),
           if (!held) ...[
             const SizedBox(height: 8),
