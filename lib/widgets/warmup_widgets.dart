@@ -279,7 +279,7 @@ class _WarmupTimer extends ConsumerWidget {
     final step = warmup.current;
     final forceKg = step.forceKg;
     final holdPhase = warmup.phase == WorkoutPhase.hold;
-    final phaseColor = holdPhase ? gainColor : colorScheme.primary;
+    final phaseColor = holdPhase ? gainColor(context) : colorScheme.primary;
     final force = forceKg == null
         ? 'as hard as you can'
         : 'at ${formatKg(forceKg)} '
@@ -512,7 +512,7 @@ class _WarmupResults extends ConsumerWidget {
                     fontWeight: FontWeight.w800,
                     color: warmup.restRemainingSeconds > 0
                         ? theme.colorScheme.primary
-                        : gainColor,
+                        : gainColor(context),
                     fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),

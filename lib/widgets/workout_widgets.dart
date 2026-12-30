@@ -764,7 +764,7 @@ class _WorkoutTimer extends ConsumerWidget {
     final isConnected = watchConnected(ref);
     final notifier = ref.read(workoutProvider.notifier);
     final holdPhase = workout.phase == WorkoutPhase.hold;
-    final phaseColor = holdPhase ? gainColor : colorScheme.primary;
+    final phaseColor = holdPhase ? gainColor(context) : colorScheme.primary;
     final view = workout.custom == null
         ? _openGripsTimerView(workout)
         : customTimerView(workout);
@@ -1158,7 +1158,7 @@ class _WorkoutResultsState extends ConsumerState<_WorkoutResults> {
           if (workout.saved) ...[
             Row(
               children: [
-                const Icon(Icons.check_circle, color: gainColor, size: 18),
+                Icon(Icons.check_circle, color: gainColor(context), size: 18),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
@@ -1285,7 +1285,7 @@ class _HandResults extends StatelessWidget {
           StatTile(
             label: 'Avg Δ',
             value: formatDelta(meanDelta, 's'),
-            color: holdDeltaColor(meanDelta),
+            color: holdDeltaColor(context, meanDelta),
           ),
           StatTile(
             label: 'Reps held',

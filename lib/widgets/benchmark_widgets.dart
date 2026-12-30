@@ -275,7 +275,7 @@ class _AddBenchmarkState extends ConsumerState<_AddBenchmark> {
             child: LinearProgressIndicator(
               value: (recording.elapsedSeconds / windowSeconds).clamp(0, 1),
               minHeight: 6,
-              color: pulled ? gainColor : theme.colorScheme.primary,
+              color: pulled ? gainColor(context) : theme.colorScheme.primary,
               backgroundColor: theme.colorScheme.outlineVariant,
             ),
           ),
@@ -529,7 +529,7 @@ class _HandLabel extends StatelessWidget {
   Widget build(BuildContext context) {
     return Row(
       children: [
-        Icon(Icons.circle, size: 10, color: handColors[hand]),
+        Icon(Icons.circle, size: 10, color: handColor(context, hand)),
         const SizedBox(width: 6),
         Text(
           '${hand.label} hand',
@@ -630,12 +630,12 @@ class _Entry extends StatelessWidget {
     final textTheme = Theme.of(context).textTheme;
     final vsPrevious = comparison.vsPrevious;
     final bodyKg = this.bodyKg;
-    final handColor = handColors[benchmark.hand]!;
+    final color = handColor(context, benchmark.hand);
     return ListTile(
       contentPadding: EdgeInsets.zero,
       leading: CircleAvatar(
-        backgroundColor: handColor.withValues(alpha: 0.18),
-        foregroundColor: handColor,
+        backgroundColor: color.withValues(alpha: 0.18),
+        foregroundColor: color,
         child: Text(
           benchmark.hand.label[0],
           style: const TextStyle(fontWeight: FontWeight.w800),

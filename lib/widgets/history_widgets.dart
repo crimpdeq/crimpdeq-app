@@ -397,7 +397,7 @@ class _HandSummary extends StatelessWidget {
           StatTile(
             label: 'Avg Δ',
             value: formatDelta(workout.meanDeltaSeconds, 's'),
-            color: holdDeltaColor(workout.meanDeltaSeconds),
+            color: holdDeltaColor(context, workout.meanDeltaSeconds),
           ),
           StatTile(
             label: 'Reps held',
@@ -426,7 +426,7 @@ class _Trend extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
-    final color = deltaColor(seconds) ?? textTheme.bodySmall?.color;
+    final color = deltaColor(context, seconds) ?? textTheme.bodySmall?.color;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -590,7 +590,7 @@ class _HandDetails extends StatelessWidget {
           StatTile(
             label: 'Avg Δ',
             value: formatDelta(workout.meanDeltaSeconds, 's'),
-            color: holdDeltaColor(workout.meanDeltaSeconds),
+            color: holdDeltaColor(context, workout.meanDeltaSeconds),
           ),
           StatTile(
             label: 'Reps held',

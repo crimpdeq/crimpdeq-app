@@ -30,8 +30,6 @@ Color sectionTextColor(BuildContext context, CurveSection section) {
 
 const _workoutColor = Color(0xFFF97316);
 
-const _peakColor = Color(0xFFF97316);
-
 const _hiddenTitles = AxisTitles(sideTitles: SideTitles(showTitles: false));
 
 /// Titles with a unit. Fractional bounds would overlap the interval labels,
@@ -105,32 +103,33 @@ const _repPadding = 0.4;
 /// The highest force: a line across with its value.
 HorizontalLine _peakLine(BuildContext context, FlSpot peak) => HorizontalLine(
   y: peak.y,
-  color: _peakColor,
+  color: peakColor(context),
   strokeWidth: 1.5,
   dashArray: [6, 4],
   label: HorizontalLineLabel(
     show: true,
     alignment: Alignment.topLeft,
     style: Theme.of(context).textTheme.labelMedium
-        ?.copyWith(color: _peakColor, fontWeight: FontWeight.w700),
+        ?.copyWith(color: peakColor(context), fontWeight: FontWeight.w700),
     labelResolver: (_) => 'Max ${formatKg(peak.y)}',
   ),
 );
 
 /// A dot where the highest force was.
-LineChartBarData _peakDot(FlSpot peak) => LineChartBarData(
-  spots: [peak],
-  color: Colors.transparent,
-  barWidth: 0,
-  dotData: FlDotData(
-    getDotPainter: (spot, percent, bar, index) => FlDotCirclePainter(
-      radius: 5,
-      color: _peakColor,
-      strokeWidth: 1.5,
-      strokeColor: Colors.white,
-    ),
-  ),
-);
+LineChartBarData _peakDot(BuildContext context, FlSpot peak) =>
+    LineChartBarData(
+      spots: [peak],
+      color: Colors.transparent,
+      barWidth: 0,
+      dotData: FlDotData(
+        getDotPainter: (spot, percent, bar, index) => FlDotCirclePainter(
+          radius: 5,
+          color: peakColor(context),
+          strokeWidth: 1.5,
+          strokeColor: Colors.white,
+        ),
+      ),
+    );
 
 List<FlSpot> _repSpots(List<num> seconds) => [
   for (final (rep, value) in seconds.indexed) FlSpot(rep + 1, value.toDouble()),
@@ -353,7 +352,7 @@ class LiveForceGraph extends ConsumerWidget {
               color: colorScheme.primary.withValues(alpha: 0.12),
             ),
           ),
-          if (peak != null) _peakDot(peak),
+          if (peak != null) _peakDot(context, peak),
         ],
         extraLinesData: ExtraLinesData(
           horizontalLines: [
@@ -403,7 +402,7 @@ class LiveForceGraph extends ConsumerWidget {
               currentKg == null ? '—' : formatKg(currentKg),
               style: textTheme.headlineMedium?.copyWith(
                 fontWeight: FontWeight.w800,
-                color: onTarget ? gainColor : null,
+                color: onTarget ? gainColor(context) : null,
                 fontFeatures: const [FontFeature.tabularFigures()],
               ),
             ),
@@ -500,7 +499,7 @@ class RecordedForceGraph extends StatelessWidget {
                 color: colorScheme.primary.withValues(alpha: 0.12),
               ),
             ),
-            if (peak != null) _peakDot(peak),
+            if (peak != null) _peakDot(context, peak),
           ],
           extraLinesData: ExtraLinesData(
             horizontalLines: [if (peak != null) _peakLine(context, peak)],
@@ -796,13 +795,13 @@ class BenchmarkProgressGraph extends StatelessWidget {
                         if (benchmark.hand == hand)
                           FlSpot(x(benchmark.date), benchmark.forceKg),
                     ],
-                    color: handColors[hand],
+                    color: handColor(context, hand),
                     barWidth: 2.5,
                     dotData: FlDotData(
                       getDotPainter: (spot, percent, bar, index) =>
                           FlDotCirclePainter(
                             radius: 3,
-                            color: handColors[hand]!,
+                            color: handColor(context, hand),
                             strokeWidth: 0,
                           ),
                     ),
@@ -845,7 +844,8 @@ class BenchmarkProgressGraph extends StatelessWidget {
           ),
         ),
         _Legend([
-          for (final hand in Hand.values) (handColors[hand]!, hand.label),
+          for (final hand in Hand.values)
+            (handColor(context, hand), hand.label),
         ]),
       ],
     );

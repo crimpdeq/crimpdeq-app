@@ -88,27 +88,58 @@ String formatDelta(double? value, String unit, {int digits = 1}) =>
     ? '—'
     : '${value > 0 ? '+' : ''}${value.toStringAsFixed(digits)} $unit';
 
+/// [light] in the light theme, where the bright [dark] one lacks contrast.
+Color _themed(
+  BuildContext context, {
+  required Color dark,
+  required Color light,
+}) => Theme.of(context).brightness == Brightness.light ? light : dark;
+
 /// Colors of a change, like OpenGrips: green above the target or the previous
 /// result, red below, and neutral without a change.
-const gainColor = Color(0xFF10B981);
-const lossColor = Color(0xFFF43F5E);
+Color gainColor(BuildContext context) => _themed(
+  context,
+  dark: const Color(0xFF10B981),
+  light: const Color(0xFF047857),
+);
+Color lossColor(BuildContext context) => _themed(
+  context,
+  dark: const Color(0xFFF43F5E),
+  light: const Color(0xFFE11D48),
+);
 
 /// Colors that tell the hands apart, away from the gain and loss colors.
-const handColors = {
-  Hand.left: Color(0xFF818CF8),
-  Hand.right: Color(0xFFFB923C),
+Color handColor(BuildContext context, Hand hand) => switch (hand) {
+  Hand.left => _themed(
+    context,
+    dark: const Color(0xFF818CF8),
+    light: const Color(0xFF4F46E5),
+  ),
+  Hand.right => _themed(
+    context,
+    dark: const Color(0xFFFB923C),
+    light: const Color(0xFFC2410C),
+  ),
 };
+
+/// Color of the highest force, on the graph and its label.
+Color peakColor(BuildContext context) => _themed(
+  context,
+  dark: const Color(0xFFF97316),
+  light: const Color(0xFFC2410C),
+);
 
 /// Color of a hold against its target: neutral within
 /// [repToleranceSeconds], which counts as on target.
-Color? holdDeltaColor(double seconds) =>
-    seconds.abs() <= repToleranceSeconds ? null : deltaColor(seconds);
+Color? holdDeltaColor(BuildContext context, double seconds) =>
+    seconds.abs() <= repToleranceSeconds ? null : deltaColor(context, seconds);
 
-Color? deltaColor(double? value) => value == null || value.abs() < 0.05
+Color? deltaColor(BuildContext context, double? value) =>
+    value == null || value.abs() < 0.05
     ? null
     : value > 0
-    ? gainColor
-    : lossColor;
+    ? gainColor(context)
+    : lossColor(context);
 
 /// Widest training page, so a desktop window does not stretch the controls.
 const maxPageWidth = 760.0;
@@ -272,7 +303,7 @@ class HeldDelta extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Text(
     formatDelta(seconds, 's'),
-    style: TextStyle(color: holdDeltaColor(seconds)),
+    style: TextStyle(color: holdDeltaColor(context, seconds)),
   );
 }
 
@@ -366,7 +397,7 @@ class RepBars extends StatelessWidget {
                   minHeight: 6,
                   backgroundColor: track,
                   color: (actual.elementAtOrNull(rep) ?? 0) >= target
-                      ? gainColor
+                      ? gainColor(context)
                       : color,
                 ),
               ),
