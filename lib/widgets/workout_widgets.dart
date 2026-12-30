@@ -1046,9 +1046,10 @@ class _WorkoutResults extends ConsumerStatefulWidget {
 }
 
 class _WorkoutResultsState extends ConsumerState<_WorkoutResults> {
-  final _notes = TextEditingController();
-  // Unrated until chosen, so a default is not saved as the effort.
-  int? _exertion;
+  // As written before, such as when the app closed in between.
+  late final _notes = TextEditingController(
+    text: ref.read(workoutProvider).notes,
+  );
 
   @override
   void dispose() {
@@ -1075,6 +1076,8 @@ class _WorkoutResultsState extends ConsumerState<_WorkoutResults> {
     final notifier = ref.read(workoutProvider.notifier);
     final reps = workout.actualSeconds.length;
     final held = workout.anyRepHeld;
+    // Unrated until chosen, so a default is not saved as the effort.
+    final rated = workout.perceivedExertion;
 
     return TitledCard(
       title: switch (workout.endedEarly) {
@@ -1124,27 +1127,28 @@ class _WorkoutResultsState extends ConsumerState<_WorkoutResults> {
             ),
           ],
           const SizedBox(height: 16),
-          Text(switch (_exertion) {
+          Text(switch (rated) {
             final exertion? =>
               'Effort: $exertion/10 · ${_effort[exertion - 1]}',
             null => 'Effort: how hard was it, from 1 to 10?',
           }, style: textTheme.titleSmall),
           Slider(
-            value: (_exertion ?? 5).toDouble(),
+            value: (rated ?? 5).toDouble(),
             min: 1,
             max: 10,
             divisions: 9,
             // Unrated, the thumb waits in the middle without a color.
-            thumbColor: _exertion == null ? theme.colorScheme.outline : null,
-            activeColor: _exertion == null
+            thumbColor: rated == null ? theme.colorScheme.outline : null,
+            activeColor: rated == null
                 ? theme.colorScheme.surfaceContainerHighest
                 : null,
             onChanged: workout.saved
                 ? null
-                : (value) => setState(() => _exertion = value.round()),
+                : (value) => notifier.rateExertion(value.round()),
           ),
           TextField(
             controller: _notes,
+            onChanged: notifier.writeNotes,
             enabled: !workout.saved,
             minLines: 2,
             maxLines: 4,
@@ -1188,7 +1192,7 @@ class _WorkoutResultsState extends ConsumerState<_WorkoutResults> {
               ],
             ),
           ] else ...[
-            if (held && _exertion == null) ...[
+            if (held && rated == null) ...[
               Text(
                 'Rate the effort to save.',
                 style: textTheme.bodySmall,
@@ -1208,7 +1212,7 @@ class _WorkoutResultsState extends ConsumerState<_WorkoutResults> {
                 Expanded(
                   flex: 2,
                   child: FilledButton.icon(
-                    onPressed: switch (_exertion) {
+                    onPressed: switch (rated) {
                       final exertion? when held => () => tryStore(
                         ScaffoldMessenger.of(context),
                         () => notifier.save(

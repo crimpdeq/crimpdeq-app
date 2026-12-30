@@ -937,7 +937,10 @@ mixin _$WorkoutState {
  List<FlSpot> get forceTrace;/// Time held in each rep done, in the [schedule] order, or the one of the
 /// [custom] workout.
  List<double> get actualSeconds;/// Mean force of each rep done, null for a rep not held.
- List<double?> get repForcesKg; bool get saved;/// Set when the workout ended before its last rep.
+ List<double?> get repForcesKg;/// The effort rated for the results, 1 (easy) to 10 (extreme), null until
+/// rated.
+ int? get perceivedExertion;/// The notes written for the results.
+ String get notes; bool get saved;/// Set when the workout ended before its last rep.
  WorkoutEnd? get endedEarly;/// When the workout started, and once done, when its last rep ended.
  DateTime? get startedAt; DateTime? get endedAt;
 /// Create a copy of WorkoutState
@@ -951,20 +954,20 @@ $WorkoutStateCopyWith<WorkoutState> get copyWith => _$WorkoutStateCopyWithImpl<W
 @override
 bool operator ==(Object other) {
   final _this = this as WorkoutState;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is WorkoutState&&const DeepCollectionEquality().equals(other.plans, _this.plans)&&(identical(other.alternating, _this.alternating) || other.alternating == _this.alternating)&&(identical(other.custom, _this.custom) || other.custom == _this.custom)&&(identical(other.phase, _this.phase) || other.phase == _this.phase)&&(identical(other.restRemainingSeconds, _this.restRemainingSeconds) || other.restRemainingSeconds == _this.restRemainingSeconds)&&(identical(other.paused, _this.paused) || other.paused == _this.paused)&&(identical(other.holding, _this.holding) || other.holding == _this.holding)&&(identical(other.waitingForRelease, _this.waitingForRelease) || other.waitingForRelease == _this.waitingForRelease)&&(identical(other.heldSeconds, _this.heldSeconds) || other.heldSeconds == _this.heldSeconds)&&const DeepCollectionEquality().equals(other.forceTrace, _this.forceTrace)&&const DeepCollectionEquality().equals(other.actualSeconds, _this.actualSeconds)&&const DeepCollectionEquality().equals(other.repForcesKg, _this.repForcesKg)&&(identical(other.saved, _this.saved) || other.saved == _this.saved)&&(identical(other.endedEarly, _this.endedEarly) || other.endedEarly == _this.endedEarly)&&(identical(other.startedAt, _this.startedAt) || other.startedAt == _this.startedAt)&&(identical(other.endedAt, _this.endedAt) || other.endedAt == _this.endedAt));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is WorkoutState&&const DeepCollectionEquality().equals(other.plans, _this.plans)&&(identical(other.alternating, _this.alternating) || other.alternating == _this.alternating)&&(identical(other.custom, _this.custom) || other.custom == _this.custom)&&(identical(other.phase, _this.phase) || other.phase == _this.phase)&&(identical(other.restRemainingSeconds, _this.restRemainingSeconds) || other.restRemainingSeconds == _this.restRemainingSeconds)&&(identical(other.paused, _this.paused) || other.paused == _this.paused)&&(identical(other.holding, _this.holding) || other.holding == _this.holding)&&(identical(other.waitingForRelease, _this.waitingForRelease) || other.waitingForRelease == _this.waitingForRelease)&&(identical(other.heldSeconds, _this.heldSeconds) || other.heldSeconds == _this.heldSeconds)&&const DeepCollectionEquality().equals(other.forceTrace, _this.forceTrace)&&const DeepCollectionEquality().equals(other.actualSeconds, _this.actualSeconds)&&const DeepCollectionEquality().equals(other.repForcesKg, _this.repForcesKg)&&(identical(other.perceivedExertion, _this.perceivedExertion) || other.perceivedExertion == _this.perceivedExertion)&&(identical(other.notes, _this.notes) || other.notes == _this.notes)&&(identical(other.saved, _this.saved) || other.saved == _this.saved)&&(identical(other.endedEarly, _this.endedEarly) || other.endedEarly == _this.endedEarly)&&(identical(other.startedAt, _this.startedAt) || other.startedAt == _this.startedAt)&&(identical(other.endedAt, _this.endedAt) || other.endedAt == _this.endedAt));
 }
 
 
 @override
 int get hashCode {
   final _this = this as WorkoutState;
-  return Object.hash(runtimeType,const DeepCollectionEquality().hash(_this.plans),_this.alternating,_this.custom,_this.phase,_this.restRemainingSeconds,_this.paused,_this.holding,_this.waitingForRelease,_this.heldSeconds,const DeepCollectionEquality().hash(_this.forceTrace),const DeepCollectionEquality().hash(_this.actualSeconds),const DeepCollectionEquality().hash(_this.repForcesKg),_this.saved,_this.endedEarly,_this.startedAt,_this.endedAt);
+  return Object.hash(runtimeType,const DeepCollectionEquality().hash(_this.plans),_this.alternating,_this.custom,_this.phase,_this.restRemainingSeconds,_this.paused,_this.holding,_this.waitingForRelease,_this.heldSeconds,const DeepCollectionEquality().hash(_this.forceTrace),const DeepCollectionEquality().hash(_this.actualSeconds),const DeepCollectionEquality().hash(_this.repForcesKg),_this.perceivedExertion,_this.notes,_this.saved,_this.endedEarly,_this.startedAt,_this.endedAt);
 }
 
 @override
 String toString() {
   final _this = this as WorkoutState;
-  return 'WorkoutState(plans: ${_this.plans}, alternating: ${_this.alternating}, custom: ${_this.custom}, phase: ${_this.phase}, restRemainingSeconds: ${_this.restRemainingSeconds}, paused: ${_this.paused}, holding: ${_this.holding}, waitingForRelease: ${_this.waitingForRelease}, heldSeconds: ${_this.heldSeconds}, forceTrace: ${_this.forceTrace}, actualSeconds: ${_this.actualSeconds}, repForcesKg: ${_this.repForcesKg}, saved: ${_this.saved}, endedEarly: ${_this.endedEarly}, startedAt: ${_this.startedAt}, endedAt: ${_this.endedAt})';
+  return 'WorkoutState(plans: ${_this.plans}, alternating: ${_this.alternating}, custom: ${_this.custom}, phase: ${_this.phase}, restRemainingSeconds: ${_this.restRemainingSeconds}, paused: ${_this.paused}, holding: ${_this.holding}, waitingForRelease: ${_this.waitingForRelease}, heldSeconds: ${_this.heldSeconds}, forceTrace: ${_this.forceTrace}, actualSeconds: ${_this.actualSeconds}, repForcesKg: ${_this.repForcesKg}, perceivedExertion: ${_this.perceivedExertion}, notes: ${_this.notes}, saved: ${_this.saved}, endedEarly: ${_this.endedEarly}, startedAt: ${_this.startedAt}, endedAt: ${_this.endedAt})';
 }
 
 
@@ -975,7 +978,7 @@ abstract mixin class $WorkoutStateCopyWith<$Res>  {
   factory $WorkoutStateCopyWith(WorkoutState value, $Res Function(WorkoutState) _then) = _$WorkoutStateCopyWithImpl;
 @useResult
 $Res call({
- List<WorkoutPlan> plans, bool alternating, CustomRun? custom, WorkoutPhase phase, int restRemainingSeconds, bool paused, bool holding, bool waitingForRelease, double heldSeconds, List<FlSpot> forceTrace, List<double> actualSeconds, List<double?> repForcesKg, bool saved, WorkoutEnd? endedEarly, DateTime? startedAt, DateTime? endedAt
+ List<WorkoutPlan> plans, bool alternating, CustomRun? custom, WorkoutPhase phase, int restRemainingSeconds, bool paused, bool holding, bool waitingForRelease, double heldSeconds, List<FlSpot> forceTrace, List<double> actualSeconds, List<double?> repForcesKg, int? perceivedExertion, String notes, bool saved, WorkoutEnd? endedEarly, DateTime? startedAt, DateTime? endedAt
 });
 
 
@@ -992,7 +995,7 @@ class _$WorkoutStateCopyWithImpl<$Res>
 
 /// Create a copy of WorkoutState
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? plans = null,Object? alternating = null,Object? custom = freezed,Object? phase = null,Object? restRemainingSeconds = null,Object? paused = null,Object? holding = null,Object? waitingForRelease = null,Object? heldSeconds = null,Object? forceTrace = null,Object? actualSeconds = null,Object? repForcesKg = null,Object? saved = null,Object? endedEarly = freezed,Object? startedAt = freezed,Object? endedAt = freezed,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? plans = null,Object? alternating = null,Object? custom = freezed,Object? phase = null,Object? restRemainingSeconds = null,Object? paused = null,Object? holding = null,Object? waitingForRelease = null,Object? heldSeconds = null,Object? forceTrace = null,Object? actualSeconds = null,Object? repForcesKg = null,Object? perceivedExertion = freezed,Object? notes = null,Object? saved = null,Object? endedEarly = freezed,Object? startedAt = freezed,Object? endedAt = freezed,}) {
   return _then(WorkoutState(
 plans: null == plans ? _self.plans : plans // ignore: cast_nullable_to_non_nullable
 as List<WorkoutPlan>,alternating: null == alternating ? _self.alternating : alternating // ignore: cast_nullable_to_non_nullable
@@ -1006,7 +1009,9 @@ as bool,heldSeconds: null == heldSeconds ? _self.heldSeconds : heldSeconds // ig
 as double,forceTrace: null == forceTrace ? _self.forceTrace : forceTrace // ignore: cast_nullable_to_non_nullable
 as List<FlSpot>,actualSeconds: null == actualSeconds ? _self.actualSeconds : actualSeconds // ignore: cast_nullable_to_non_nullable
 as List<double>,repForcesKg: null == repForcesKg ? _self.repForcesKg : repForcesKg // ignore: cast_nullable_to_non_nullable
-as List<double?>,saved: null == saved ? _self.saved : saved // ignore: cast_nullable_to_non_nullable
+as List<double?>,perceivedExertion: freezed == perceivedExertion ? _self.perceivedExertion : perceivedExertion // ignore: cast_nullable_to_non_nullable
+as int?,notes: null == notes ? _self.notes : notes // ignore: cast_nullable_to_non_nullable
+as String,saved: null == saved ? _self.saved : saved // ignore: cast_nullable_to_non_nullable
 as bool,endedEarly: freezed == endedEarly ? _self.endedEarly : endedEarly // ignore: cast_nullable_to_non_nullable
 as WorkoutEnd?,startedAt: freezed == startedAt ? _self.startedAt : startedAt // ignore: cast_nullable_to_non_nullable
 as DateTime?,endedAt: freezed == endedAt ? _self.endedAt : endedAt // ignore: cast_nullable_to_non_nullable
@@ -1092,10 +1097,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( List<WorkoutPlan> plans,  bool alternating,  CustomRun? custom,  WorkoutPhase phase,  int restRemainingSeconds,  bool paused,  bool holding,  bool waitingForRelease,  double heldSeconds,  List<FlSpot> forceTrace,  List<double> actualSeconds,  List<double?> repForcesKg,  bool saved,  WorkoutEnd? endedEarly,  DateTime? startedAt,  DateTime? endedAt)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( List<WorkoutPlan> plans,  bool alternating,  CustomRun? custom,  WorkoutPhase phase,  int restRemainingSeconds,  bool paused,  bool holding,  bool waitingForRelease,  double heldSeconds,  List<FlSpot> forceTrace,  List<double> actualSeconds,  List<double?> repForcesKg,  int? perceivedExertion,  String notes,  bool saved,  WorkoutEnd? endedEarly,  DateTime? startedAt,  DateTime? endedAt)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _WorkoutState() when $default != null:
-return $default(_that.plans,_that.alternating,_that.custom,_that.phase,_that.restRemainingSeconds,_that.paused,_that.holding,_that.waitingForRelease,_that.heldSeconds,_that.forceTrace,_that.actualSeconds,_that.repForcesKg,_that.saved,_that.endedEarly,_that.startedAt,_that.endedAt);case _:
+return $default(_that.plans,_that.alternating,_that.custom,_that.phase,_that.restRemainingSeconds,_that.paused,_that.holding,_that.waitingForRelease,_that.heldSeconds,_that.forceTrace,_that.actualSeconds,_that.repForcesKg,_that.perceivedExertion,_that.notes,_that.saved,_that.endedEarly,_that.startedAt,_that.endedAt);case _:
   return orElse();
 
 }
@@ -1113,10 +1118,10 @@ return $default(_that.plans,_that.alternating,_that.custom,_that.phase,_that.res
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( List<WorkoutPlan> plans,  bool alternating,  CustomRun? custom,  WorkoutPhase phase,  int restRemainingSeconds,  bool paused,  bool holding,  bool waitingForRelease,  double heldSeconds,  List<FlSpot> forceTrace,  List<double> actualSeconds,  List<double?> repForcesKg,  bool saved,  WorkoutEnd? endedEarly,  DateTime? startedAt,  DateTime? endedAt)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( List<WorkoutPlan> plans,  bool alternating,  CustomRun? custom,  WorkoutPhase phase,  int restRemainingSeconds,  bool paused,  bool holding,  bool waitingForRelease,  double heldSeconds,  List<FlSpot> forceTrace,  List<double> actualSeconds,  List<double?> repForcesKg,  int? perceivedExertion,  String notes,  bool saved,  WorkoutEnd? endedEarly,  DateTime? startedAt,  DateTime? endedAt)  $default,) {final _that = this;
 switch (_that) {
 case _WorkoutState():
-return $default(_that.plans,_that.alternating,_that.custom,_that.phase,_that.restRemainingSeconds,_that.paused,_that.holding,_that.waitingForRelease,_that.heldSeconds,_that.forceTrace,_that.actualSeconds,_that.repForcesKg,_that.saved,_that.endedEarly,_that.startedAt,_that.endedAt);}
+return $default(_that.plans,_that.alternating,_that.custom,_that.phase,_that.restRemainingSeconds,_that.paused,_that.holding,_that.waitingForRelease,_that.heldSeconds,_that.forceTrace,_that.actualSeconds,_that.repForcesKg,_that.perceivedExertion,_that.notes,_that.saved,_that.endedEarly,_that.startedAt,_that.endedAt);}
 }
 /// A variant of `when` that fallback to returning `null`
 ///
@@ -1130,10 +1135,10 @@ return $default(_that.plans,_that.alternating,_that.custom,_that.phase,_that.res
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( List<WorkoutPlan> plans,  bool alternating,  CustomRun? custom,  WorkoutPhase phase,  int restRemainingSeconds,  bool paused,  bool holding,  bool waitingForRelease,  double heldSeconds,  List<FlSpot> forceTrace,  List<double> actualSeconds,  List<double?> repForcesKg,  bool saved,  WorkoutEnd? endedEarly,  DateTime? startedAt,  DateTime? endedAt)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( List<WorkoutPlan> plans,  bool alternating,  CustomRun? custom,  WorkoutPhase phase,  int restRemainingSeconds,  bool paused,  bool holding,  bool waitingForRelease,  double heldSeconds,  List<FlSpot> forceTrace,  List<double> actualSeconds,  List<double?> repForcesKg,  int? perceivedExertion,  String notes,  bool saved,  WorkoutEnd? endedEarly,  DateTime? startedAt,  DateTime? endedAt)?  $default,) {final _that = this;
 switch (_that) {
 case _WorkoutState() when $default != null:
-return $default(_that.plans,_that.alternating,_that.custom,_that.phase,_that.restRemainingSeconds,_that.paused,_that.holding,_that.waitingForRelease,_that.heldSeconds,_that.forceTrace,_that.actualSeconds,_that.repForcesKg,_that.saved,_that.endedEarly,_that.startedAt,_that.endedAt);case _:
+return $default(_that.plans,_that.alternating,_that.custom,_that.phase,_that.restRemainingSeconds,_that.paused,_that.holding,_that.waitingForRelease,_that.heldSeconds,_that.forceTrace,_that.actualSeconds,_that.repForcesKg,_that.perceivedExertion,_that.notes,_that.saved,_that.endedEarly,_that.startedAt,_that.endedAt);case _:
   return null;
 
 }
@@ -1145,7 +1150,7 @@ return $default(_that.plans,_that.alternating,_that.custom,_that.phase,_that.res
 
 
 class _WorkoutState extends WorkoutState {
-  const _WorkoutState({ List<WorkoutPlan> plans = const [], this.alternating = false, this.custom, this.phase = WorkoutPhase.idle, this.restRemainingSeconds = 0, this.paused = false, this.holding = false, this.waitingForRelease = false, this.heldSeconds = 0.0,  List<FlSpot> forceTrace = const [],  List<double> actualSeconds = const [],  List<double?> repForcesKg = const [], this.saved = false, this.endedEarly, this.startedAt, this.endedAt}): _plans = plans,_forceTrace = forceTrace,_actualSeconds = actualSeconds,_repForcesKg = repForcesKg,super._();
+  const _WorkoutState({ List<WorkoutPlan> plans = const [], this.alternating = false, this.custom, this.phase = WorkoutPhase.idle, this.restRemainingSeconds = 0, this.paused = false, this.holding = false, this.waitingForRelease = false, this.heldSeconds = 0.0,  List<FlSpot> forceTrace = const [],  List<double> actualSeconds = const [],  List<double?> repForcesKg = const [], this.perceivedExertion, this.notes = '', this.saved = false, this.endedEarly, this.startedAt, this.endedAt}): _plans = plans,_forceTrace = forceTrace,_actualSeconds = actualSeconds,_repForcesKg = repForcesKg,super._();
   
 
 /// One plan per hand, in the order of their first reps.
@@ -1200,6 +1205,11 @@ class _WorkoutState extends WorkoutState {
   return EqualUnmodifiableListView(_repForcesKg);
 }
 
+/// The effort rated for the results, 1 (easy) to 10 (extreme), null until
+/// rated.
+@override final  int? perceivedExertion;
+/// The notes written for the results.
+@override@JsonKey() final  String notes;
 @override@JsonKey() final  bool saved;
 /// Set when the workout ended before its last rep.
 @override final  WorkoutEnd? endedEarly;
@@ -1217,18 +1227,18 @@ _$WorkoutStateCopyWith<_WorkoutState> get copyWith => __$WorkoutStateCopyWithImp
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _WorkoutState&&const DeepCollectionEquality().equals(other.plans, _plans)&&(identical(other.alternating, alternating) || other.alternating == alternating)&&(identical(other.custom, custom) || other.custom == custom)&&(identical(other.phase, phase) || other.phase == phase)&&(identical(other.restRemainingSeconds, restRemainingSeconds) || other.restRemainingSeconds == restRemainingSeconds)&&(identical(other.paused, paused) || other.paused == paused)&&(identical(other.holding, holding) || other.holding == holding)&&(identical(other.waitingForRelease, waitingForRelease) || other.waitingForRelease == waitingForRelease)&&(identical(other.heldSeconds, heldSeconds) || other.heldSeconds == heldSeconds)&&const DeepCollectionEquality().equals(other.forceTrace, _forceTrace)&&const DeepCollectionEquality().equals(other.actualSeconds, _actualSeconds)&&const DeepCollectionEquality().equals(other.repForcesKg, _repForcesKg)&&(identical(other.saved, saved) || other.saved == saved)&&(identical(other.endedEarly, endedEarly) || other.endedEarly == endedEarly)&&(identical(other.startedAt, startedAt) || other.startedAt == startedAt)&&(identical(other.endedAt, endedAt) || other.endedAt == endedAt));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _WorkoutState&&const DeepCollectionEquality().equals(other.plans, _plans)&&(identical(other.alternating, alternating) || other.alternating == alternating)&&(identical(other.custom, custom) || other.custom == custom)&&(identical(other.phase, phase) || other.phase == phase)&&(identical(other.restRemainingSeconds, restRemainingSeconds) || other.restRemainingSeconds == restRemainingSeconds)&&(identical(other.paused, paused) || other.paused == paused)&&(identical(other.holding, holding) || other.holding == holding)&&(identical(other.waitingForRelease, waitingForRelease) || other.waitingForRelease == waitingForRelease)&&(identical(other.heldSeconds, heldSeconds) || other.heldSeconds == heldSeconds)&&const DeepCollectionEquality().equals(other.forceTrace, _forceTrace)&&const DeepCollectionEquality().equals(other.actualSeconds, _actualSeconds)&&const DeepCollectionEquality().equals(other.repForcesKg, _repForcesKg)&&(identical(other.perceivedExertion, perceivedExertion) || other.perceivedExertion == perceivedExertion)&&(identical(other.notes, notes) || other.notes == notes)&&(identical(other.saved, saved) || other.saved == saved)&&(identical(other.endedEarly, endedEarly) || other.endedEarly == endedEarly)&&(identical(other.startedAt, startedAt) || other.startedAt == startedAt)&&(identical(other.endedAt, endedAt) || other.endedAt == endedAt));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,const DeepCollectionEquality().hash(_plans),alternating,custom,phase,restRemainingSeconds,paused,holding,waitingForRelease,heldSeconds,const DeepCollectionEquality().hash(_forceTrace),const DeepCollectionEquality().hash(_actualSeconds),const DeepCollectionEquality().hash(_repForcesKg),saved,endedEarly,startedAt,endedAt);
+    return Object.hash(runtimeType,const DeepCollectionEquality().hash(_plans),alternating,custom,phase,restRemainingSeconds,paused,holding,waitingForRelease,heldSeconds,const DeepCollectionEquality().hash(_forceTrace),const DeepCollectionEquality().hash(_actualSeconds),const DeepCollectionEquality().hash(_repForcesKg),perceivedExertion,notes,saved,endedEarly,startedAt,endedAt);
 }
 
 @override
 String toString() {
-    return 'WorkoutState(plans: $plans, alternating: $alternating, custom: $custom, phase: $phase, restRemainingSeconds: $restRemainingSeconds, paused: $paused, holding: $holding, waitingForRelease: $waitingForRelease, heldSeconds: $heldSeconds, forceTrace: $forceTrace, actualSeconds: $actualSeconds, repForcesKg: $repForcesKg, saved: $saved, endedEarly: $endedEarly, startedAt: $startedAt, endedAt: $endedAt)';
+    return 'WorkoutState(plans: $plans, alternating: $alternating, custom: $custom, phase: $phase, restRemainingSeconds: $restRemainingSeconds, paused: $paused, holding: $holding, waitingForRelease: $waitingForRelease, heldSeconds: $heldSeconds, forceTrace: $forceTrace, actualSeconds: $actualSeconds, repForcesKg: $repForcesKg, perceivedExertion: $perceivedExertion, notes: $notes, saved: $saved, endedEarly: $endedEarly, startedAt: $startedAt, endedAt: $endedAt)';
 }
 
 
@@ -1239,7 +1249,7 @@ abstract mixin class _$WorkoutStateCopyWith<$Res> implements $WorkoutStateCopyWi
   factory _$WorkoutStateCopyWith(_WorkoutState value, $Res Function(_WorkoutState) _then) = __$WorkoutStateCopyWithImpl;
 @override @useResult
 $Res call({
- List<WorkoutPlan> plans, bool alternating, CustomRun? custom, WorkoutPhase phase, int restRemainingSeconds, bool paused, bool holding, bool waitingForRelease, double heldSeconds, List<FlSpot> forceTrace, List<double> actualSeconds, List<double?> repForcesKg, bool saved, WorkoutEnd? endedEarly, DateTime? startedAt, DateTime? endedAt
+ List<WorkoutPlan> plans, bool alternating, CustomRun? custom, WorkoutPhase phase, int restRemainingSeconds, bool paused, bool holding, bool waitingForRelease, double heldSeconds, List<FlSpot> forceTrace, List<double> actualSeconds, List<double?> repForcesKg, int? perceivedExertion, String notes, bool saved, WorkoutEnd? endedEarly, DateTime? startedAt, DateTime? endedAt
 });
 
 
@@ -1256,7 +1266,7 @@ class __$WorkoutStateCopyWithImpl<$Res>
 
 /// Create a copy of WorkoutState
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? plans = null,Object? alternating = null,Object? custom = freezed,Object? phase = null,Object? restRemainingSeconds = null,Object? paused = null,Object? holding = null,Object? waitingForRelease = null,Object? heldSeconds = null,Object? forceTrace = null,Object? actualSeconds = null,Object? repForcesKg = null,Object? saved = null,Object? endedEarly = freezed,Object? startedAt = freezed,Object? endedAt = freezed,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? plans = null,Object? alternating = null,Object? custom = freezed,Object? phase = null,Object? restRemainingSeconds = null,Object? paused = null,Object? holding = null,Object? waitingForRelease = null,Object? heldSeconds = null,Object? forceTrace = null,Object? actualSeconds = null,Object? repForcesKg = null,Object? perceivedExertion = freezed,Object? notes = null,Object? saved = null,Object? endedEarly = freezed,Object? startedAt = freezed,Object? endedAt = freezed,}) {
   return _then(_WorkoutState(
 plans: null == plans ? _self._plans : plans // ignore: cast_nullable_to_non_nullable
 as List<WorkoutPlan>,alternating: null == alternating ? _self.alternating : alternating // ignore: cast_nullable_to_non_nullable
@@ -1270,7 +1280,9 @@ as bool,heldSeconds: null == heldSeconds ? _self.heldSeconds : heldSeconds // ig
 as double,forceTrace: null == forceTrace ? _self._forceTrace : forceTrace // ignore: cast_nullable_to_non_nullable
 as List<FlSpot>,actualSeconds: null == actualSeconds ? _self._actualSeconds : actualSeconds // ignore: cast_nullable_to_non_nullable
 as List<double>,repForcesKg: null == repForcesKg ? _self._repForcesKg : repForcesKg // ignore: cast_nullable_to_non_nullable
-as List<double?>,saved: null == saved ? _self.saved : saved // ignore: cast_nullable_to_non_nullable
+as List<double?>,perceivedExertion: freezed == perceivedExertion ? _self.perceivedExertion : perceivedExertion // ignore: cast_nullable_to_non_nullable
+as int?,notes: null == notes ? _self.notes : notes // ignore: cast_nullable_to_non_nullable
+as String,saved: null == saved ? _self.saved : saved // ignore: cast_nullable_to_non_nullable
 as bool,endedEarly: freezed == endedEarly ? _self.endedEarly : endedEarly // ignore: cast_nullable_to_non_nullable
 as WorkoutEnd?,startedAt: freezed == startedAt ? _self.startedAt : startedAt // ignore: cast_nullable_to_non_nullable
 as DateTime?,endedAt: freezed == endedAt ? _self.endedAt : endedAt // ignore: cast_nullable_to_non_nullable

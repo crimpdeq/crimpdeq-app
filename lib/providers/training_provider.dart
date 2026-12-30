@@ -611,7 +611,12 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
       final unsaved = next.phase == WorkoutPhase.done && !next.saved;
       final wasUnsaved =
           previous?.phase == WorkoutPhase.done && !previous!.saved;
-      if (unsaved && !wasUnsaved) unawaited(_storeUnsaved(next));
+      if (unsaved &&
+          (!wasUnsaved ||
+              previous.notes != next.notes ||
+              previous.perceivedExertion != next.perceivedExertion)) {
+        unawaited(_storeUnsaved(next));
+      }
       if (wasUnsaved && !unsaved) unawaited(_clearUnsaved());
       if (next.isRunning == _screenKeptOn) return;
       _screenKeptOn = next.isRunning;
@@ -854,6 +859,8 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
           'endedEarly': workout.endedEarly?.name,
           'startedAt': workout.startedAt!.toIso8601String(),
           'endedAt': workout.endedAt!.toIso8601String(),
+          'perceivedExertion': workout.perceivedExertion,
+          'notes': workout.notes,
         }),
       );
 
@@ -894,6 +901,9 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
       },
       startedAt: DateTime.parse(json['startedAt']! as String),
       endedAt: DateTime.parse(json['endedAt']! as String),
+      // Not kept by app 4.1.0.
+      perceivedExertion: json['perceivedExertion'] as int?,
+      notes: json['notes'] as String? ?? '',
     );
   }
 
@@ -946,6 +956,18 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
             endedEarly: reason,
             endedAt: DateTime.now(),
           );
+  }
+
+  /// Rates the effort of the results, kept with them until saved.
+  void rateExertion(int exertion) {
+    if (state.phase != WorkoutPhase.done || state.saved) return;
+    state = state.copyWith(perceivedExertion: exertion);
+  }
+
+  /// Writes the notes of the results, kept with them until saved.
+  void writeNotes(String notes) {
+    if (state.phase != WorkoutPhase.done || state.saved) return;
+    state = state.copyWith(notes: notes);
   }
 
   /// Saves the finished workout, one record per hand with a rep held. The
@@ -1002,7 +1024,10 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
         ]);
       }
       // Leaving the results meanwhile starts over with another workout.
-      if (identical(state, workout)) state = state.copyWith(saved: true);
+      if (state.phase == WorkoutPhase.done &&
+          state.startedAt == workout.startedAt) {
+        state = state.copyWith(saved: true);
+      }
     } finally {
       _saving = false;
     }

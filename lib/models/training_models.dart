@@ -681,6 +681,13 @@ sealed class WorkoutState with _$WorkoutState {
 
     /// Mean force of each rep done, null for a rep not held.
     @Default([]) List<double?> repForcesKg,
+
+    /// The effort rated for the results, 1 (easy) to 10 (extreme), null until
+    /// rated.
+    int? perceivedExertion,
+
+    /// The notes written for the results.
+    @Default('') String notes,
     @Default(false) bool saved,
 
     /// Set when the workout ended before its last rep.

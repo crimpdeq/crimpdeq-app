@@ -560,6 +560,53 @@ void main() {
     expect(container.read(trainingLogProvider).value!.workouts, hasLength(1));
   });
 
+  testWidgets('keeps the effort and notes when the app closes', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final container = _measuring();
+    addTearDown(container.dispose);
+    final workout = container.read(workoutProvider.notifier);
+    await workout.start([plan.copyWith(reps: 2)]);
+    _holdOnceThenSkip(container);
+    workout
+      ..rateExertion(8)
+      ..writeNotes('Felt')
+      ..writeNotes('Felt strong');
+    await tester.pump();
+
+    Future<WorkoutState> reopen() async {
+      final reopened = _measuring()..listen(workoutProvider, (_, _) {});
+      addTearDown(reopened.dispose);
+      await tester.pump();
+      return reopened.read(workoutProvider);
+    }
+
+    final restored = await reopen();
+    expect((restored.perceivedExertion, restored.notes), (8, 'Felt strong'));
+    expect(
+      restored.actualSeconds,
+      container.read(workoutProvider).actualSeconds,
+    );
+
+    // The results left by app 4.1.0 have neither.
+    final prefs = await SharedPreferences.getInstance();
+    const key = 'training.unsavedWorkout';
+    final json = jsonDecode(prefs.getString(key)!) as Map<String, Object?>
+      ..remove('perceivedExertion')
+      ..remove('notes');
+    await prefs.setString(key, jsonEncode(json));
+    final older = await reopen();
+    expect(older.phase, WorkoutPhase.done);
+    expect((older.perceivedExertion, older.notes), (null, ''));
+
+    // Notes still written while it saves do not leave it unsaved.
+    final save = workout.save(perceivedExertion: 8, notes: 'Felt strong');
+    workout.writeNotes('Felt strong!');
+    await save;
+    await tester.pump();
+    expect(container.read(workoutProvider).saved, isTrue);
+    expect(prefs.getString(key), isNull);
+  });
+
   testWidgets('saves once when the app closes before it drops the results', (
     tester,
   ) async {

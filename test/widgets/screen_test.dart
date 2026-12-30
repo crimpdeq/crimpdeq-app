@@ -2672,6 +2672,41 @@ void main() {
     );
   });
 
+  testWidgets('shows the effort and notes kept with the results', (
+    tester,
+  ) async {
+    await _pumpScreen(
+      tester,
+      ProgressorState(connection: _connected),
+      deviceTools: false,
+      overrides: [
+        workoutProvider.overrideWith(
+          () => _FixedWorkout(
+            WorkoutState(
+              plans: [strength],
+              phase: WorkoutPhase.done,
+              actualSeconds: const [98],
+              repForcesKg: const [12],
+              perceivedExertion: 7,
+              notes: 'Left pinky',
+            ),
+          ),
+        ),
+      ],
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Effort: 7/10'), findsOne);
+    expect(find.text('Left pinky'), findsOne);
+
+    // Kept through a visit to another page.
+    await tester.ensureVisible(find.byType(TextField));
+    await tester.enterText(find.byType(TextField), 'Left pinky sore');
+    await _openPage(tester, 'History');
+    await _openPage(tester, 'Workout');
+    expect(find.text('Left pinky sore'), findsOne);
+    expect(find.textContaining('Effort: 7/10'), findsOne);
+  });
+
   testWidgets('says when the results are not stored, to save them again', (
     tester,
   ) async {
