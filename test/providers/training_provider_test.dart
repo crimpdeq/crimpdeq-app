@@ -202,11 +202,13 @@ void main() {
     await workout.save(perceivedExertion: 7, notes: 'Felt good');
     expect(state().saved, isTrue);
     final saved = (await container.read(trainingLogProvider.future)).workouts;
-    expect(saved.single.targetSeconds, [
+    // The planned targets, as shown on the results, and the first one the
+    // force curve expects at the force held.
+    expect(saved.single.targetSeconds, [10, 5, 4]);
+    expect(
+      saved.single.expectedFirstSeconds,
       idealFirstHangSeconds(state().meanForceKgOf(0)!, 30),
-      5,
-      4,
-    ]);
+    );
     expect(saved.single.perceivedExertion, 7);
     expect(saved.single.repForcesKg, [
       closeTo(12, 1e-9),
@@ -513,7 +515,8 @@ void main() {
     expect([for (final record in saved) record.hand], [Hand.right, Hand.left]);
     expect(saved.last.forceKg, closeTo(11, 1e-9));
     expect(saved.last.targetForceKg, left.targetForceKg);
-    expect(saved.last.targetSeconds.first, idealFirstHangSeconds(11, 28));
+    expect(saved.last.targetSeconds.first, left.targets(null).first);
+    expect(saved.last.expectedFirstSeconds, idealFirstHangSeconds(11, 28));
   });
 
   testWidgets('trains the other hand once the first is done', (tester) async {
@@ -1247,9 +1250,10 @@ void main() {
 
     await workout.save(perceivedExertion: 5, notes: '');
     final saved = (await container.read(trainingLogProvider.future)).workouts;
-    // The averages cover the rep done, whose target saves as the ideal one.
+    // The averages cover the rep done.
     expect(saved.single.targetSeconds, hasLength(3));
-    expect(saved.single.meanTargetSeconds, idealFirstHangSeconds(12, 30));
+    expect(saved.single.meanTargetSeconds, 10);
+    expect(saved.single.expectedFirstSeconds, idealFirstHangSeconds(12, 30));
   });
 
   testWidgets('abandons a workout disconnected before the first rep', (

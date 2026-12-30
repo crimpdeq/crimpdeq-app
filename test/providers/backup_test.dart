@@ -33,6 +33,7 @@ WorkoutRecord _workout(int day) => WorkoutRecord(
   forceKg: 24.1,
   restSeconds: 60,
   targetSeconds: const [20, 18],
+  expectedFirstSeconds: 24,
   actualSeconds: const [19.7, 0],
   repForcesKg: const [24.1, null],
   durationSeconds: 120,
@@ -190,6 +191,28 @@ void main() {
         );
       });
     }
+  });
+
+  test('keeps both first targets, the expected one where apps up to 4.2 read '
+      'theirs', () {
+    final json = _workout(1).toJson();
+    expect(json['targetSeconds'], [24, 18]);
+    final read = WorkoutRecord.fromJson(json);
+    expect(read.targetSeconds, [20, 18]);
+    expect(read.expectedFirstSeconds, 24);
+    expect(read.toJson(), json);
+
+    // As those apps save it, or export it after an import.
+    final older = WorkoutRecord.fromJson(
+      {...json}..remove('plannedFirstSeconds'),
+    );
+    expect(older.targetSeconds, [24, 18]);
+    expect(older.expectedFirstSeconds, isNull);
+    expect(older.isValid, isTrue);
+    expect(older.toJson()['targetSeconds'], [24, 18]);
+    expect(older.toJson(), isNot(contains('plannedFirstSeconds')));
+    expect(read.deltaChangeSince(older), isNull);
+    expect(read.deltaChangeSince(read), 0);
   });
 
   test('refuses a backup without one of its lists', () {
@@ -379,6 +402,38 @@ void main() {
       expect((jsonDecode(stored) as List).last, damaged);
     },
   );
+
+  test('does not add a workout again after an older app', () async {
+    // It drops the planned first target from the workouts it imports.
+    SharedPreferences.setMockInitialValues({
+      'training.workouts': jsonEncode([_workout(1)]),
+    });
+    final container = ProviderContainer(
+      overrides: [
+        trainingNotificationsProvider.overrideWithValue(FakeNotifications()),
+      ],
+    );
+    addTearDown(container.dispose);
+    final log = container.read(trainingLogProvider.notifier);
+    WorkoutRecord older(int day) => WorkoutRecord.fromJson(
+      _workout(day).toJson()..remove('plannedFirstSeconds'),
+    );
+
+    expect(
+      await log.merge((
+        benchmarks: const [],
+        workouts: [older(1), older(2)],
+        readiness: const [],
+      )),
+      1,
+    );
+    final workouts = (await container.read(trainingLogProvider.future))
+        .workouts;
+    expect(
+      [for (final workout in workouts) workout.expectedFirstSeconds],
+      [24, null],
+    );
+  });
 
   test('adds only what the device does not have, in date order', () async {
     SharedPreferences.setMockInitialValues({

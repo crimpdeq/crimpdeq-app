@@ -1129,6 +1129,7 @@ class _WorkoutResultsState extends ConsumerState<_WorkoutResults> {
                 targets: workout.targetsOf(index),
                 actual: workout.actualSecondsOf(index),
                 meanForceKg: workout.meanForceKgOf(index),
+                expectedFirstSeconds: workout.expectedFirstSecondsOf(index),
               ),
             ],
           if (workout.custom case final run?)
@@ -1263,6 +1264,7 @@ class _HandResults extends StatelessWidget {
     required this.targets,
     required this.actual,
     required this.meanForceKg,
+    required this.expectedFirstSeconds,
   });
 
   final WorkoutPlan plan;
@@ -1271,6 +1273,7 @@ class _HandResults extends StatelessWidget {
   /// At least one rep.
   final List<double> actual;
   final double? meanForceKg;
+  final int? expectedFirstSeconds;
 
   @override
   Widget build(BuildContext context) {
@@ -1317,6 +1320,8 @@ class _HandResults extends StatelessWidget {
               : 'Target force ${formatKg(plan.targetForceKg)}.',
           style: textTheme.bodySmall,
         ),
+        if ((meanForceKg, expectedFirstSeconds) case (final kg?, final hold?))
+          Text(formatExpectedHold(kg, hold), style: textTheme.bodySmall),
         const SizedBox(height: 12),
         RepResultsGraph(
           targets: targets,

@@ -350,10 +350,9 @@ class _HandSummary extends StatelessWidget {
                 style: textTheme.titleSmall,
               ),
             ),
-            if (previous != null)
-              _Trend(
-                seconds: workout.meanDeltaSeconds - previous.meanDeltaSeconds,
-              ),
+            if (previous case final previous?)
+              if (workout.deltaChangeSince(previous) case final seconds?)
+                _Trend(seconds: seconds),
           ],
         ),
         const SizedBox(height: 6),
@@ -584,9 +583,16 @@ class _HandDetails extends StatelessWidget {
         ),
         if (previous != null)
           Text(
-            'vs ${formatDate(previous.date)}: ${[if (forceKg != null && previousKg != null) 'force ${formatDelta(forceKg - previousKg, 'kg')}', 'Avg Δ ${formatDelta(workout.meanDeltaSeconds - previous.meanDeltaSeconds, 's')}', 'workload ${formatDelta(workout.workloadKgS - previous.workloadKgS, 'kg·s', digits: 0)}'].join(', ')}',
+            'vs ${formatDate(previous.date)}: ${[if (forceKg != null && previousKg != null) 'force ${formatDelta(forceKg - previousKg, 'kg')}', if (workout.deltaChangeSince(previous) case final seconds?) 'Avg Δ ${formatDelta(seconds, 's')}', 'workload ${formatDelta(workout.workloadKgS - previous.workloadKgS, 'kg·s', digits: 0)}'].join(', ')}',
             style: textTheme.bodySmall,
           ),
+        if (forceKg != null)
+          Text(switch (workout.expectedFirstSeconds) {
+            final hold? => formatExpectedHold(forceKg, hold),
+            null =>
+              'The first target is the hold the force curve expects at '
+                  '${formatKg(forceKg)}: the planned one was not kept.',
+          }, style: textTheme.bodySmall),
         const SizedBox(height: 12),
         RepResultsGraph(
           targets: workout.targetSeconds,

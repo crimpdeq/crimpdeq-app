@@ -33,6 +33,12 @@ String formatClock(int seconds) =>
 /// as "0 s", and one precision keeps a column of holds alike.
 double shownHeldSeconds(double seconds) => (seconds * 10).round() / 10;
 
+/// What the force curve expects of a first hold at the mean force of a
+/// workout, beside its planned target.
+String formatExpectedHold(double forceKg, int seconds) =>
+    'At ${formatKg(forceKg)}, the force curve expects a first hold of '
+    '$seconds s.';
+
 /// "0.4 s", "7.5 s" or "46.3 s".
 String formatHeld(double seconds) =>
     '${shownHeldSeconds(seconds).toStringAsFixed(1)} s';

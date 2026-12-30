@@ -161,12 +161,13 @@ class TrainingLogNotifier extends AsyncNotifier<TrainingLog> {
     List<T> merged<T>(
       List<T> entries,
       List<T> incoming,
-      DateTime Function(T entry) date,
-    ) {
-      final known = {for (final entry in entries) jsonEncode(entry)};
+      DateTime Function(T entry) date, [
+      Object Function(T entry) id = jsonEncode,
+    ]) {
+      final known = {for (final entry in entries) id(entry)};
       final fresh = [
         for (final entry in incoming)
-          if (known.add(jsonEncode(entry))) entry,
+          if (known.add(id(entry))) entry,
       ];
       if (fresh.isEmpty) return entries;
       added += fresh.length;
@@ -184,6 +185,9 @@ class TrainingLogNotifier extends AsyncNotifier<TrainingLog> {
           log.workouts,
           imported.workouts,
           (workout) => workout.date,
+          // Like [addWorkouts]: a backup of an older app misses the values
+          // it does not know, but it is the same workout.
+          (workout) => (workout.date, workout.tool, workout.hand),
         ),
         readiness: merged(
           log.readiness,
@@ -1025,10 +1029,8 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
     state = state.copyWith(notes: notes);
   }
 
-  /// Saves the finished workout, one record per hand with a rep held. The
-  /// first target becomes the one the ideal force curve predicts at the
-  /// measured force, like OpenGrips does. Throws when it is not stored: the
-  /// results stay to save again.
+  /// Saves the finished workout, one record per hand with a rep held. Throws
+  /// when it is not stored: the results stay to save again.
   Future<void> save({
     required int perceivedExertion,
     required String notes,
@@ -1071,7 +1073,8 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
                 targetForceKg: plan.targetForceKg,
                 forceKg: workout.meanForceKgOf(index),
                 restSeconds: plan.restSeconds,
-                targetSeconds: _savedTargets(workout, index),
+                targetSeconds: workout.targetsOf(index),
+                expectedFirstSeconds: workout.expectedFirstSecondsOf(index),
                 actualSeconds: workout.actualSecondsOf(index),
                 repForcesKg: workout.repForcesKgOf(index),
                 durationSeconds: workout.endedAt!
@@ -1090,18 +1093,6 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
     } finally {
       _saving = false;
     }
-  }
-
-  static List<int> _savedTargets(WorkoutState workout, int plan) {
-    final targets = [...workout.targetsOf(plan)];
-    final forceKg = workout.meanForceKgOf(plan);
-    if (forceKg != null && forceKg > 0) {
-      targets[0] = idealFirstHangSeconds(
-        forceKg,
-        workout.plans[plan].benchmarkKg,
-      );
-    }
-    return targets;
   }
 
   /// Returns to the setup after the results.

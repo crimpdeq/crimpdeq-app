@@ -1705,6 +1705,52 @@ void main() {
     expect(find.text('Left hand'), findsNothing);
   });
 
+  testWidgets('shows the planned first target of a saved workout', (
+    tester,
+  ) async {
+    String workout(int day, String planned) =>
+        '{"date":"2026-10-${day}T10:00:00.000","tool":"Photon",'
+        '"hand":"right","section":"strength","targetForceKg":12,'
+        '"forceKg":12,"restSeconds":20,"targetSeconds":[56,36],$planned'
+        '"actualSeconds":[50,36],"perceivedExertion":7,"notes":""}';
+    SharedPreferences.setMockInitialValues({
+      'training.benchmarks': '[$_benchmark]',
+      // The first one is from app 4.2, which did not keep the planned target.
+      'training.workouts':
+          '[${workout(26, '')},${workout(27, '"plannedFirstSeconds":50,')}]',
+    });
+    tester.view.physicalSize = const Size(2400, 4200);
+    addTearDown(tester.view.reset);
+    await _pumpScreen(
+      tester,
+      ProgressorState(connection: _connected),
+      deviceTools: false,
+    );
+    await _openPage(tester, 'History');
+    // 50 and 36 s held of 50 and 36 s planned; of 56 and 36 s expected.
+    expect(find.text('0.0 s'), findsOne);
+    expect(find.text('-3.0 s'), findsOne);
+    // Their deltas are against different targets.
+    expect(find.textContaining('vs previous'), findsNothing);
+
+    await tester.tap(find.text('Tue 27 Oct · 10:00'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('At 12.0 kg, the force curve expects a first hold of 56 s.'),
+      findsOne,
+    );
+    expect(
+      find.text('vs Mon 26 Oct · 10:00: force 0.0 kg, workload 0 kg·s'),
+      findsOne,
+    );
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Mon 26 Oct · 10:00'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('the planned one was not kept'), findsOne);
+  });
+
   testWidgets('draws each tool on the curve of its own benchmark', (
     tester,
   ) async {
@@ -2241,6 +2287,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('You can still save the reps done.'), findsOne);
     expect(find.text('Rate the effort to save.'), findsOne);
+    // Beside the planned target, as the history shows it once saved.
+    expect(
+      find.textContaining('At 12.0 kg, the force curve expects a first hold'),
+      findsOne,
+    );
     expect(save().onPressed, isNull);
   });
 
