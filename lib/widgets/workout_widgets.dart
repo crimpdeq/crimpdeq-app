@@ -1209,9 +1209,13 @@ class _WorkoutResultsState extends ConsumerState<_WorkoutResults> {
                   flex: 2,
                   child: FilledButton.icon(
                     onPressed: switch (_exertion) {
-                      final exertion? when held => () => notifier.save(
-                        perceivedExertion: exertion,
-                        notes: _notes.text.trim(),
+                      final exertion? when held => () => tryStore(
+                        ScaffoldMessenger.of(context),
+                        () => notifier.save(
+                          perceivedExertion: exertion,
+                          notes: _notes.text.trim(),
+                        ),
+                        action: 'save the workout',
                       ),
                       _ => null,
                     },

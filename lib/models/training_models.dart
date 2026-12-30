@@ -586,6 +586,9 @@ sealed class WarmupState with _$WarmupState {
 
     /// The readiness check is stored in the training log.
     @Default(false) bool saved,
+
+    /// Storing the readiness check failed, to try again.
+    @Default(false) bool saveFailed,
     WorkoutEnd? endedEarly,
   }) = _WarmupState;
 

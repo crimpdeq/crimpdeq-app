@@ -439,6 +439,7 @@ class _SessionDetails extends ConsumerWidget {
 
   Future<void> _delete(BuildContext context, WidgetRef ref) async {
     final navigator = Navigator.of(context);
+    final messenger = ScaffoldMessenger.of(context);
     final log = ref.read(trainingLogProvider.notifier);
     if (!await confirm(
       context,
@@ -453,7 +454,11 @@ class _SessionDetails extends ConsumerWidget {
     }
     // Closed first, so the page does not show the deleted workout.
     navigator.pop();
-    await log.deleteWorkouts(session);
+    await tryStore(
+      messenger,
+      () => log.deleteWorkouts(session),
+      action: 'delete the workout',
+    );
   }
 
   @override

@@ -135,17 +135,22 @@ class _TemplateTile extends ConsumerWidget {
       trailing: PopupMenuButton<_TemplateAction>(
         tooltip: 'Workout actions',
         onSelected: (action) async {
+          final messenger = ScaffoldMessenger.of(context);
           final notifier = ref.read(customTrainingProvider.notifier);
           switch (action) {
             case _TemplateAction.edit:
               await _openEditor(context, template);
             case _TemplateAction.duplicate:
-              await notifier.saveTemplate(
-                WorkoutTemplate(
-                  id: newId(),
-                  name: '${template.name} copy',
-                  blocks: template.blocks,
+              await tryStore(
+                messenger,
+                () => notifier.saveTemplate(
+                  WorkoutTemplate(
+                    id: newId(),
+                    name: '${template.name} copy',
+                    blocks: template.blocks,
+                  ),
                 ),
+                action: 'duplicate the workout',
               );
             case _TemplateAction.delete:
               if (await confirm(
@@ -154,7 +159,11 @@ class _TemplateTile extends ConsumerWidget {
                 content: 'Its past results stay in the history.',
                 action: 'Delete',
               )) {
-                await notifier.deleteTemplate(template);
+                await tryStore(
+                  messenger,
+                  () => notifier.deleteTemplate(template),
+                  action: 'delete the workout',
+                );
               }
           }
         },
@@ -537,17 +546,19 @@ class _WorkoutEditorState extends ConsumerState<_WorkoutEditor> {
     if (_saving) return;
     _saving = true;
     final navigator = Navigator.of(context);
+    final training = ref.read(customTrainingProvider.notifier);
+    final template = WorkoutTemplate(
+      id: widget.template?.id ?? newId(),
+      name: _name.text.trim(),
+      blocks: blocks,
+    );
     try {
-      await ref
-          .read(customTrainingProvider.notifier)
-          .saveTemplate(
-            WorkoutTemplate(
-              id: widget.template?.id ?? newId(),
-              name: _name.text.trim(),
-              blocks: blocks,
-            ),
-          );
-      if (navigator.mounted) navigator.pop();
+      final stored = await tryStore(
+        ScaffoldMessenger.of(context),
+        () => training.saveTemplate(template),
+        action: 'save the workout',
+      );
+      if (stored && navigator.mounted) navigator.pop();
     } finally {
       _saving = false;
     }
@@ -1188,6 +1199,7 @@ class _SessionPage extends ConsumerWidget {
           tooltip: 'Delete',
           icon: const Icon(Icons.delete_outline),
           onPressed: () async {
+            final messenger = ScaffoldMessenger.of(context);
             final notifier = ref.read(customTrainingProvider.notifier);
             if (!await confirm(
               context,
@@ -1198,7 +1210,11 @@ class _SessionPage extends ConsumerWidget {
               return;
             }
             if (context.mounted) Navigator.pop(context);
-            await notifier.deleteSession(session);
+            await tryStore(
+              messenger,
+              () => notifier.deleteSession(session),
+              action: 'delete the workout',
+            );
           },
         ),
       ],

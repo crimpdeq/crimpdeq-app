@@ -545,9 +545,22 @@ class _WarmupResults extends ConsumerWidget {
                       ? 'Saved to your readiness history.'
                       : warmup.bestKg.every((kg) => kg == null)
                       ? 'No pull of 5 s to save.'
+                      : warmup.saveFailed
+                      ? 'Could not save it to your readiness history.'
                       : 'Saving…',
-                  style: textTheme.bodySmall,
+                  style: warmup.saveFailed
+                      ? textTheme.bodyMedium?.copyWith(
+                          color: theme.colorScheme.error,
+                        )
+                      : textTheme.bodySmall,
                 ),
+                if (warmup.saveFailed) ...[
+                  const SizedBox(height: 8),
+                  FilledButton(
+                    onPressed: notifier.saveReadiness,
+                    child: const Text('Save Again'),
+                  ),
+                ],
               ],
             ),
           },
@@ -722,15 +735,19 @@ class _ReadinessHistory extends ConsumerWidget {
                 tooltip: 'Delete readiness check',
                 icon: const Icon(Icons.delete_outline),
                 onPressed: () async {
+                  final messenger = ScaffoldMessenger.of(context);
+                  final log = ref.read(trainingLogProvider.notifier);
                   if (await confirm(
                     context,
                     title: 'Delete the readiness check?',
                     content: formatDate(check.date),
                     action: 'Delete',
                   )) {
-                    await ref
-                        .read(trainingLogProvider.notifier)
-                        .deleteReadiness(check);
+                    await tryStore(
+                      messenger,
+                      () => log.deleteReadiness(check),
+                      action: 'delete the readiness check',
+                    );
                   }
                 },
               ),

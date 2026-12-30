@@ -110,7 +110,8 @@ class _AddBenchmarkState extends ConsumerState<_AddBenchmark> {
     super.dispose();
   }
 
-  Future<void> _save(String tool, Hand hand, double forceKg) async {
+  /// Returns whether it is stored: a pull that is not stays to save again.
+  Future<bool> _save(String tool, Hand hand, double forceKg) async {
     final messenger = ScaffoldMessenger.of(context);
     final pages = ref.read(trainingPageProvider.notifier);
     final benchmark = Benchmark(
@@ -119,7 +120,13 @@ class _AddBenchmarkState extends ConsumerState<_AddBenchmark> {
       hand: hand,
       forceKg: forceKg,
     );
-    await ref.read(trainingLogProvider.notifier).addBenchmark(benchmark);
+    if (!await tryStore(
+      messenger,
+      () => ref.read(trainingLogProvider.notifier).addBenchmark(benchmark),
+      action: 'save the benchmark',
+    )) {
+      return false;
+    }
     // The tool and hand follow the next suggestion together, such as the
     // other hand, so the next pull is not saved for an unintended pair.
     ref.read(benchmarkSelectionProvider.notifier).clear();
@@ -141,6 +148,7 @@ class _AddBenchmarkState extends ConsumerState<_AddBenchmark> {
           persist: false,
         ),
       );
+    return true;
   }
 
   static double? _parse(TextEditingController field) =>
@@ -171,7 +179,7 @@ class _AddBenchmarkState extends ConsumerState<_AddBenchmark> {
       );
       return;
     }
-    await _save(tool, hand, benchmarkKg);
+    if (!await _save(tool, hand, benchmarkKg)) return;
     _weightKg.clear();
     _heldSeconds.text = '5';
   }
@@ -311,8 +319,7 @@ class _AddBenchmarkState extends ConsumerState<_AddBenchmark> {
                 recording.recording || !pulled || tool == null || hand == null
                 ? null
                 : () async {
-                    await _save(tool, hand, bestKg);
-                    recorder.clear();
+                    if (await _save(tool, hand, bestKg)) recorder.clear();
                   },
             icon: const Icon(Icons.emoji_events_outlined),
             label: const Text('Save Benchmark'),
@@ -445,6 +452,8 @@ class _ToolBenchmarks extends ConsumerWidget {
                   bodyKg: bodyWeightOn(bodyWeights, benchmark.date),
                   comparison: _compare(benchmark, benchmarks),
                   onDelete: () async {
+                    final messenger = ScaffoldMessenger.of(context);
+                    final log = ref.read(trainingLogProvider.notifier);
                     if (await confirm(
                       context,
                       title: 'Delete the benchmark?',
@@ -454,9 +463,11 @@ class _ToolBenchmarks extends ConsumerWidget {
                           'tool and hand lock without a benchmark.',
                       action: 'Delete',
                     )) {
-                      await ref
-                          .read(trainingLogProvider.notifier)
-                          .deleteBenchmark(benchmark);
+                      await tryStore(
+                        messenger,
+                        () => log.deleteBenchmark(benchmark),
+                        action: 'delete the benchmark',
+                      );
                     }
                   },
                 ),

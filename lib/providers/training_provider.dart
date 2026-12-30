@@ -17,6 +17,7 @@ import 'custom_provider.dart';
 import 'live_provider.dart';
 import 'progressor_provider.dart';
 import 'schedule_provider.dart';
+import 'storage.dart';
 import 'warmup_provider.dart';
 import 'workout_feedback_provider.dart';
 
@@ -67,10 +68,23 @@ class TrainingLogNotifier extends AsyncNotifier<TrainingLog> {
     ),
   );
 
+  /// Adds [workouts], the hands of one workout, once, however often its
+  /// results are saved: the app can close after it stored them and before it
+  /// dropped the results left to save.
   Future<void> addWorkouts(List<WorkoutRecord> workouts) => _update(
     (log) => (
       benchmarks: log.benchmarks,
-      workouts: [...log.workouts, ...workouts],
+      workouts: [
+        for (final other in log.workouts)
+          if (!workouts.any(
+            (workout) =>
+                workout.date == other.date &&
+                workout.tool == other.tool &&
+                workout.hand == other.hand,
+          ))
+            other,
+        ...workouts,
+      ],
       readiness: log.readiness,
     ),
   );
@@ -148,15 +162,17 @@ class TrainingLogNotifier extends AsyncNotifier<TrainingLog> {
   Future<void> _updated = Future.value();
 
   /// Applies [change] to the log and stores it, after the pending updates, so
-  /// overlapping updates cannot read the same log and drop each other. The
-  /// rest notice then follows the stored log, such as a deleted workout.
+  /// overlapping updates cannot read the same log and drop each other. Throws
+  /// when it is not stored, and the log stays as it was. The rest notice then
+  /// follows the stored log, such as a deleted workout.
   Future<void> _update(TrainingLog Function(TrainingLog log) change) {
     final update = _updated.then((_) async {
       final log = change(await future);
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_benchmarksKey, jsonEncode(log.benchmarks));
-      await prefs.setString(_workoutsKey, jsonEncode(log.workouts));
-      await prefs.setString(_readinessKey, jsonEncode(log.readiness));
+      await storeStrings({
+        _benchmarksKey: jsonEncode(log.benchmarks),
+        _workoutsKey: jsonEncode(log.workouts),
+        _readinessKey: jsonEncode(log.readiness),
+      });
       state = AsyncData(log);
       try {
         await ref.read(gripperRestProvider.notifier).notifyRestOver();
@@ -226,18 +242,23 @@ class BodyWeightsNotifier extends AsyncNotifier<List<BodyWeight>> {
     return added;
   }
 
-  /// Reads and sets the state with nothing between them, so overlapping
-  /// updates cannot drop each other.
+  // The last update, so the next one reads the weights after it is stored.
+  Future<void> _updated = Future.value();
+
+  /// Applies [change] and stores it, after the pending updates, so
+  /// overlapping updates cannot drop each other. Throws when it is not
+  /// stored, and the weights stay as they were.
   Future<void> _update(
     List<BodyWeight> Function(List<BodyWeight> weights) change,
-  ) async {
-    await future;
-    final weights = change(state.requireValue);
-    state = AsyncData(weights);
-    await (await SharedPreferences.getInstance()).setString(
-      _key,
-      jsonEncode(weights),
-    );
+  ) {
+    final update = _updated.then((_) async {
+      final weights = change(await future);
+      await storeStrings({_key: jsonEncode(weights)});
+      state = AsyncData(weights);
+    });
+    // A failed update fails its caller, not the later updates.
+    _updated = update.catchError((_) {});
+    return update;
   }
 }
 
@@ -874,7 +895,8 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
 
   /// Saves the finished workout, one record per hand with a rep held. The
   /// first target becomes the one the ideal force curve predicts at the
-  /// measured force, like OpenGrips does.
+  /// measured force, like OpenGrips does. Throws when it is not stored: the
+  /// results stay to save again.
   Future<void> save({
     required int perceivedExertion,
     required String notes,

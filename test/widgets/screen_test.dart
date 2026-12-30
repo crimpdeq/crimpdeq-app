@@ -29,6 +29,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/calibration_details.dart';
+import '../support/declining_store.dart';
 import '../support/fake_notifications.dart';
 
 /// Serves a fixed state and records the commands instead of using Bluetooth.
@@ -2557,6 +2558,55 @@ void main() {
     // Saved at the end of its last rep, in October.
     expect(find.text('Photon · #1 in Oct'), findsOne);
     expect(find.text('6:40'), findsOne);
+  });
+
+  testWidgets('says when the results are not stored, to save them again', (
+    tester,
+  ) async {
+    final store = DecliningStore.install({
+      'training.benchmarks': '[$_benchmark]',
+    })..declined.add('training.workouts');
+    await _pumpScreen(
+      tester,
+      ProgressorState(connection: _connected),
+      deviceTools: false,
+      overrides: [
+        workoutProvider.overrideWith(
+          () => _FixedWorkout(
+            WorkoutState(
+              plans: [strength],
+              phase: WorkoutPhase.done,
+              actualSeconds: const [98],
+              repForcesKg: const [12],
+              startedAt: DateTime(2026, 10, 27, 10),
+              endedAt: DateTime(2026, 10, 27, 10, 6, 40),
+            ),
+          ),
+        ),
+      ],
+    );
+    await tester.pumpAndSettle();
+    final effort = find.byType(Slider);
+    await tester.ensureVisible(effort);
+    await tester.tap(effort);
+    await tester.pumpAndSettle();
+    final save = find.widgetWithText(FilledButton, 'Save Results');
+    await tester.ensureVisible(save);
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Could not save the workout: the device did not store it.'),
+      findsOne,
+    );
+    expect(find.text('Saved to your history.'), findsNothing);
+
+    store.declined.clear();
+    // The message, over the button, leaves.
+    await tester.pumpAndSettle(const Duration(seconds: 5));
+    await tester.ensureVisible(save);
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(find.text('Saved to your history.'), findsOne);
   });
 
   testWidgets('starts a workout of both hands at their benchmarks', (

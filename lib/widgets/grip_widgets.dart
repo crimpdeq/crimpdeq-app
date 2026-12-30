@@ -123,9 +123,13 @@ class _GripsPage extends ConsumerWidget {
                   title: Text(grip.name),
                   subtitle: Text(grip.details),
                   trailing: TextButton(
-                    onPressed: () => ref
-                        .read(customTrainingProvider.notifier)
-                        .saveGrip(grip.copyWith(archived: false)),
+                    onPressed: () => tryStore(
+                      ScaffoldMessenger.of(context),
+                      () => ref
+                          .read(customTrainingProvider.notifier)
+                          .saveGrip(grip.copyWith(archived: false)),
+                      action: 'restore the grip',
+                    ),
                     child: const Text('Restore'),
                   ),
                 ),
@@ -222,6 +226,10 @@ class _GripPage extends ConsumerWidget {
                       tooltip: 'Delete max',
                       icon: const Icon(Icons.delete_outline),
                       onPressed: () async {
+                        final messenger = ScaffoldMessenger.of(context);
+                        final training = ref.read(
+                          customTrainingProvider.notifier,
+                        );
                         if (await confirm(
                           context,
                           title: 'Delete the max?',
@@ -230,9 +238,11 @@ class _GripPage extends ConsumerWidget {
                               'The next workouts take the latest one left.',
                           action: 'Delete',
                         )) {
-                          await ref
-                              .read(customTrainingProvider.notifier)
-                              .deleteMax(max);
+                          await tryStore(
+                            messenger,
+                            () => training.deleteMax(max),
+                            action: 'delete the max',
+                          );
                         }
                       },
                     ),
@@ -252,6 +262,7 @@ class _GripPage extends ConsumerWidget {
     CustomTraining training,
   ) async {
     final navigator = Navigator.of(context);
+    final messenger = ScaffoldMessenger.of(context);
     final notifier = ref.read(customTrainingProvider.notifier);
     final choice = await showDialog<_Archive>(
       context: context,
@@ -269,8 +280,12 @@ class _GripPage extends ConsumerWidget {
       ),
     );
     if (choice == null) return;
-    await notifier.archiveGrip(grip, replacement: choice.replacement);
-    if (navigator.mounted) navigator.pop();
+    final stored = await tryStore(
+      messenger,
+      () => notifier.archiveGrip(grip, replacement: choice.replacement),
+      action: 'archive the grip',
+    );
+    if (stored && navigator.mounted) navigator.pop();
   }
 }
 
@@ -416,6 +431,7 @@ class _GripEditorState extends ConsumerState<_GripEditor> {
 
   Future<void> _saveGrip() async {
     final navigator = Navigator.of(context);
+    final messenger = ScaffoldMessenger.of(context);
     final notifier = ref.read(customTrainingProvider.notifier);
     final training = await ref.read(customTrainingProvider.future);
     final grip = widget.grip;
@@ -459,8 +475,12 @@ class _GripEditorState extends ConsumerState<_GripEditor> {
       position: _position,
       archived: !asNew && (grip?.archived ?? false),
     );
-    await notifier.saveGrip(saved);
-    if (navigator.mounted) navigator.pop(saved);
+    final stored = await tryStore(
+      messenger,
+      () => notifier.saveGrip(saved),
+      action: 'save the grip',
+    );
+    if (stored && navigator.mounted) navigator.pop(saved);
   }
 
   @override
@@ -643,11 +663,16 @@ class _EnterMaxDialogState extends ConsumerState<_EnterMaxDialog> {
   }
 
   Future<void> _save(double kg) {
+    final messenger = ScaffoldMessenger.of(context);
     final training = ref.read(customTrainingProvider.notifier);
     // Closed first, so a second tap does not save it twice.
     Navigator.pop(context);
-    return training.addMax(
-      _newMax(widget.grip, widget.hand, kg, MaxSource.entered),
+    return tryStore(
+      messenger,
+      () => training.addMax(
+        _newMax(widget.grip, widget.hand, kg, MaxSource.entered),
+      ),
+      action: 'save the max of ${formatKg(kg)}',
     );
   }
 
@@ -729,11 +754,16 @@ class _MaxTestPageState extends ConsumerState<_MaxTestPage> {
   }
 
   Future<void> _use(double kg) {
+    final messenger = ScaffoldMessenger.of(context);
     final training = ref.read(customTrainingProvider.notifier);
     // Closed first, so a second tap does not save it twice.
     Navigator.pop(context);
-    return training.addMax(
-      _newMax(widget.grip, widget.hand, kg, MaxSource.measured),
+    return tryStore(
+      messenger,
+      () => training.addMax(
+        _newMax(widget.grip, widget.hand, kg, MaxSource.measured),
+      ),
+      action: 'save the max of ${formatKg(kg)}',
     );
   }
 

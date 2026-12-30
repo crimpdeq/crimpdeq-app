@@ -672,6 +672,24 @@ Future<bool> confirm(
     ) ??
     false;
 
+/// Runs [store], and says when it fails to [action], such as with a full
+/// storage. Returns whether it stored.
+Future<bool> tryStore(
+  ScaffoldMessengerState messenger,
+  Future<void> Function() store, {
+  required String action,
+}) async {
+  try {
+    await store();
+    return true;
+  } catch (e) {
+    messenger
+      ..removeCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text('Could not $action: $e.')));
+    return false;
+  }
+}
+
 /// Opens a dialog that explains a page, so the page keeps only the controls.
 class InfoButton extends StatelessWidget {
   const InfoButton({super.key, required this.title, required this.content});
