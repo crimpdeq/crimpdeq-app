@@ -746,7 +746,8 @@ class BenchmarkRecorder extends Notifier<BenchmarkRecording> {
 /// the rest.
 ///
 /// A custom workout runs its own schedule instead, with one rest after each
-/// hold, and its holds end at their target.
+/// hold, and its holds end at their target. It can run on the clock alone,
+/// without the Crimpdeq: each hold then follows its countdown.
 final workoutProvider = NotifierProvider<WorkoutNotifier, WorkoutState>(
   WorkoutNotifier.new,
 );
@@ -807,7 +808,7 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
         ),
       ),
       (_, device) {
-        if (!state.isRunning) return;
+        if (!state.isRunning || !state.measured) return;
         if (!device.isConnected) {
           // A lost connection comes back: the rests go on, and the holds wait
           // for the samples, which follow the measurement started again.
@@ -838,8 +839,10 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
   }
 
   /// Starts a custom workout.
-  Future<void> startCustom(CustomRun run) =>
-      _start(() => WorkoutState(custom: run, startedAt: DateTime.now()));
+  Future<void> startCustom(CustomRun run) => _start(
+    () => WorkoutState(custom: run, startedAt: DateTime.now()),
+    measured: run.measured,
+  );
 
   /// Starts a workout of [plans], one per hand.
   Future<void> start(
@@ -873,39 +876,47 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
     );
   }
 
-  Future<void> _start(WorkoutState Function() initial) async {
+  Future<void> _start(
+    WorkoutState Function() initial, {
+    bool measured = true,
+  }) async {
     if (state.isRunning || _starting) return;
     _starting = true;
     try {
       // Loaded before the first cue and hold, which read them.
       await ref.read(soundsMutedProvider.future);
       final thresholdKg = await ref.read(holdThresholdProvider.future);
-      await startSession(
-        ref,
-        otherRunning: () =>
-            ref.read(warmupProvider).isRunning ||
-            ref.read(benchmarkRecorderProvider).recording ||
-            ref.read(gripMaxRecorderProvider).recording ||
-            ref.read(liveRecorderProvider).recording,
-        begin: (started) {
-          _startedMeasurement = started;
-          _thresholdKg = thresholdKg;
-          // The warm-up's results and rest give way to the workout.
-          if (ref.read(warmupProvider).phase == WorkoutPhase.done) {
-            ref.read(warmupProvider.notifier).reset();
-          }
-          _trace = ForceTrace();
-          _restLoad = null;
+      bool otherRunning() =>
+          ref.read(warmupProvider).isRunning ||
+          ref.read(benchmarkRecorderProvider).recording ||
+          ref.read(gripMaxRecorderProvider).recording ||
+          ref.read(liveRecorderProvider).recording;
+      void begin(bool started) {
+        _startedMeasurement = started;
+        _thresholdKg = thresholdKg;
+        // The warm-up's results and rest give way to the workout.
+        if (ref.read(warmupProvider).phase == WorkoutPhase.done) {
+          ref.read(warmupProvider.notifier).reset();
+        }
+        _trace = ForceTrace();
+        _restLoad = null;
+        if (measured) {
           _samples = ref
               .read(progressorProvider.notifier)
               .sampleBatches
               .listen(addSamples);
-          state = initial();
-          _restedSeconds.updateAll((_, _) => 0);
-          _ticker.start();
-          _next();
-        },
-      );
+        }
+        state = initial();
+        _restedSeconds.updateAll((_, _) => 0);
+        _ticker.start();
+        _next();
+      }
+
+      if (measured) {
+        await startSession(ref, otherRunning: otherRunning, begin: begin);
+      } else if (!otherRunning()) {
+        begin(false);
+      }
     } finally {
       _starting = false;
     }
@@ -967,19 +978,38 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
   }
 
   /// Ends the current hold with the time held so far.
-  void finishRep() => _endRep(_hold?.heldSeconds ?? 0, _hold?.meanKg);
+  void finishRep() => _endRep(_heldSeconds, _hold?.meanKg);
+
+  /// The time held so far in the current hold.
+  double get _heldSeconds =>
+      state.measured ? _hold?.heldSeconds ?? 0 : state.heldSeconds;
 
   /// Skips the current hold, which counts as not held, or the current rest.
-  /// A pull that started meanwhile ends with its time held.
+  /// A pull that started meanwhile ends with its time held. On the clock, a
+  /// rest is cut to its countdown first.
   void skip() {
     switch (state.phase) {
       case WorkoutPhase.hold:
         finishRep();
       case WorkoutPhase.rest:
-        _startHold(afterRest: true);
+        if (!state.measured && _restLeft > CustomRun.countdownSeconds) {
+          _countDown();
+        } else {
+          _startHold(afterRest: true);
+        }
       case WorkoutPhase.idle || WorkoutPhase.done:
         return;
     }
+  }
+
+  /// Leaves only the countdown of the rest before a hold on the clock.
+  void _countDown() {
+    _restedSeconds.updateAll(
+      (_, _) => state.restBefore - CustomRun.countdownSeconds,
+    );
+    _ticker.start();
+    state = state.copyWith(paused: false);
+    _next();
   }
 
   /// Takes back the rep just done, such as a pull ended by accident, during
@@ -994,7 +1024,11 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
       actualSeconds: state.actualSeconds.sublist(0, done),
       repForcesKg: state.repForcesKg.sublist(0, done),
     );
-    _startHold(afterRest: false);
+    if (state.measured) {
+      _startHold(afterRest: false);
+    } else {
+      _countDown();
+    }
   }
 
   /// Pauses or resumes the rests. Holds follow the force.
@@ -1014,18 +1048,15 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
   /// Ends the workout with the reps done so far, and the current pull, to
   /// save.
   Future<void> stopKeepingReps() async {
-    final hold = _hold;
-    final pulled = hold != null && hold.heldUs > 0;
+    final heldSeconds = state.phase == WorkoutPhase.hold ? _heldSeconds : 0.0;
+    final pulled = heldSeconds > 0;
     if (!state.isRunning || (state.actualSeconds.isEmpty && !pulled)) return;
-    final actualSeconds = [
-      ...state.actualSeconds,
-      if (pulled) hold.heldSeconds,
-    ];
+    final actualSeconds = [...state.actualSeconds, if (pulled) heldSeconds];
     // Done first, so stopping the measurement does not restart it.
     state = state.copyWith(
       phase: WorkoutPhase.done,
       actualSeconds: actualSeconds,
-      repForcesKg: [...state.repForcesKg, if (pulled) hold.meanKg],
+      repForcesKg: [...state.repForcesKg, if (pulled) _hold?.meanKg],
       endedEarly: actualSeconds.length == state.totalReps
           ? null
           : WorkoutEnd.stopped,
@@ -1248,10 +1279,17 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
           ? _restedSeconds[state.plan.hand]!
           : _restedSeconds.values.reduce(min));
 
-  /// Counts each hand's rest, and the current rest down to its hold. After
-  /// the app was suspended, it is only cued where it is now.
+  /// Counts each hand's rest, and the current rest down to its hold, or a
+  /// hold on the clock up to its target. After the app was suspended, it is
+  /// only cued where it is now.
   void _tick(int seconds) {
     if (state.paused) return;
+    if (!state.measured && state.phase == WorkoutPhase.hold) {
+      final heldSeconds = min(state.heldSeconds + seconds, state.target * 1.0);
+      state = state.copyWith(heldSeconds: heldSeconds);
+      if (heldSeconds >= state.target) finishRep();
+      return;
+    }
     _restedSeconds.updateAll((_, rested) => rested + seconds);
     if (state.phase != WorkoutPhase.rest) return;
     final remaining = _restLeft;
@@ -1306,14 +1344,20 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
     final leftOn = load?.leftOn ?? false;
     final released = state.custom == null || (load?.released ?? false);
     _restLoad = null;
-    _hold = HoldTracker(
-      thresholdKg: _thresholdKg,
-      waitForRelease: !afterRest || leftOn || !released,
-    );
+    if (state.measured) {
+      _hold = HoldTracker(
+        thresholdKg: _thresholdKg,
+        waitForRelease: !afterRest || leftOn || !released,
+      );
+    } else {
+      // Its seconds count from now.
+      _ticker.start();
+    }
     state = state.copyWith(
       phase: WorkoutPhase.hold,
       paused: false,
-      holding: false,
+      // The clock starts the hold, not the pull.
+      holding: !state.measured,
       waitingForRelease: leftOn,
       heldSeconds: 0,
     );

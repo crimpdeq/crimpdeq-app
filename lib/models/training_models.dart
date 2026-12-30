@@ -733,6 +733,9 @@ sealed class WorkoutState with _$WorkoutState {
   bool get isRunning =>
       phase != WorkoutPhase.idle && phase != WorkoutPhase.done;
 
+  /// Whether the Crimpdeq times the holds, instead of the clock alone.
+  bool get measured => custom?.measured ?? true;
+
   /// Whether a rep done was held, which a saved workout needs: skipped
   /// reps alone are no workout.
   bool get anyRepHeld => actualSeconds.any((seconds) => seconds > 0);

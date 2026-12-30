@@ -63,7 +63,10 @@ class CustomWorkouts extends ConsumerWidget {
                 'Each hold starts when you pull above the hold threshold and '
                 'ends at its time, or a second after you let go. Pull close '
                 'to the target: the time counts anywhere above the threshold. '
-                'Release before each new pull.',
+                'Release before each new pull.\n\n'
+                'Without a Crimpdeq, such as on a hangboard, a workout can '
+                'run on its timer only: a countdown starts each hold, and no '
+                'force is measured.',
           ),
           child: training.templates.isEmpty
               ? const Text(
@@ -219,6 +222,10 @@ class _WorkoutPage extends ConsumerWidget {
         resolveBlock(block, training, thresholdKg: thresholdKg),
     ];
     final issue = blocks.indexWhere((block) => block.issue != null);
+    final connected = watchConnected(ref);
+    final timerRun = connected
+        ? null
+        : customRun(template, blocks, measured: false);
     final totals = customTotals(template.blocks);
     final blocked = watchStartBlocked(ref);
     final notice = issue >= 0
@@ -235,10 +242,7 @@ class _WorkoutPage extends ConsumerWidget {
         ),
       ],
       children: [
-        if (!watchConnected(ref)) ...[
-          const ConnectCard(),
-          const SizedBox(height: 12),
-        ],
+        if (!connected) ...[const ConnectCard(), const SizedBox(height: 12)],
         Card(
           child: Padding(
             padding: const EdgeInsets.all(16),
@@ -299,6 +303,31 @@ class _WorkoutPage extends ConsumerWidget {
           style: textTheme.bodySmall,
           textAlign: TextAlign.center,
         ),
+        if (!connected) ...[
+          const SizedBox(height: 16),
+          OutlinedButton.icon(
+            onPressed: timerRun == null
+                ? null
+                : () => startTimer(
+                    context,
+                    () => ref
+                        .read(workoutProvider.notifier)
+                        .startCustom(timerRun),
+                  ),
+            icon: const Icon(Icons.timer_outlined),
+            label: const Text('Run Timer Only'),
+            style: OutlinedButton.styleFrom(
+              minimumSize: const Size.fromHeight(48),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'For a hangboard or a flat battery: a countdown starts each hold, '
+            'and no force is measured.',
+            style: textTheme.bodySmall,
+            textAlign: TextAlign.center,
+          ),
+        ],
       ],
     );
   }
@@ -959,7 +988,7 @@ TimerView customTimerView(WorkoutState workout) {
     }
   }
   return (
-    position: resting ? hold.rest!.label : place,
+    position: resting ? hold.rest?.label ?? 'Get to the grip' : place,
     grip: (
       name:
           '${resting ? 'Next: ' : ''}${block.hand.label} hand · '
@@ -998,6 +1027,7 @@ class CustomResults extends StatelessWidget {
           _BlockResults(
             index: index,
             block: block,
+            measured: run.measured,
             reps: [
               for (final rep in reps)
                 if (rep.hold.block == index) rep,
@@ -1021,11 +1051,15 @@ class _BlockResults extends StatelessWidget {
   const _BlockResults({
     required this.index,
     required this.block,
+    required this.measured,
     required this.reps,
   });
 
   final int index;
   final RunBlock block;
+
+  /// Without, there are no forces to show.
+  final bool measured;
 
   /// Those done, none when the workout ended before the block.
   final List<CustomRep> reps;
@@ -1052,14 +1086,16 @@ class _BlockResults extends StatelessWidget {
           const Text('Not reached.')
         else ...[
           StatRow([
-            StatTile(
-              label: 'Force',
-              value: meanKg == null ? '—' : formatKg(meanKg),
-            ),
-            StatTile(
-              label: 'Target',
-              value: targetKg == null ? '—' : formatKg(targetKg),
-            ),
+            if (measured) ...[
+              StatTile(
+                label: 'Force',
+                value: meanKg == null ? '—' : formatKg(meanKg),
+              ),
+              StatTile(
+                label: 'Target',
+                value: targetKg == null ? '—' : formatKg(targetKg),
+              ),
+            ],
             StatTile(label: 'Under load', value: formatHeld(heldSeconds)),
             StatTile(
               label: 'Done',
@@ -1068,15 +1104,21 @@ class _BlockResults extends StatelessWidget {
           ]),
           const SizedBox(height: 8),
           Table(
-            columnWidths: const {
-              0: FlexColumnWidth(0.7),
-              1: FlexColumnWidth(0.7),
-              4: FlexColumnWidth(1.3),
+            columnWidths: {
+              0: const FlexColumnWidth(0.7),
+              1: const FlexColumnWidth(0.7),
+              (measured ? 4 : 3): const FlexColumnWidth(1.3),
             },
             children: [
               TableRow(
                 children: [
-                  for (final label in ['Set', 'Rep', 'Held', 'Force', 'Result'])
+                  for (final label in [
+                    'Set',
+                    'Rep',
+                    'Held',
+                    if (measured) 'Force',
+                    'Result',
+                  ])
                     Text(label, style: textTheme.bodySmall),
                 ],
               ),
@@ -1086,7 +1128,8 @@ class _BlockResults extends StatelessWidget {
                     Text('${hold.set}'),
                     Text('${hold.rep}'),
                     Text(formatHeld(held)),
-                    Text(forceKg == null ? '—' : formatKg(forceKg)),
+                    if (measured)
+                      Text(forceKg == null ? '—' : formatKg(forceKg)),
                     Text(RepStatus.of(held, plan.holdSeconds).label),
                   ],
                 ),
@@ -1117,7 +1160,8 @@ class _SessionStats extends StatelessWidget {
       value: formatDuration(session.loadSeconds.round()),
     ),
     StatTile(label: 'Effort', value: '${session.perceivedExertion}/10'),
-    StatTile(label: 'Workload', value: formatWorkload(session.workloadKgS)),
+    if (session.run.measured)
+      StatTile(label: 'Workload', value: formatWorkload(session.workloadKgS)),
   ]);
 }
 
@@ -1156,6 +1200,7 @@ class CustomSessionCard extends StatelessWidget {
           ),
           Text(
             'Custom'
+            '${session.run.measured ? '' : ' · timer only, not measured'}'
             '${session.endedEarly == null ? '' : ' · ended early'}',
             style: textTheme.bodySmall,
           ),

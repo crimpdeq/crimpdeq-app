@@ -27,25 +27,31 @@ const _deviceId = '00:11:22:33:44:55';
 
 /// Connected without Bluetooth; the test feeds the samples.
 class _Progressor extends ProgressorNotifier {
+  _Progressor({this.connected = true});
+
+  final bool connected;
+
   final samples = StreamController<List<WeightMeasurement>>.broadcast(
     sync: true,
   );
   int _ms = 0;
 
   @override
-  ProgressorState build() => ProgressorState(
-    connection: DeviceConnection(
-      device: BluetoothDevice.fromId(_deviceId),
-      deviceName: 'Progressor_1A2B',
-      writeCharacteristic: BluetoothCharacteristic(
-        remoteId: const DeviceIdentifier(_deviceId),
-        serviceUuid: Guid(progressorServiceUuid),
-        characteristicUuid: Guid(progressorWriteCharUuid),
-      ),
-      bluetoothReady: true,
-      status: 'Connected to Progressor',
-    ),
-  );
+  ProgressorState build() => !connected
+      ? const ProgressorState()
+      : ProgressorState(
+          connection: DeviceConnection(
+            device: BluetoothDevice.fromId(_deviceId),
+            deviceName: 'Progressor_1A2B',
+            writeCharacteristic: BluetoothCharacteristic(
+              remoteId: const DeviceIdentifier(_deviceId),
+              serviceUuid: Guid(progressorServiceUuid),
+              characteristicUuid: Guid(progressorWriteCharUuid),
+            ),
+            bluetoothReady: true,
+            status: 'Connected to Progressor',
+          ),
+        );
 
   @override
   Stream<List<WeightMeasurement>> get sampleBatches => samples.stream;
@@ -101,6 +107,7 @@ Future<(_Progressor, ProviderContainer)> _pump(
   WidgetTester tester, {
   CustomTraining stored = noCustomTraining,
   double textScale = 1,
+  bool connected = true,
 }) async {
   tester.view.physicalSize = const Size(1080, 2340);
   tester.view.devicePixelRatio = 3;
@@ -108,7 +115,7 @@ Future<(_Progressor, ProviderContainer)> _pump(
   addTearDown(tester.view.reset);
   addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
   _store = DecliningStore.install(_stored(stored));
-  final progressor = _Progressor();
+  final progressor = _Progressor(connected: connected);
   final container = ProviderContainer(
     overrides: [
       progressorProvider.overrideWith(() => progressor),
@@ -574,6 +581,44 @@ void main() {
       expect(find.text('Redo Rep 1'), findsOne);
       await _tap(tester, _button('Stop'));
       await _tap(tester, _button('Discard'));
+    });
+
+    testWidgets('runs on its timer without a device at $scale× text', (
+      tester,
+    ) async {
+      final (_, container) = await _pump(
+        tester,
+        stored: (
+          grips: training.grips,
+          maxes: const [],
+          templates: training.templates,
+          sessions: const [],
+        ),
+        textScale: scale,
+        connected: false,
+      );
+      await _openCustom(tester);
+      await _tap(tester, find.text('Edge and pockets'));
+      expect(_enabled(tester, 'Start Workout'), isFalse);
+      await _tap(tester, _button('Run Timer Only'));
+      expect(find.text('READY'), findsOne);
+      expect(find.text('Next: Left hand · 20 mm edge'), findsOne);
+      await tester.pump(const Duration(seconds: 10));
+      expect(find.text('PULL'), findsOne);
+      expect(find.text('Hold'), findsOne);
+      expect(find.text('00:07'), findsOne);
+      await tester.pump(const Duration(seconds: 7));
+      expect(find.text('REST'), findsOne);
+      await _tap(tester, _button('Stop'));
+      await _tap(tester, _button('Save Reps'));
+      expect(find.text('Force'), findsNothing);
+      container.read(workoutProvider.notifier).rateExertion(5);
+      await tester.pumpAndSettle();
+      await _tap(tester, _button('Save Results'));
+      await _tap(tester, _button('View History'));
+      expect(find.textContaining('timer only, not measured'), findsOne);
+      await _tap(tester, find.text('Edge and pockets'));
+      expect(find.text('Workload'), findsNothing);
     });
   }
 }
