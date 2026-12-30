@@ -318,6 +318,34 @@ void main() {
     expect(saved.sessions.single.endedEarly, WorkoutEnd.stopped);
   });
 
+  testWidgets('keeps the reps done when the app closes during a workout', (
+    tester,
+  ) async {
+    final container = _container();
+    addTearDown(container.dispose);
+    final workout = container.read(workoutProvider.notifier);
+    final run = runOf([_block()]);
+    await workout.startCustom(run);
+    _Device(workout).rep(28, 2);
+    expect(container.read(workoutProvider).phase, WorkoutPhase.rest);
+    await tester.pump();
+
+    final reopened = _container()..listen(workoutProvider, (_, _) {});
+    addTearDown(reopened.dispose);
+    await tester.pump();
+    final restored = reopened.read(workoutProvider);
+    expect(restored.endedEarly, WorkoutEnd.appClosed);
+    expect(jsonEncode(restored.custom), jsonEncode(run));
+    await reopened
+        .read(workoutProvider.notifier)
+        .save(perceivedExertion: 5, notes: '');
+    final saved = await reopened.read(customTrainingProvider.future);
+    expect(saved.sessions.single.heldSeconds, hasLength(1));
+    // A reason that the apps before this one read from a backup.
+    expect(saved.sessions.single.endedEarly, WorkoutEnd.stopped);
+    await workout.stop();
+  });
+
   testWidgets('goes on after a lost connection, and ends on a disconnect', (
     tester,
   ) async {

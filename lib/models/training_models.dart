@@ -643,6 +643,9 @@ enum WorkoutEnd {
 
   /// Stopped by the user, who kept the reps done.
   stopped,
+
+  /// The app closed during the workout, whose reps done it kept.
+  appClosed,
 }
 
 @freezed

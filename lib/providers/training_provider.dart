@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../analysis/force_trace.dart';
 import '../analysis/hold_tracker.dart';
 import '../analysis/opengrips_curve.dart';
+import '../analysis/second_ticker.dart';
 import '../models/backup.dart';
 import '../models/custom_models.dart';
 import '../models/progressor_models.dart';
@@ -615,7 +616,7 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
   late WorkoutFeedback _feedback;
   bool _screenKeptOn = false;
   // Counts each hand's rest through the workout.
-  Timer? _ticker;
+  late final _ticker = SecondTicker(_tick);
   // Since each hand's previous hold, or the start.
   final _restedSeconds = {for (final hand in Hand.values) hand: 0};
   StreamSubscription<List<WeightMeasurement>>? _samples;
@@ -641,11 +642,13 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
       if (_screenKeptOn) _feedback.keepScreenOn(false);
     });
     listenSelf((previous, next) {
-      final unsaved = next.phase == WorkoutPhase.done && !next.saved;
-      final wasUnsaved =
-          previous?.phase == WorkoutPhase.done && !previous!.saved;
+      final unsaved = _isUnsaved(next);
+      final wasUnsaved = previous != null && _isUnsaved(previous);
+      // Each rep, redo and change of the results, not each reading.
       if (unsaved &&
           (!wasUnsaved ||
+              previous.actualSeconds.length != next.actualSeconds.length ||
+              previous.isRunning != next.isRunning ||
               previous.notes != next.notes ||
               previous.perceivedExertion != next.perceivedExertion)) {
         unawaited(_storeUnsaved(next));
@@ -760,7 +763,7 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
               .listen(addSamples);
           state = initial();
           _restedSeconds.updateAll((_, _) => 0);
-          _startTicker();
+          _ticker.start();
           _next();
         },
       );
@@ -855,7 +858,11 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
   }
 
   /// Pauses or resumes the rests. Holds follow the force.
-  void togglePause() => state = state.copyWith(paused: !state.paused);
+  void togglePause() {
+    // Without the time paused.
+    if (state.paused) _ticker.start();
+    state = state.copyWith(paused: !state.paused);
+  }
 
   /// Abandons the workout.
   Future<void> stop() async {
@@ -878,24 +885,34 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
 
   static const _unsavedKey = 'training.unsavedWorkout';
 
-  /// Keeps finished results that are not saved yet, so they outlast the app,
-  /// which the system can close meanwhile.
-  Future<void> _storeUnsaved(WorkoutState workout) async =>
-      (await SharedPreferences.getInstance()).setString(
-        _unsavedKey,
-        jsonEncode({
-          'plans': [for (final plan in workout.plans) _planToJson(plan)],
-          'alternating': workout.alternating,
-          'custom': workout.custom,
-          'actualSeconds': workout.actualSeconds,
-          'repForcesKg': workout.repForcesKg,
-          'endedEarly': workout.endedEarly?.name,
-          'startedAt': workout.startedAt!.toIso8601String(),
-          'endedAt': workout.endedAt!.toIso8601String(),
-          'perceivedExertion': workout.perceivedExertion,
-          'notes': workout.notes,
-        }),
-      );
+  /// Whether [workout] has results to keep: finished ones, or the reps done
+  /// so far of a running one, once a rep is held.
+  static bool _isUnsaved(WorkoutState workout) =>
+      workout.phase == WorkoutPhase.done
+      ? !workout.saved
+      : workout.isRunning && workout.anyRepHeld;
+
+  /// Keeps results that are not saved yet, so they outlast the app, which the
+  /// system can close meanwhile. Those of a running workout are kept as if
+  /// the app closed now, after the last rep.
+  Future<void> _storeUnsaved(
+    WorkoutState workout,
+  ) async => (await SharedPreferences.getInstance()).setString(
+    _unsavedKey,
+    jsonEncode({
+      'plans': [for (final plan in workout.plans) _planToJson(plan)],
+      'alternating': workout.alternating,
+      'custom': workout.custom,
+      'actualSeconds': workout.actualSeconds,
+      'repForcesKg': workout.repForcesKg,
+      'endedEarly':
+          (workout.isRunning ? WorkoutEnd.appClosed : workout.endedEarly)?.name,
+      'startedAt': workout.startedAt!.toIso8601String(),
+      'endedAt': (workout.endedAt ?? DateTime.now()).toIso8601String(),
+      'perceivedExertion': workout.perceivedExertion,
+      'notes': workout.notes,
+    }),
+  );
 
   Future<void> _clearUnsaved() async =>
       (await SharedPreferences.getInstance()).remove(_unsavedKey);
@@ -1026,7 +1043,11 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
                 run: run,
                 startedAt: workout.startedAt!,
                 endedAt: date,
-                endedEarly: workout.endedEarly,
+                // Only whether it ended early shows, and a backup with a
+                // reason it does not know would be damaged for an older app.
+                endedEarly: workout.endedEarly == WorkoutEnd.appClosed
+                    ? WorkoutEnd.stopped
+                    : workout.endedEarly,
                 heldSeconds: workout.actualSeconds,
                 forcesKg: workout.repForcesKg,
                 perceivedExertion: perceivedExertion,
@@ -1081,13 +1102,6 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
   /// Returns to the setup after the results.
   void reset() => state = const WorkoutState();
 
-  /// Counts each hand's rest in whole seconds from now, so the hand that
-  /// just held rests its full seconds, the other one up to a second more.
-  void _startTicker() {
-    _ticker?.cancel();
-    _ticker = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
-  }
-
   /// The rest the current rep's hand still needs.
   int get _restLeft =>
       state.restBefore -
@@ -1096,10 +1110,11 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
           ? _restedSeconds[state.plan.hand]!
           : _restedSeconds.values.reduce(min));
 
-  /// Counts each hand's rest, and the current rest down to its hold.
-  void _tick() {
+  /// Counts each hand's rest, and the current rest down to its hold. After
+  /// the app was suspended, it is only cued where it is now.
+  void _tick(int seconds) {
     if (state.paused) return;
-    _restedSeconds.updateAll((_, seconds) => seconds + 1);
+    _restedSeconds.updateAll((_, rested) => rested + seconds);
     if (state.phase != WorkoutPhase.rest) return;
     final remaining = _restLeft;
     if (remaining <= 0) {
@@ -1175,7 +1190,9 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
       _restedSeconds.updateAll((_, _) => 0);
       _cue(WorkoutCue.go);
     }
-    _startTicker();
+    // From now, so the hand that just held rests its full seconds, the other
+    // one up to a second more.
+    _ticker.start();
     final last = state.actualSeconds.length + 1 == state.totalReps;
     state = state.copyWith(
       phase: last ? WorkoutPhase.done : WorkoutPhase.hold,
@@ -1192,8 +1209,7 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
   }
 
   void _cancel() {
-    _ticker?.cancel();
-    _ticker = null;
+    _ticker.stop();
     _hold = null;
     _samples?.cancel();
     _samples = null;
