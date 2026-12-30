@@ -2776,14 +2776,22 @@ void main() {
     expect(live.calls, isEmpty);
     expect(notice, findsOne);
 
+    // It zeroes the device first.
+    Future<void> skipZero() async {
+      await tester.runAsync(() => tester.tap(find.text('Skip')));
+      await tester.pumpAndSettle();
+    }
+
     await startNew(toExport: true);
     await _tapExport(tester, shared);
+    await skipZero();
     expect(live.calls, ['start']);
     expect(notice, findsNothing);
 
     // Exported, it starts without asking.
     await startNew();
     expect(question, findsNothing);
+    await skipZero();
     expect(live.calls, ['start', 'start']);
 
     live.set(LiveState(current: _finishedRecording));
@@ -2791,6 +2799,7 @@ void main() {
     await startNew();
     await tester.tap(find.text('Discard'));
     await tester.pumpAndSettle();
+    await skipZero();
     expect(live.calls, ['start', 'start', 'start']);
 
     live.set(const LiveState());

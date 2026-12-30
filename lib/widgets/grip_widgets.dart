@@ -10,6 +10,7 @@ import '../providers/training_provider.dart';
 import 'connection_widgets.dart';
 import 'training_charts.dart';
 import 'training_common.dart';
+import 'zero_widgets.dart';
 
 /// The user's grips, empty while they load.
 CustomTraining watchCustomTraining(WidgetRef ref) =>
@@ -748,6 +749,7 @@ class _PeakForcePageState extends ConsumerState<_PeakForcePage> {
   Hand? _hand;
 
   Future<void> _start() async {
+    if (!await zeroFirst(context) || !mounted) return;
     final recorder = ref.read(gripMaxRecorderProvider.notifier)..clear();
     setState(() => _starting = true);
     try {
@@ -875,7 +877,7 @@ class _PeakForcePageState extends ConsumerState<_PeakForcePage> {
                   const SizedBox(height: 8),
                 ],
                 Text(
-                  'Tare the Crimpdeq unloaded, start, then pull as hard as '
+                  'Start, let go until it reads zero, then pull as hard as '
                   'you can. The highest reading until you stop is the '
                   '${fixed ? 'max' : 'peak'}.',
                 ),
@@ -927,8 +929,8 @@ class _PeakForcePageState extends ConsumerState<_PeakForcePage> {
                   ),
                   const SizedBox(height: 8),
                 ],
-                TareAnd(
-                  recording.recording
+                Center(
+                  child: recording.recording
                       ? FilledButton.icon(
                           onPressed: recorder.stop,
                           icon: const Icon(Icons.stop),

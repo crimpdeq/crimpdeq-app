@@ -58,6 +58,11 @@ class _Progressor extends ProgressorNotifier {
   Future<void> stopMeasurement() async =>
       state = state.copyWith.measurement(isMeasuring: false);
 
+  int tares = 0;
+
+  @override
+  Future<void> tareScale() async => tares++;
+
   /// Samples of [kg] every 100 ms.
   void pull(double kg, double seconds) {
     for (var i = 0; i < (seconds * 10).round(); i++) {
@@ -127,6 +132,19 @@ Future<void> _tap(WidgetTester tester, Finder finder) async {
 
 Future<void> _openCustom(WidgetTester tester) =>
     _tap(tester, find.text('Custom'));
+
+/// Starts a max test, zeroed once the load of [restKg] holds still.
+Future<void> _startTest(
+  WidgetTester tester,
+  _Progressor progressor, {
+  double restKg = 0,
+}) async {
+  await _tap(tester, _button('Start Test'));
+  expect(find.text('Let go of the Crimpdeq'), findsOne);
+  progressor.pull(restKg, 1.2);
+  await tester.pumpAndSettle();
+  expect(find.text('Let go of the Crimpdeq'), findsNothing);
+}
 
 Finder _button(String label) => find.ancestor(
   of: find.text(label),
@@ -280,12 +298,11 @@ void main() {
         ..pull(kg, 0.1)
         ..pull(10, 1);
       await tester.pump();
-      expect(tester.widget<ButtonStyleButton>(_button('Tare')).enabled, false);
       await _tap(tester, _button('Stop'));
     }
 
     await _tap(tester, _button('Measure').first);
-    await _tap(tester, _button('Start Test'));
+    await _startTest(tester, progressor);
     await test(1.5);
     // The 10 kg of the pull is the peak here.
     expect(find.text('Use 10.0 kg'), findsOne);
@@ -296,7 +313,7 @@ void main() {
 
     await _tap(tester, _button('Measure').first);
     expect(find.textContaining('Use '), findsNothing);
-    await _tap(tester, _button('Start Test'));
+    await _startTest(tester, progressor);
     // The back gesture stops the test and leaves it.
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
@@ -304,7 +321,7 @@ void main() {
     expect(find.text('Max history'), findsOne);
 
     await _tap(tester, _button('Measure').first);
-    await _tap(tester, _button('Start Test'));
+    await _startTest(tester, progressor);
     await test(38);
     await _tap(tester, _button('Use 38.0 kg'));
     // The latest one counts, though lower.
@@ -312,6 +329,52 @@ void main() {
     expect(find.textContaining('Latest peak · '), findsOne);
     expect(maxes().last.source, MaxSource.measured);
     expect(maxes().last.hand, Hand.left);
+  });
+
+  testWidgets('zeroes the load at rest before a max test', (tester) async {
+    final (progressor, container) = await _pump(tester);
+    await tester.tap(find.widgetWithText(NavigationDestination, 'Measure'));
+    await tester.pumpAndSettle();
+    await _tap(tester, find.text('Peak force'));
+    BenchmarkRecording recording() => container.read(gripMaxRecorderProvider);
+    bool measuring() =>
+        container.read(progressorProvider).measurement.isMeasuring;
+
+    // The strap hangs from it.
+    await _startTest(tester, progressor, restKg: 0.4);
+    expect(progressor.tares, 1);
+    expect(recording().recording, isTrue);
+    await _tap(tester, _button('Stop'));
+
+    // Already at zero.
+    await _startTest(tester, progressor);
+    expect(progressor.tares, 1);
+    await _tap(tester, _button('Stop'));
+    expect(measuring(), isFalse);
+
+    // Not while the load moves, which the user can skip or cancel.
+    await _tap(tester, _button('Start Test'));
+    for (var i = 0; i < 20; i++) {
+      progressor.pull(i.isEven ? 3 : 5, 0.1);
+    }
+    await tester.pump();
+    expect(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text('5.0 kg'),
+      ),
+      findsOne,
+    );
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(recording().recording, isFalse);
+    expect(measuring(), isFalse);
+
+    await _tap(tester, _button('Start Test'));
+    await tester.tap(find.text('Skip'));
+    await tester.pumpAndSettle();
+    expect(recording().recording, isTrue);
+    expect(progressor.tares, 1);
   });
 
   testWidgets('measures a peak without a grip, then saves it as its max', (
@@ -326,7 +389,7 @@ void main() {
     expect(find.text('Current max'), findsNothing);
 
     Future<void> test(double kg) async {
-      await _tap(tester, _button('Start Test'));
+      await _startTest(tester, progressor);
       progressor
         ..pull(0, 1)
         ..pull(kg, 1);
