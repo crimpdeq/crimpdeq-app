@@ -35,6 +35,9 @@ class LiveRecorder extends Notifier<LiveState> {
   String? _opening;
   // A failed restart sets the measurement off again, which would restart it.
   bool _restarting = false;
+  // The attempts ignored in the recordings still being saved, by their start,
+  // which have no id to store them with yet and can be replaced meanwhile.
+  final _savingIgnored = <DateTime, Set<int>>{};
 
   @override
   LiveState build() {
@@ -178,6 +181,9 @@ class LiveRecorder extends Notifier<LiveState> {
     );
     // Before the stop, during which another recording may replace it.
     final finished = state.current!;
+    if (finished.samples.isNotEmpty) {
+      _savingIgnored[finished.startedAt] = finished.ignored;
+    }
     if (_startedMeasurement) {
       _startedMeasurement = false;
       await ref.read(progressorProvider.notifier).stopMeasurement();
@@ -191,16 +197,23 @@ class LiveRecorder extends Notifier<LiveState> {
       final id = await ref
           .read(savedRecordingsProvider.notifier)
           .save(finished);
-      final current = state.current;
+      if (id == null) return;
       // Unless another recording replaced it meanwhile.
-      if (current?.startedAt != finished.startedAt || id == null) return;
-      state = state.copyWith(current: current!.copyWith(id: id));
+      final current = state.current;
+      if (current?.startedAt == finished.startedAt) {
+        state = state.copyWith(current: current!.copyWith(id: id));
+      }
       // An attempt can be ignored while it saves.
-      if (current.ignored.isNotEmpty) await _storeIgnored(state.current!);
+      final ignored = _savingIgnored[finished.startedAt]!;
+      if (!setEquals(ignored, finished.ignored)) {
+        await _storeIgnored(id, ignored);
+      }
     } catch (e) {
       if (state.current?.startedAt == finished.startedAt) {
         state = state.copyWith(saveError: '$e');
       }
+    } finally {
+      _savingIgnored.remove(finished.startedAt);
     }
   }
 
@@ -217,16 +230,16 @@ class LiveRecorder extends Notifier<LiveState> {
       },
     );
     state = state.copyWith(current: changed);
-    await _storeIgnored(changed);
+    if (changed.id case final id?) {
+      await _storeIgnored(id, changed.ignored);
+    } else if (_savingIgnored.containsKey(changed.startedAt)) {
+      _savingIgnored[changed.startedAt] = changed.ignored;
+    }
   }
 
-  Future<void> _storeIgnored(LiveRecording recording) async {
-    final id = recording.id;
-    if (id == null) return;
+  Future<void> _storeIgnored(String id, Set<int> ignored) async {
     try {
-      await ref
-          .read(savedRecordingsProvider.notifier)
-          .setIgnored(id, recording.ignored);
+      await ref.read(savedRecordingsProvider.notifier).setIgnored(id, ignored);
     } catch (error) {
       // The recording and its samples stay as they were.
       debugPrint('Could not keep the ignored attempts: $error');

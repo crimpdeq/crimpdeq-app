@@ -1163,7 +1163,9 @@ void main() {
     ]);
     await Future<void>.delayed(Duration.zero);
     final finishing = recorder.finish();
-    // Started while the device stops: the finished recording is saved.
+    // Started while the device stops: the finished recording is saved, with
+    // the attempt ignored meanwhile.
+    unawaited(recorder.ignoreAttempt(1, ignored: true));
     final next = recorder.start();
     await finishing;
     await next;
@@ -1171,6 +1173,7 @@ void main() {
     final saved = (await container.read(savedRecordingsProvider.future)).single;
     expect(saved.seconds, closeTo(3.9, 1e-9));
     expect(saved.peak, const FlSpot(0.5, 12));
+    expect(saved.ignored, {1});
     expect(
       File('${directory.path}/${saved.id}.csv').readAsLinesSync()[36],
       '3.500000,2.0004',
@@ -1211,6 +1214,21 @@ void main() {
     expect(kept.ignored, {0});
     expect(kept.attempts, hasLength(2));
     expect(kept.samples, hasLength(40));
+
+    // Nor does the storage mix two changes at once: the last one stays.
+    await Future.wait([
+      reopened.ignoreAttempt(1, ignored: true),
+      reopened.ignoreAttempt(0, ignored: false),
+    ]);
+    Future<Set<int>> stored() async {
+      final container = _measuring(recordings: directory);
+      addTearDown(container.dispose);
+      return (await container.read(savedRecordingsProvider.future))
+          .single
+          .ignored;
+    }
+
+    expect(await stored(), {1});
 
     // An opening that ends after a start leaves the recording.
     final opening = reopened.open(listed);
