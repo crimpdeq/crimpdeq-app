@@ -123,7 +123,8 @@ void main() {
 
     // Again as a copy, with a grip of the user and a new one.
     await notifier.addShared(file, {'pocket': 'edge'});
-    final (:grips, maxes: _, :templates, sessions: _) = await now();
+    final (:grips, maxes: _, :templates, sessions: _, forceTests: _) =
+        await now();
     expect(grips, hasLength(3));
     final added = grips.last;
     expect(added.id, isNot('edge'));

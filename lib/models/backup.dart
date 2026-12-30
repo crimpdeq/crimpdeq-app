@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'custom_models.dart';
+import 'force_test.dart';
 import 'training_models.dart';
 import 'workout_file.dart';
 
@@ -32,6 +33,7 @@ String encodeBackup(Backup backup, {required DateTime exportedAt}) =>
       'gripMaxes': backup.custom.maxes,
       'customWorkouts': backup.custom.templates,
       'customSessions': backup.custom.sessions,
+      'forceTests': backup.custom.forceTests,
     });
 
 /// The backup in a backup file's [text]. Throws a [FormatException] that
@@ -138,6 +140,15 @@ Backup decodeBackup(String text) {
               CustomSession.fromJson,
               (session) => session.isValid,
             ),
+            // Not in the backups of apps up to 4.2.
+            forceTests: backup['forceTests'] == null
+                ? const []
+                : read(
+                    'forceTests',
+                    'force test',
+                    ForceTest.fromJson,
+                    (test) => test.result.isValid,
+                  ),
           ),
   );
 }

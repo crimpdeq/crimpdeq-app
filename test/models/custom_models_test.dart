@@ -90,6 +90,7 @@ void main() {
       maxes: maxes ?? training.maxes,
       templates: const [],
       sessions: const [],
+      forceTests: const [],
     ), thresholdKg: thresholdKg);
 
     expect(resolve(edgeBlock).target!.kg, closeTo(28, 1e-9));
@@ -145,6 +146,7 @@ void main() {
           maxes: const [],
           templates: const [],
           sessions: const [],
+          forceTests: const [],
         ), thresholdKg: thresholdKg);
     expect(resolve(kgRange, 2).issue, isNull);
     // The light end of the range would not count.

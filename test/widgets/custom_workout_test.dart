@@ -2,10 +2,12 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:crimpdeq/models/custom_models.dart';
+import 'package:crimpdeq/models/force_test.dart';
 import 'package:crimpdeq/models/progressor_models.dart';
 import 'package:crimpdeq/models/training_models.dart';
 import 'package:crimpdeq/protocol/progressor_protocol.dart';
 import 'package:crimpdeq/providers/custom_provider.dart';
+import 'package:crimpdeq/providers/force_test_provider.dart';
 import 'package:crimpdeq/providers/progressor_provider.dart';
 import 'package:crimpdeq/providers/recordings_provider.dart';
 import 'package:crimpdeq/providers/schedule_provider.dart';
@@ -98,6 +100,7 @@ Map<String, Object> _stored(CustomTraining training) => {
   'custom.gripMaxes': jsonEncode(training.maxes),
   'custom.workouts': jsonEncode(training.templates),
   'custom.sessions': jsonEncode(training.sessions),
+  'custom.forceTests': jsonEncode(training.forceTests),
 };
 
 /// The storage of the app opened last.
@@ -408,6 +411,78 @@ void main() {
     expect(progressor.tares, 2);
   });
 
+  testWidgets('tests endurance against the earlier results', (tester) async {
+    final (progressor, container) = await _pump(
+      tester,
+      stored: (
+        grips: training.grips,
+        maxes: training.maxes,
+        templates: const [],
+        sessions: const [],
+        forceTests: [
+          enduranceTest(20),
+          enduranceTest(15, seconds: 30, day: 2),
+          enduranceTest(18, hand: Hand.right, day: 3),
+        ],
+      ),
+    );
+    List<ForceTest> tests() =>
+        container.read(customTrainingProvider).requireValue.forceTests;
+    await tester.tap(find.widgetWithText(NavigationDestination, 'Measure'));
+    await tester.pumpAndSettle();
+    await _tap(tester, find.text('Endurance'));
+    // Only those of the same grip, hand and time.
+    await _tap(tester, find.text('Left'));
+    expect(find.text('15.0 kg over 30 s'), findsOne);
+    await _tap(tester, find.text('10 s'));
+    expect(find.text('20.0 kg over 10 s'), findsOne);
+    expect(find.text('15.0 kg over 30 s'), findsNothing);
+
+    // Let go too soon.
+    await _startTest(tester, progressor);
+    expect(find.text('Pull to start'), findsOne);
+    progressor
+      ..pull(0, 0.2)
+      ..pull(24, 5);
+    await tester.pump();
+    expect(find.text('As hard as you can'), findsOne);
+    expect(find.text('00:06'), findsOne);
+    progressor.pull(0, 1);
+    await tester.pumpAndSettle();
+    expect(
+      find.text('You let go before the end. There is no result.'),
+      findsOne,
+    );
+    expect(container.read(progressorProvider).measurement.isMeasuring, isFalse);
+
+    await _startTest(tester, progressor);
+    progressor
+      ..pull(0, 0.2)
+      ..pull(24, 10.1);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Before: 20.0 kg over 10 s'), findsOne);
+    await _tap(tester, _button('Save Result'));
+    expect(find.text('Saved: 20 mm edge, left hand.'), findsOne);
+    expect(tests(), hasLength(4));
+    expect(tests().last.hand, Hand.left);
+    expect((tests().last.result as EnduranceResult).meanKg, closeTo(24, 1e-6));
+    // On to the other hand.
+    expect(find.text('18.0 kg over 10 s'), findsOne);
+
+    // Leaving stops a test.
+    await _startTest(tester, progressor);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(container.read(forceTestProvider).recording, isFalse);
+    expect(find.text('My grips'), findsOne);
+
+    await _tap(tester, find.text('Endurance'));
+    await _tap(tester, find.text('10 s'));
+    await _tap(tester, find.byTooltip('Delete result').first);
+    await _tap(tester, find.text('Delete'));
+    expect(tests(), hasLength(3));
+  });
+
   testWidgets('measures a peak without a grip, then saves it as its max', (
     tester,
   ) async {
@@ -568,6 +643,7 @@ void main() {
           WorkoutTemplate(id: 'a', name: 'Edges', blocks: [edgeBlock]),
         ],
         sessions: const [],
+        forceTests: const [],
       ),
     );
     await _openCustom(tester);
@@ -619,6 +695,7 @@ void main() {
         ],
         templates: const [],
         sessions: const [],
+        forceTests: const [],
       ),
       textScale: 1.6,
     );
@@ -659,6 +736,7 @@ void main() {
         maxes: training.maxes,
         templates: const [],
         sessions: const [],
+        forceTests: const [],
       ),
       textScale: 1.6,
     );
@@ -724,6 +802,7 @@ void main() {
           maxes: const [],
           templates: training.templates,
           sessions: const [],
+          forceTests: const [],
         ),
         textScale: scale,
         connected: false,

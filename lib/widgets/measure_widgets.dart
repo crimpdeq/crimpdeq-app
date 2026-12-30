@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'benchmark_widgets.dart';
 import 'connection_widgets.dart';
+import 'force_test_widgets.dart';
 import 'grip_widgets.dart';
 import 'live_widgets.dart';
 import 'training_common.dart';
@@ -44,6 +45,12 @@ class MeasureTab extends ConsumerWidget {
                     '5 s benchmark',
                     'Sets your OpenGrips targets',
                     () => openBenchmark(context),
+                  ),
+                  (
+                    Icons.timer_outlined,
+                    'Endurance',
+                    'How well you hold a pull',
+                    () => openEnduranceTest(context, ref),
                   ),
                 ])
                   ListTile(

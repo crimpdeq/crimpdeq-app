@@ -1,6 +1,7 @@
 import 'dart:math';
 
 import '../analysis/force_target.dart';
+import 'force_test.dart';
 import 'training_models.dart';
 
 /// How the fingers load a grip.
@@ -662,13 +663,14 @@ class CustomSession {
   };
 }
 
-/// The grips of the user with their maxes in date order, the custom workouts,
-/// and their sessions in date order.
+/// The grips of the user with their maxes in date order, the custom workouts
+/// with their sessions in date order, and the force tests in date order.
 typedef CustomTraining = ({
   List<Grip> grips,
   List<GripMax> maxes,
   List<WorkoutTemplate> templates,
   List<CustomSession> sessions,
+  List<ForceTest> forceTests,
 });
 
 const CustomTraining noCustomTraining = (
@@ -676,6 +678,7 @@ const CustomTraining noCustomTraining = (
   maxes: [],
   templates: [],
   sessions: [],
+  forceTests: [],
 );
 
 /// Why a block keeps a custom workout from starting.

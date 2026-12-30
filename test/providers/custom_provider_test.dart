@@ -462,6 +462,7 @@ void main() {
         maxes: const [],
         templates: const [],
         sessions: const [],
+        forceTests: const [],
       ),
       measured: false,
     );
@@ -662,6 +663,7 @@ void main() {
       maxes: training.maxes,
       templates: training.templates,
       sessions: [session],
+      forceTests: [enduranceTest(20)],
     );
     final text = encodeBackup((
       benchmarks: [],
@@ -673,19 +675,23 @@ void main() {
     final read = decodeBackup(text).custom;
     expect(jsonEncode(read.templates), jsonEncode(custom.templates));
     expect(jsonEncode(read.sessions), jsonEncode(custom.sessions));
+    expect(jsonEncode(read.forceTests), jsonEncode(custom.forceTests));
 
     final container = _container();
     addTearDown(container.dispose);
     final notifier = container.read(customTrainingProvider.notifier);
     await notifier.saveGrip(edge.copyWith(name: 'My edge'));
-    expect(await notifier.merge(read), 5);
+    expect(await notifier.merge(read), 6);
     expect(await notifier.merge(read), 0);
     final stored = await container.read(customTrainingProvider.future);
     expect(stored.grips.first.name, 'My edge');
     expect(stored.sessions, hasLength(1));
 
-    // A version 1 backup has no custom training.
     final json = jsonDecode(text) as Map<String, Object?>;
+    // Nor the force tests, in one of an earlier app.
+    final before = {...json}..remove('forceTests');
+    expect(decodeBackup(jsonEncode(before)).custom.forceTests, isEmpty);
+    // A version 1 backup has no custom training.
     final old = {...json, 'version': 1}
       ..removeWhere(
         (key, _) => key.startsWith('grip') || key.startsWith('custom'),

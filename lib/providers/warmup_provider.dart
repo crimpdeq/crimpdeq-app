@@ -10,6 +10,7 @@ import '../analysis/second_ticker.dart';
 import '../analysis/warmup.dart';
 import '../models/progressor_models.dart';
 import '../models/training_models.dart';
+import 'force_test_provider.dart';
 import 'live_provider.dart';
 import 'progressor_provider.dart';
 import 'training_provider.dart';
@@ -108,7 +109,8 @@ class WarmupNotifier extends Notifier<WarmupState> {
             ref.read(workoutProvider).isRunning ||
             ref.read(benchmarkRecorderProvider).recording ||
             ref.read(gripMaxRecorderProvider).recording ||
-            ref.read(liveRecorderProvider).recording,
+            ref.read(liveRecorderProvider).recording ||
+            ref.read(forceTestProvider).recording,
         begin: (started) {
           _startedMeasurement = started;
           _thresholdKg = thresholdKg;

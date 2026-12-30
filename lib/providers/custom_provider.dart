@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/custom_models.dart';
+import '../models/force_test.dart';
 import '../models/workout_file.dart';
 import 'storage.dart';
 import 'training_provider.dart';
@@ -53,8 +54,8 @@ class WorkoutModeNotifier extends Notifier<WorkoutMode> {
   }
 }
 
-/// The grips, their maxes, and the custom workouts with their sessions,
-/// stored on this device apart from the OpenGrips training log.
+/// The grips, their maxes, the custom workouts with their sessions, and the
+/// force tests, stored on this device apart from the OpenGrips training log.
 final customTrainingProvider =
     AsyncNotifierProvider<CustomTrainingNotifier, CustomTraining>(
       CustomTrainingNotifier.new,
@@ -65,6 +66,7 @@ class CustomTrainingNotifier extends AsyncNotifier<CustomTraining> {
   static const _maxesKey = 'custom.gripMaxes';
   static const _templatesKey = 'custom.workouts';
   static const _sessionsKey = 'custom.sessions';
+  static const _forceTestsKey = 'custom.forceTests';
 
   @override
   Future<CustomTraining> build() async {
@@ -78,6 +80,7 @@ class CustomTrainingNotifier extends AsyncNotifier<CustomTraining> {
       maxes: read(_maxesKey, GripMax.fromJson),
       templates: read(_templatesKey, WorkoutTemplate.fromJson),
       sessions: read(_sessionsKey, CustomSession.fromJson),
+      forceTests: read(_forceTestsKey, ForceTest.fromJson),
     );
   }
 
@@ -216,6 +219,26 @@ class CustomTrainingNotifier extends AsyncNotifier<CustomTraining> {
     ),
   );
 
+  Future<void> addForceTest(ForceTest test) => _update(
+    (training) => _with(
+      training,
+      forceTests: inDateOrder([
+        ...training.forceTests,
+        test,
+      ], (test) => test.date),
+    ),
+  );
+
+  Future<void> deleteForceTest(ForceTest test) => _update(
+    (training) => _with(
+      training,
+      forceTests: [
+        for (final other in training.forceTests)
+          if (other.id != test.id) other,
+      ],
+    ),
+  );
+
   /// Adds the entries of [imported], such as from a backup, whose IDs are not
   /// here: the ones here keep their edits. Returns how many it added.
   Future<int> merge(CustomTraining imported) async {
@@ -257,6 +280,12 @@ class CustomTrainingNotifier extends AsyncNotifier<CustomTraining> {
           (session) => session.id,
           (session) => session.endedAt,
         ),
+        forceTests: merged(
+          training.forceTests,
+          imported.forceTests,
+          (test) => test.id,
+          (test) => test.date,
+        ),
       ),
     );
     return added;
@@ -268,11 +297,13 @@ class CustomTrainingNotifier extends AsyncNotifier<CustomTraining> {
     List<GripMax>? maxes,
     List<WorkoutTemplate>? templates,
     List<CustomSession>? sessions,
+    List<ForceTest>? forceTests,
   }) => (
     grips: grips ?? training.grips,
     maxes: maxes ?? training.maxes,
     templates: templates ?? training.templates,
     sessions: sessions ?? training.sessions,
+    forceTests: forceTests ?? training.forceTests,
   );
 
   /// [entries] with [entry] in the place of the one with its ID, or last.
@@ -309,6 +340,8 @@ class CustomTrainingNotifier extends AsyncNotifier<CustomTraining> {
           _templatesKey: jsonEncode(training.templates),
         if (!identical(training.sessions, previous.sessions))
           _sessionsKey: jsonEncode(training.sessions),
+        if (!identical(training.forceTests, previous.forceTests))
+          _forceTestsKey: jsonEncode(training.forceTests),
       });
       state = AsyncData(training);
     });
