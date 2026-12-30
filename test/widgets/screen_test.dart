@@ -2382,12 +2382,11 @@ void main() {
     );
 
     expect(find.byType(NavigationBar), findsNothing);
-    expect(find.text('HOLD'), findsOneWidget);
-    expect(find.text('Rep 2 of 5'), findsOneWidget);
-    expect(
-      find.text('Pull more than 2.0 kg to start the timer'),
-      findsOneWidget,
-    );
+    expect(find.text('READY'), findsOneWidget);
+    expect(find.text('Right hand · Rep 2 of 5'), findsOneWidget);
+    expect(find.text('Pull more than 2.0 kg to start'), findsOneWidget);
+    expect(find.text('2.0 kg: timer starts'), findsOne);
+    expect(find.text('Skip Rep'), findsOne);
     // The graph shows the force over the time since the start, and tares.
     expect(find.text('1.2 kg'), findsOneWidget);
     for (final label in ['1:00', '1:05', '1:10']) {
@@ -2429,7 +2428,7 @@ void main() {
     );
 
     // The workout goes on, with the reconnection in place of the graph.
-    expect(find.text('HOLD'), findsOneWidget);
+    expect(find.text('READY'), findsOneWidget);
     expect(find.byType(LiveForceGraph), findsNothing);
     expect(find.textContaining('holds count again once it'), findsOne);
     await tester.tap(find.widgetWithText(FilledButton, 'Scan'));
@@ -3072,6 +3071,8 @@ void main() {
         deviceTools: false,
         overrides: [workoutProvider.overrideWith(() => workout)],
       );
+      expect(find.text('Skip Rep'), findsOne);
+      expect(find.text('End Rep'), findsNothing);
       final stop = find.widgetWithText(OutlinedButton, 'Stop');
       await tester.ensureVisible(stop);
       await tester.tap(stop);
@@ -3081,6 +3082,52 @@ void main() {
       await tester.tap(find.widgetWithText(TextButton, action));
       await tester.pumpAndSettle();
       expect(workout.stops, [action == 'Save Reps' ? 'keep' : 'discard']);
+    });
+  }
+
+  for (final (repsDone, offer, action) in [
+    (0, 'Save this pull, or discard the workout.', 'Save Pull'),
+    (
+      2,
+      'Save the 2 reps done and this pull, or discard the workout.',
+      'Save Reps',
+    ),
+  ]) {
+    testWidgets('keeps the pull of a workout stopped in rep ${repsDone + 1}', (
+      tester,
+    ) async {
+      final workout = _StoppedWorkout(
+        WorkoutState(
+          plans: [strength],
+          phase: WorkoutPhase.hold,
+          actualSeconds: List.filled(repsDone, 101),
+          repForcesKg: List.filled(repsDone, 12),
+          holding: true,
+          heldSeconds: 3,
+        ),
+      );
+      await _pumpScreen(
+        tester,
+        ProgressorState(
+          connection: _connected,
+          measurement: const MeasurementState(isMeasuring: true, currentKg: 14),
+        ),
+        deviceTools: false,
+        overrides: [workoutProvider.overrideWith(() => workout)],
+      );
+      // Ending the rep keeps the pull, which skipping it would lose.
+      expect(find.text('PULL'), findsOne);
+      expect(find.text('End Rep'), findsOne);
+      expect(find.text('Skip Rep'), findsNothing);
+      expect(find.text('2.0 kg above 12.0 kg'), findsOne);
+      expect(find.textContaining('timer starts'), findsNothing);
+
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Stop'));
+      await tester.pumpAndSettle();
+      expect(find.text(offer), findsOne);
+      await tester.tap(find.text(action));
+      await tester.pumpAndSettle();
+      expect(workout.stops, ['keep']);
     });
   }
 
@@ -3104,7 +3151,7 @@ void main() {
 
     expect(find.byType(BenchmarkScreen), findsNothing);
     expect(find.byType(NavigationBar), findsNothing);
-    expect(find.text('HOLD'), findsOneWidget);
+    expect(find.text('READY'), findsOneWidget);
   });
 
   testWidgets('discards the results only after confirmation', (tester) async {
@@ -3705,7 +3752,7 @@ void main() {
     await tester.pump();
 
     expect(find.byType(NavigationBar), findsNothing);
-    expect(find.text('HOLD'), findsOne);
+    expect(find.text('PULL'), findsOne);
     expect(find.text('Before climbing · step 1 of 2'), findsOne);
     expect(find.text('Spark · Left hand'), findsOne);
     expect(find.text('00:16'), findsOne);

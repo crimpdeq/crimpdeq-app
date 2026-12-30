@@ -270,7 +270,8 @@ class _WarmupTimer extends ConsumerWidget {
     final step = warmup.current;
     final forceKg = step.forceKg;
     final holdPhase = warmup.phase == WorkoutPhase.hold;
-    final phaseColor = holdPhase ? gainColor(context) : colorScheme.primary;
+    final pulling = holdPhase && warmup.holding;
+    final phaseColor = timerColor(context, warmup.phase, pulling: pulling);
     final force = forceKg == null
         ? 'as hard as you can'
         : 'at ${formatKg(forceKg)} '
@@ -321,7 +322,7 @@ class _WarmupTimer extends ConsumerWidget {
             ? null
             : (
                 kg: forceKg,
-                thresholdKg: thresholdKg,
+                thresholdKg: holdPhase && !pulling ? thresholdKg : null,
                 section: CurveSection.of(forceKg, step.benchmarkKg),
               ),
         fill: true,
@@ -336,11 +337,9 @@ class _WarmupTimer extends ConsumerWidget {
             Row(
               children: [
                 PhasePill(
-                  label: !holdPhase
-                      ? 'Rest'
-                      : forceKg == null
+                  label: pulling && forceKg == null
                       ? 'Max pull'
-                      : 'Hold',
+                      : timerLabel(warmup.phase, pulling: pulling),
                   color: phaseColor,
                 ),
                 const SizedBox(width: 12),

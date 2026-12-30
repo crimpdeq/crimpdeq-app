@@ -248,14 +248,15 @@ void main() {
 
     // The timer takes over the home page.
     await _tap(tester, _button('Start Workout'));
-    expect(find.text('HOLD'), findsOne);
+    expect(find.text('READY'), findsOne);
     expect(find.text('Rep 1 of 2'), findsOne);
     expect(find.text('Left hand · Two-finger pocket'), findsOne);
     progressor
       ..pull(0, 0.3)
       ..pull(15, 2);
     await tester.pump();
-    expect(find.text('Hold 00:05 at 15.3 kg'), findsOne);
+    expect(find.text('PULL'), findsOne);
+    expect(find.text('On target: 15.3 kg'), findsOne);
     progressor.pull(15, 4);
     await tester.pump();
     expect(find.text('REST'), findsOne);

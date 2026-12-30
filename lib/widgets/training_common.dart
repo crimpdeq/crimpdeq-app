@@ -808,11 +808,7 @@ typedef TimerView = ({
   /// The hand and the custom grip, null for an OpenGrips workout.
   ({String name, String details})? grip,
 
-  /// Who pulls next, when the hands or grips change.
-  String? puller,
-
-  /// The instructions while holding and during a rest.
-  String holding,
+  /// The rep after a rest.
   String next,
 
   /// The rep just done, short of its target, to hold again.
@@ -1085,6 +1081,26 @@ class PhasePill extends StatelessWidget {
     );
   }
 }
+
+/// What a workout or warm-up waits for, as its [PhasePill] says: the pull, its
+/// end, or the end of the rest.
+String timerLabel(WorkoutPhase phase, {required bool pulling}) =>
+    phase != WorkoutPhase.hold
+    ? 'Rest'
+    : pulling
+    ? 'Pull'
+    : 'Ready';
+
+/// The color of a [timerLabel] and its clock.
+Color timerColor(
+  BuildContext context,
+  WorkoutPhase phase, {
+  required bool pulling,
+}) => phase != WorkoutPhase.hold
+    ? Theme.of(context).colorScheme.primary
+    : pulling
+    ? gainColor(context)
+    : Theme.of(context).colorScheme.onSurface;
 
 /// Asks before an action that cannot be undone, such as a deletion.
 Future<bool> confirm(

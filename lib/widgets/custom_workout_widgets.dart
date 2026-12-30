@@ -950,8 +950,6 @@ TimerView customTimerView(WorkoutState workout) {
           '${current.grip.name}',
       details: current.grip.details,
     ),
-    puller: '${block.hand.label} hand',
-    holding: 'Hold $time',
     next: '$place\n$time',
     redo: redo,
     targetKg: targetKg,
