@@ -11,18 +11,25 @@ import '../providers/training_provider.dart';
 import 'connection_widgets.dart';
 import 'grip_widgets.dart';
 import 'training_common.dart';
+import 'workout_file_widgets.dart';
 
 String _plural(int count, String noun) =>
     '$count $noun${count == 1 ? '' : 's'}';
 
 /// "2 × 3 reps · 7 s hold · 3 s rest · 1:00 between sets", without the rests
 /// the block does not have.
-String _formatBlock(WorkoutBlock block) => [
+String formatBlock(WorkoutBlock block) => [
   '${block.sets} × ${_plural(block.reps, 'rep')}',
   '${formatDuration(block.holdSeconds)} hold',
   if (block.reps > 1) '${formatDuration(block.repRestSeconds)} rest',
   if (block.sets > 1) '${formatDuration(block.setRestSeconds)} between sets',
 ].join(' · ');
+
+/// The target of [block] before it has a max: "70% of max".
+String formatPlannedTarget(WorkoutBlock block) => switch (block.percent) {
+  final percent? => '$percent% of max',
+  null => 'No force target',
+};
 
 String _formatTarget(int percent, double maxKg) =>
     '$percent% of ${formatKg(maxKg)} = ${formatKg(maxKg * percent / 100)}';
@@ -111,6 +118,14 @@ class CustomWorkouts extends ConsumerWidget {
             ),
           ],
         ),
+        const SizedBox(height: 8),
+        Center(
+          child: TextButton.icon(
+            onPressed: () => importWorkout(context),
+            icon: const Icon(Icons.file_open_outlined),
+            label: const Text('Import Workout'),
+          ),
+        ),
       ],
     );
   }
@@ -123,7 +138,7 @@ Future<void> _openEditor(BuildContext context, [WorkoutTemplate? template]) =>
       ),
     );
 
-enum _TemplateAction { edit, duplicate, delete }
+enum _TemplateAction { edit, duplicate, export, delete }
 
 class _TemplateTile extends ConsumerWidget {
   const _TemplateTile({required this.template, required this.last});
@@ -171,6 +186,12 @@ class _TemplateTile extends ConsumerWidget {
                 ),
                 action: 'duplicate the workout',
               );
+            case _TemplateAction.export:
+              await exportWorkout(
+                context,
+                template,
+                ref.read(customTrainingProvider).value?.grips ?? const [],
+              );
             case _TemplateAction.delete:
               if (await confirm(
                 context,
@@ -192,6 +213,7 @@ class _TemplateTile extends ConsumerWidget {
             value: _TemplateAction.duplicate,
             child: Text('Duplicate'),
           ),
+          PopupMenuItem(value: _TemplateAction.export, child: Text('Export')),
           PopupMenuItem(value: _TemplateAction.delete, child: Text('Delete')),
         ],
       ),
@@ -246,7 +268,7 @@ class _WorkoutPage extends ConsumerWidget {
         Card(
           child: Padding(
             padding: const EdgeInsets.all(16),
-            child: _Totals(totals: totals),
+            child: WorkoutTotals(totals: totals),
           ),
         ),
         for (final (index, block) in blocks.indexed) ...[
@@ -333,8 +355,8 @@ class _WorkoutPage extends ConsumerWidget {
   }
 }
 
-class _Totals extends StatelessWidget {
-  const _Totals({required this.totals});
+class WorkoutTotals extends StatelessWidget {
+  const WorkoutTotals({super.key, required this.totals});
 
   final ({int holds, int loadSeconds, int totalSeconds})? totals;
 
@@ -384,13 +406,11 @@ class _BlockPreview extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (grip != null) Text(grip.details, style: textTheme.bodySmall),
-          Text('${block.hand.label} hand · ${_formatBlock(block)}'),
+          Text('${block.hand.label} hand · ${formatBlock(block)}'),
           const SizedBox(height: 4),
           Text(
-            percent == null
-                ? 'No force target'
-                : maxKg == null
-                ? '$percent% of max'
+            percent == null || maxKg == null
+                ? formatPlannedTarget(block)
                 : _formatTarget(percent, maxKg),
             style: textTheme.titleMedium,
           ),
@@ -717,7 +737,7 @@ class _WorkoutEditorState extends ConsumerState<_WorkoutEditor> {
           Card(
             child: Padding(
               padding: const EdgeInsets.all(16),
-              child: _Totals(
+              child: WorkoutTotals(
                 totals: blocks.length == _blocks.length
                     ? customTotals(blocks)
                     : null,
@@ -1078,7 +1098,7 @@ class _BlockResults extends StatelessWidget {
           style: textTheme.titleSmall,
         ),
         Text(grip.details, style: textTheme.bodySmall),
-        Text(_formatBlock(plan), style: textTheme.bodySmall),
+        Text(formatBlock(plan), style: textTheme.bodySmall),
         if (maxKg != null)
           Text(_formatTarget(plan.percent!, maxKg), style: textTheme.bodySmall),
         const SizedBox(height: 8),

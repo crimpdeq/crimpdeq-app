@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/custom_models.dart';
+import '../models/workout_file.dart';
 import 'storage.dart';
 import 'training_provider.dart';
 
@@ -138,6 +139,44 @@ class CustomTrainingNotifier extends AsyncNotifier<CustomTraining> {
       ),
     ),
   );
+
+  /// Adds the workout of [file] as a new one. Its grips change to those of
+  /// [replacements], by their IDs in the file, and the others are added.
+  Future<void> addShared(WorkoutFile file, Map<String, String> replacements) =>
+      _update((training) {
+        final known = {for (final grip in training.grips) grip.id};
+        final ids = {...replacements};
+        final added = <Grip>[];
+        for (final grip in file.grips) {
+          if (ids.containsKey(grip.id)) continue;
+          // One added before keeps the edits it has here.
+          final id = ids[grip.id] = known.contains(grip.id) ? newId() : grip.id;
+          added.add(
+            Grip(
+              id: id,
+              name: grip.name.trim(),
+              mode: grip.mode,
+              fingers: grip.fingers,
+              position: grip.position,
+            ),
+          );
+        }
+        return _with(
+          training,
+          grips: added.isEmpty ? null : [...training.grips, ...added],
+          templates: [
+            ...training.templates,
+            WorkoutTemplate(
+              id: newId(),
+              name: file.template.name.trim(),
+              blocks: [
+                for (final block in file.template.blocks)
+                  block.withGrip(ids[block.gripId]!),
+              ],
+            ),
+          ],
+        );
+      });
 
   /// Its sessions stay, with the workout as it ran.
   Future<void> deleteTemplate(WorkoutTemplate template) => _update(
