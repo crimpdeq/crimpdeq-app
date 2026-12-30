@@ -289,7 +289,7 @@ class _AddBenchmarkState extends ConsumerState<_AddBenchmark> {
     final bestKg = recording.bestKg;
     final minBenchmarkKg = _minBenchmarkKg(watchHoldThreshold(ref));
     final pulled = bestKg != null && bestKg > minBenchmarkKg;
-    final missedRange = watchMissedRange(ref, bestKg);
+    final missedRange = recording.missedRange;
     final isConnected = watchConnected(ref);
     final windowSeconds =
         FiveSecondMax.windowUs / Duration.microsecondsPerSecond;

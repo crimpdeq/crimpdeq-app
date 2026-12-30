@@ -126,11 +126,6 @@ class CalibrationDetails {
     return min == null || max == null ? null : (min: min, max: max);
   }
 
-  /// The calibrated range when a tared reading lies outside it, see
-  /// [isOutsideRange]. Null when inside or unknown.
-  ({double min, double max})? rangeMissedBy(double readingKg) =>
-      isOutsideRange(readingKg) ?? false ? loadRangeKg : null;
-
   /// Average sensitivity over the calibrated range, in g per raw count, to
   /// compare readings in counts.
   double? get gramsPerCount {
@@ -155,6 +150,24 @@ class CalibrationDetails {
     final tolerance = max(0.1, 0.005 * (range.max - range.min));
     final absolute = readingKg + tareLoadKg;
     return absolute < range.min - tolerance || absolute > range.max + tolerance;
+  }
+}
+
+/// Checks the best reading of a pull against the calibrated range as it is
+/// measured: a later tare or disconnection changes what the device reports.
+class RangeCheck {
+  double? _checkedKg;
+
+  /// The range in kg, when the best reading is outside it.
+  ({double min, double max})? missedRange;
+
+  /// Checks [bestKg], once for each new one and once [details] can tell.
+  void add(double? bestKg, CalibrationDetails? details) {
+    if (bestKg == null || bestKg == _checkedKg) return;
+    final outside = details?.isOutsideRange(bestKg);
+    if (outside == null) return;
+    _checkedKg = bestKg;
+    missedRange = outside ? details!.loadRangeKg : null;
   }
 }
 

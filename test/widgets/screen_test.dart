@@ -94,23 +94,25 @@ class _FakeProgressor extends ProgressorNotifier {
 
 /// A finished benchmark pull, or one still recording.
 class _Recorded extends BenchmarkRecorder {
-  _Recorded(this.bestKg, {this.recording = false});
+  _Recorded(this.bestKg, {this.recording = false, this.missedRange});
 
   final double bestKg;
   final bool recording;
+  final ({double min, double max})? missedRange;
 
   @override
   BenchmarkRecording build() => (
     recording: recording,
     elapsedSeconds: 6,
     bestKg: bestKg,
+    missedRange: missedRange,
     trace: const [],
   );
 }
 
 /// A peak already pulled, which opening its page does not clear.
 class _KeptPeak extends _Recorded {
-  _KeptPeak(super.bestKg);
+  _KeptPeak(super.bestKg, {super.missedRange});
 
   @override
   void clear() {}
@@ -1251,43 +1253,43 @@ void main() {
     });
   }
 
-  for (final (kg, warns) in [(80.0, false), (90.0, true)]) {
-    testWidgets('${warns ? 'warns' : 'does not warn'} about a $kg kg pull '
-        'with a calibration up to 82.0 kg', (tester) async {
+  for (final range in [null, (min: 0.0, max: 82.0)]) {
+    testWidgets('${range == null ? 'does not warn' : 'warns'} about a pull '
+        '${range == null ? 'inside' : 'outside'} the calibrated range', (
+      tester,
+    ) async {
       final warning = find.textContaining(
         'Outside the calibrated range (0.0 to 82.0 kg)',
       );
       await _pumpScreen(
         tester,
-        ProgressorState(
-          connection: _connected,
-          calibration: CalibrationState(details: heavyCalibration()),
-        ),
+        ProgressorState(connection: _connected),
         deviceTools: false,
         overrides: [
-          benchmarkRecorderProvider.overrideWith(() => _Recorded(kg)),
-          gripMaxRecorderProvider.overrideWith(() => _KeptPeak(kg)),
+          benchmarkRecorderProvider.overrideWith(
+            () => _Recorded(90, missedRange: range),
+          ),
+          gripMaxRecorderProvider.overrideWith(
+            () => _KeptPeak(90, missedRange: range),
+          ),
           liveRecorderProvider.overrideWith(
             () => _FixedLive(
-              LiveState(
-                current: _finishedRecording,
-                missedRange: warns ? (min: 0, max: 82.0) : null,
-              ),
+              LiveState(current: _finishedRecording, missedRange: range),
             ),
           ),
         ],
       );
       await _openBenchmarks(tester);
-      expect(warning, warns ? findsOne : findsNothing);
+      expect(warning, range == null ? findsNothing : findsOne);
       await tester.pageBack();
       await tester.pumpAndSettle();
       await tester.tap(find.text('Peak force'));
       await tester.pumpAndSettle();
-      expect(warning, warns ? findsOne : findsNothing);
+      expect(warning, range == null ? findsNothing : findsOne);
       await tester.pageBack();
       await tester.pumpAndSettle();
       await _openLive(tester);
-      expect(warning, warns ? findsOne : findsNothing);
+      expect(warning, range == null ? findsNothing : findsOne);
     });
   }
 

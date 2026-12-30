@@ -950,19 +950,6 @@ class OutsideRangeWarning extends StatelessWidget {
   }
 }
 
-/// The calibrated range when [readingKg], measured since the last tare, is
-/// outside it.
-({double min, double max})? watchMissedRange(
-  WidgetRef ref,
-  double? readingKg,
-) => readingKg == null
-    ? null
-    : ref.watch(
-        progressorProvider.select(
-          (state) => state.calibration.details?.rangeMissedBy(readingKg),
-        ),
-      );
-
 /// Whether a device is connected, which measuring needs.
 bool watchConnected(WidgetRef ref) => ref.watch(
   progressorProvider.select((state) => state.connection.isConnected),

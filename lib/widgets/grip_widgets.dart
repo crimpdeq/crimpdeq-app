@@ -848,7 +848,7 @@ class _PeakForcePageState extends ConsumerState<_PeakForcePage> {
         : currentMax(training.maxes, grip.id, hand);
     final peakKg = recording.bestKg;
     final pulled = peakKg != null && peakKg > thresholdKg;
-    final missedRange = watchMissedRange(ref, peakKg);
+    final missedRange = recording.missedRange;
     final finished = !recording.recording && recording.elapsedSeconds > 0;
     // Not while it saves either, which clears the pull once stored.
     final start = isConnected && !_starting && !_saving ? _start : null;
