@@ -71,14 +71,11 @@ class _WarmupSetupState extends ConsumerState<_WarmupSetup> {
     // The workout's tool, which the training warm-up prepares for, and its
     // section, which makes it a heavy session.
     final setup = ref.watch(workoutSetupProvider);
-    final tool =
-        setup.tool ?? benchmarks.lastOrNull?.tool ?? trainingTools.first;
-    final hand = setup.hand ?? benchmarks.lastOrNull?.hand;
+    final next = NextWorkout.of(widget.log, setup);
+    // Without a benchmark, the selected tool has no next workout.
+    final tool = setup.tool ?? next?.tool ?? trainingTools.first;
     final nextSection =
-        setup.section ??
-        (hand == null
-            ? null
-            : suggestedSection(benchmarks, widget.log.workouts, tool, hand));
+        setup.section ?? (next?.tool == tool ? next?.suggested : null);
     final heavyNext = const {
       CurveSection.powerStrength,
       CurveSection.power,

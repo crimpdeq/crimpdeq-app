@@ -394,6 +394,122 @@ class WorkoutSetupNotifier extends Notifier<WorkoutSetup> {
   void updatePlan(WorkoutPlan plan) => state = state.copyWith(plan: plan);
 }
 
+/// The workout that starts next, from the choices of the user and their
+/// defaults.
+class NextWorkout {
+  NextWorkout._({
+    required this.tools,
+    required this.tool,
+    required this.hand,
+    required this.hands,
+    required this.benchmark,
+    required this.otherBenchmark,
+    required this.suggested,
+    required this.section,
+    required this.plan,
+    required this.defaults,
+  });
+
+  /// Null without a benchmark.
+  static NextWorkout? of(TrainingLog log, WorkoutSetup setup) {
+    final tools = [
+      for (final tool in trainingTools)
+        if (log.benchmarks.any((benchmark) => benchmark.tool == tool)) tool,
+    ];
+    if (tools.isEmpty) return null;
+
+    // Repeats the last workout, unless a later benchmark unlocked another.
+    // Deleting the last benchmark of the selected tool removes it.
+    final latest = log.benchmarks.last;
+    final session = workoutSessions(log.workouts).lastOrNull;
+    final repeats =
+        session != null &&
+        session.first.date.isAfter(latest.date) &&
+        tools.contains(session.first.tool);
+    final tool = tools.contains(setup.tool)
+        ? setup.tool!
+        : repeats
+        ? session.first.tool
+        : latest.tool;
+    final hand = setup.hand ?? (repeats ? session.first.hand : latest.hand);
+    final otherHand = Hand.values.firstWhere((other) => other != hand);
+    final benchmark = bestBenchmark(log.benchmarks, tool, hand);
+    final otherBenchmark = bestBenchmark(log.benchmarks, tool, otherHand);
+    final suggested = benchmark == null
+        ? null
+        : suggestedSection(log.benchmarks, log.workouts, tool, hand);
+    final section = setup.section ?? suggested ?? CurveSection.endurance;
+    // An edited plan follows the current best benchmark. A new benchmark or
+    // workout can move the default tool, hand or section away from it.
+    final edited = setup.plan;
+    final defaults = WorkoutPlan.forSection(
+      tool: tool,
+      hand: hand,
+      section: section,
+      benchmarkKg: benchmark?.forceKg ?? 0,
+    );
+    return NextWorkout._(
+      tools: tools,
+      tool: tool,
+      hand: hand,
+      hands:
+          setup.hands ??
+          (repeats && session.length > 1 && otherBenchmark != null
+              ? WorkoutHands.inTurn
+              : WorkoutHands.one),
+      benchmark: benchmark,
+      otherBenchmark: otherBenchmark,
+      suggested: suggested,
+      section: section,
+      plan:
+          edited != null &&
+              edited.tool == tool &&
+              edited.hand == hand &&
+              edited.section == section
+          ? edited.copyWith(benchmarkKg: defaults.benchmarkKg)
+          : defaults,
+      defaults: defaults,
+    );
+  }
+
+  /// Those with a benchmark of any hand.
+  final List<String> tools;
+  final String tool;
+  final Hand hand;
+  final WorkoutHands hands;
+
+  /// Null when [hand] has none on [tool], so there is nothing to start.
+  final Benchmark? benchmark;
+  final Benchmark? otherBenchmark;
+  final CurveSection? suggested;
+  final CurveSection section;
+  final WorkoutPlan plan;
+
+  /// The [plan] without the changes of the user.
+  final WorkoutPlan defaults;
+
+  Hand get otherHand => Hand.values.firstWhere((other) => other != hand);
+
+  bool get bothHands => hands != WorkoutHands.one;
+  bool get alternating => hands == WorkoutHands.alternating;
+  bool get missesOtherHand => bothHands && otherBenchmark == null;
+
+  /// Both hands train the plan, each at its own benchmark.
+  late final List<WorkoutPlan> plans = [
+    plan,
+    if (bothHands)
+      if (otherBenchmark case final benchmark?)
+        plan.copyWith(hand: otherHand, benchmarkKg: benchmark.forceKg),
+  ];
+
+  /// Both hands share the targets and the rest.
+  late final int alternateRest = alternateRestSeconds(plan);
+  bool get canAlternate => plan.restSeconds >= alternateRest;
+
+  double get lightestKg =>
+      plans.map((plan) => plan.targetForceKg).reduce((a, b) => a < b ? a : b);
+}
+
 /// Measures for a workout, warm-up or benchmark pull, which take the same
 /// samples, then calls [begin] with whether this call started the
 /// measurement, so the session stops it again. Nothing begins when the

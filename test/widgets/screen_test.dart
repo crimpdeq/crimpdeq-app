@@ -3713,6 +3713,35 @@ void main() {
     expect(container.read(workoutSetupProvider).tool, 'Spark');
   });
 
+  for (final tool in trainingTools) {
+    testWidgets('warms up for a repeated workout with $tool', (tester) async {
+      SharedPreferences.setMockInitialValues({
+        'training.benchmarks': '[$_allBenchmarks]',
+        // Later than the benchmarks.
+        'training.workouts':
+            '[{"date":"2026-12-24T18:00:00.000","tool":"$tool",'
+            '"hand":"left","section":"strength","targetForceKg":12,'
+            '"forceKg":12,"restSeconds":20,"targetSeconds":[50,36],'
+            '"actualSeconds":[50,36],"perceivedExertion":7,"notes":""}]',
+      });
+      await _pumpScreen(
+        tester,
+        ProgressorState(connection: _connected),
+        deviceTools: false,
+      );
+      await _openPage(tester, 'Warm-up');
+      await _select(tester, 'Before training');
+      expect(
+        tester
+            .widget<SegmentedButton<String?>>(
+              find.byType(SegmentedButton<String?>),
+            )
+            .selected,
+        {tool},
+      );
+    });
+  }
+
   testWidgets('makes the warm-up heavy before a heavy workout', (tester) async {
     SharedPreferences.setMockInitialValues({
       'training.benchmarks': '[$_allBenchmarks]',
