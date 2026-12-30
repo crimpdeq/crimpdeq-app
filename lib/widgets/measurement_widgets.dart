@@ -9,6 +9,7 @@ import '../providers/progressor_provider.dart';
 import '../theme.dart';
 import 'chart_widgets.dart';
 import 'data_widgets.dart';
+import 'training_common.dart';
 
 class MeasurementTab extends ConsumerWidget {
   const MeasurementTab({super.key});
@@ -236,6 +237,10 @@ class ForceSummaryCard extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 8),
+            if (measurement.stalled) ...[
+              const StalledForce(),
+              const SizedBox(height: 12),
+            ],
             // A fixed grid, so the card does not reflow as the values change
             // width while measuring.
             Row(

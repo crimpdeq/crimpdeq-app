@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../analysis/force_trace.dart';
 import '../analysis/hold_tracker.dart';
 import '../analysis/opengrips_curve.dart';
+import '../models/backup.dart';
 import '../models/custom_models.dart';
 import '../models/progressor_models.dart';
 import '../models/training_models.dart';
@@ -17,6 +18,7 @@ import 'custom_provider.dart';
 import 'live_provider.dart';
 import 'progressor_provider.dart';
 import 'schedule_provider.dart';
+import 'storage.dart';
 import 'warmup_provider.dart';
 import 'workout_feedback_provider.dart';
 
@@ -40,16 +42,50 @@ class TrainingLogNotifier extends AsyncNotifier<TrainingLog> {
   @override
   Future<TrainingLog> build() async {
     final prefs = await SharedPreferences.getInstance();
-    List<T> read<T>(String key, T Function(Map<String, Object?>) fromJson) => [
-      for (final json in jsonDecode(prefs.getString(key) ?? '[]') as List)
-        fromJson(json as Map<String, Object?>),
-    ];
+    _unreadable.clear();
+    List<T> read<T>(
+      String key,
+      T Function(Map<String, Object?>) fromJson,
+      bool Function(T entry) isValid,
+    ) {
+      final entries = <T>[];
+      for (final json in jsonDecode(prefs.getString(key) ?? '[]') as List) {
+        if (readEntry(json, fromJson, isValid) case final entry?) {
+          entries.add(entry);
+        } else {
+          (_unreadable[key] ??= []).add(json);
+        }
+      }
+      return entries;
+    }
+
     return (
-      benchmarks: read(_benchmarksKey, Benchmark.fromJson),
-      workouts: read(_workoutsKey, WorkoutRecord.fromJson),
-      readiness: read(_readinessKey, ReadinessCheck.fromJson),
+      benchmarks: read(
+        _benchmarksKey,
+        Benchmark.fromJson,
+        (benchmark) => benchmark.isValid,
+      ),
+      workouts: read(
+        _workoutsKey,
+        WorkoutRecord.fromJson,
+        (workout) => workout.isValid,
+      ),
+      readiness: read(
+        _readinessKey,
+        ReadinessCheck.fromJson,
+        (check) => check.isValid,
+      ),
     );
   }
+
+  // The stored entries left out of the log, such as from a damaged backup
+  // that an earlier app imported, by their key. They stay stored.
+  final _unreadable = <String, List<Object?>>{};
+
+  /// How many stored entries the log leaves out, since they would break a
+  /// page.
+  int get unreadable =>
+      _unreadable.values.fold(0, (count, entries) => count + entries.length);
 
   Future<void> addBenchmark(Benchmark benchmark) => _update(
     (log) => (
@@ -67,10 +103,23 @@ class TrainingLogNotifier extends AsyncNotifier<TrainingLog> {
     ),
   );
 
+  /// Adds [workouts], the hands of one workout, once, however often its
+  /// results are saved: the app can close after it stored them and before it
+  /// dropped the results left to save.
   Future<void> addWorkouts(List<WorkoutRecord> workouts) => _update(
     (log) => (
       benchmarks: log.benchmarks,
-      workouts: [...log.workouts, ...workouts],
+      workouts: [
+        for (final other in log.workouts)
+          if (!workouts.any(
+            (workout) =>
+                workout.date == other.date &&
+                workout.tool == other.tool &&
+                workout.hand == other.hand,
+          ))
+            other,
+        ...workouts,
+      ],
       readiness: log.readiness,
     ),
   );
@@ -144,19 +193,49 @@ class TrainingLogNotifier extends AsyncNotifier<TrainingLog> {
     return added;
   }
 
+  /// Takes out what [merge] added of [imported], such as when the rest of a
+  /// backup is not stored. The entries here before, and those saved since,
+  /// stay: they are other objects, even when equal.
+  Future<void> undoMerge(TrainingLog imported) {
+    final added = Set<Object>.identity()
+      ..addAll(imported.benchmarks)
+      ..addAll(imported.workouts)
+      ..addAll(imported.readiness);
+    return _update(
+      (log) => (
+        benchmarks: [
+          for (final entry in log.benchmarks)
+            if (!added.contains(entry)) entry,
+        ],
+        workouts: [
+          for (final entry in log.workouts)
+            if (!added.contains(entry)) entry,
+        ],
+        readiness: [
+          for (final entry in log.readiness)
+            if (!added.contains(entry)) entry,
+        ],
+      ),
+    );
+  }
+
   // The last update, so the next one reads the log after it is stored.
   Future<void> _updated = Future.value();
 
   /// Applies [change] to the log and stores it, after the pending updates, so
-  /// overlapping updates cannot read the same log and drop each other. The
-  /// rest notice then follows the stored log, such as a deleted workout.
+  /// overlapping updates cannot read the same log and drop each other. Throws
+  /// when it is not stored, and the log stays as it was. The rest notice then
+  /// follows the stored log, such as a deleted workout.
   Future<void> _update(TrainingLog Function(TrainingLog log) change) {
     final update = _updated.then((_) async {
       final log = change(await future);
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_benchmarksKey, jsonEncode(log.benchmarks));
-      await prefs.setString(_workoutsKey, jsonEncode(log.workouts));
-      await prefs.setString(_readinessKey, jsonEncode(log.readiness));
+      String json(String key, List<Object> entries) =>
+          jsonEncode([...entries, ...?_unreadable[key]]);
+      await storeStrings({
+        _benchmarksKey: json(_benchmarksKey, log.benchmarks),
+        _workoutsKey: json(_workoutsKey, log.workouts),
+        _readinessKey: json(_readinessKey, log.readiness),
+      });
       state = AsyncData(log);
       try {
         await ref.read(gripperRestProvider.notifier).notifyRestOver();
@@ -226,18 +305,36 @@ class BodyWeightsNotifier extends AsyncNotifier<List<BodyWeight>> {
     return added;
   }
 
-  /// Reads and sets the state with nothing between them, so overlapping
-  /// updates cannot drop each other.
+  /// Takes out what [merge] added of [imported], such as when the rest of a
+  /// backup is not stored. The weights here before, and those saved since,
+  /// stay.
+  Future<void> undoMerge(List<BodyWeight> imported) {
+    final added = Set<Object>.identity()..addAll(imported);
+    return _update(
+      (weights) => [
+        for (final weight in weights)
+          if (!added.contains(weight)) weight,
+      ],
+    );
+  }
+
+  // The last update, so the next one reads the weights after it is stored.
+  Future<void> _updated = Future.value();
+
+  /// Applies [change] and stores it, after the pending updates, so
+  /// overlapping updates cannot drop each other. Throws when it is not
+  /// stored, and the weights stay as they were.
   Future<void> _update(
     List<BodyWeight> Function(List<BodyWeight> weights) change,
-  ) async {
-    await future;
-    final weights = change(state.requireValue);
-    state = AsyncData(weights);
-    await (await SharedPreferences.getInstance()).setString(
-      _key,
-      jsonEncode(weights),
-    );
+  ) {
+    final update = _updated.then((_) async {
+      final weights = change(await future);
+      await storeStrings({_key: jsonEncode(weights)});
+      state = AsyncData(weights);
+    });
+    // A failed update fails its caller, not the later updates.
+    _updated = update.catchError((_) {});
+    return update;
   }
 }
 
@@ -332,6 +429,8 @@ class BenchmarkSelectionNotifier extends Notifier<BenchmarkSelection> {
 
 typedef BenchmarkRecording = ({
   bool recording,
+
+  /// The time held above the threshold, or since the start of a max test.
   double elapsedSeconds,
 
   /// The best 5 s, or the highest reading of a max test.
@@ -348,7 +447,8 @@ const BenchmarkRecording _noRecording = (
   trace: [],
 );
 
-/// Records a benchmark pull: the highest mean force over 5 s. It stops once
+/// Records a benchmark pull: the highest mean force over 5 s, from the start
+/// of the pull, once held for 5 s above the hold threshold. It stops once
 /// the pull ends, when the force stays at or below the hold threshold for
 /// [HoldTracker.failureUs].
 final benchmarkRecorderProvider =
@@ -448,16 +548,25 @@ class BenchmarkRecorder extends Notifier<BenchmarkRecording> {
           _samples = ref.read(progressorProvider.notifier).sampleBatches.listen(
             (samples) {
               for (final sample in samples) {
-                fiveSecondMax.add(sample);
                 pull.add(sample);
+                // Without the wait before a benchmark pull, which a mean over
+                // 5 s would take for a part of a shorter pull.
+                if (maxTest || pull.started) fiveSecondMax.add(sample);
                 highestKg = max(highestKg ?? sample.weightKg, sample.weightKg);
               }
               trace.addAll(samples);
               // Publish at the displayed resolution, a tenth of a second.
               final next = (
                 recording: true,
-                elapsedSeconds: (fiveSecondMax.elapsedUs ~/ 100000) / 10,
-                bestKg: maxTest ? highestKg : fiveSecondMax.bestKg,
+                elapsedSeconds:
+                    ((maxTest ? fiveSecondMax.elapsedUs : pull.heldUs) ~/
+                        100000) /
+                    10,
+                bestKg: maxTest
+                    ? highestKg
+                    : pull.heldUs >= FiveSecondMax.windowUs
+                    ? fiveSecondMax.bestKg
+                    : null,
                 trace: trace.points,
               );
               if (next != state) state = next;
@@ -535,7 +644,12 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
       final unsaved = next.phase == WorkoutPhase.done && !next.saved;
       final wasUnsaved =
           previous?.phase == WorkoutPhase.done && !previous!.saved;
-      if (unsaved && !wasUnsaved) unawaited(_storeUnsaved(next));
+      if (unsaved &&
+          (!wasUnsaved ||
+              previous.notes != next.notes ||
+              previous.perceivedExertion != next.perceivedExertion)) {
+        unawaited(_storeUnsaved(next));
+      }
       if (wasUnsaved && !unsaved) unawaited(_clearUnsaved());
       if (next.isRunning == _screenKeptOn) return;
       _screenKeptOn = next.isRunning;
@@ -778,6 +892,8 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
           'endedEarly': workout.endedEarly?.name,
           'startedAt': workout.startedAt!.toIso8601String(),
           'endedAt': workout.endedAt!.toIso8601String(),
+          'perceivedExertion': workout.perceivedExertion,
+          'notes': workout.notes,
         }),
       );
 
@@ -818,6 +934,9 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
       },
       startedAt: DateTime.parse(json['startedAt']! as String),
       endedAt: DateTime.parse(json['endedAt']! as String),
+      // Not kept by app 4.1.0.
+      perceivedExertion: json['perceivedExertion'] as int?,
+      notes: json['notes'] as String? ?? '',
     );
   }
 
@@ -872,9 +991,22 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
           );
   }
 
+  /// Rates the effort of the results, kept with them until saved.
+  void rateExertion(int exertion) {
+    if (state.phase != WorkoutPhase.done || state.saved) return;
+    state = state.copyWith(perceivedExertion: exertion);
+  }
+
+  /// Writes the notes of the results, kept with them until saved.
+  void writeNotes(String notes) {
+    if (state.phase != WorkoutPhase.done || state.saved) return;
+    state = state.copyWith(notes: notes);
+  }
+
   /// Saves the finished workout, one record per hand with a rep held. The
   /// first target becomes the one the ideal force curve predicts at the
-  /// measured force, like OpenGrips does.
+  /// measured force, like OpenGrips does. Throws when it is not stored: the
+  /// results stay to save again.
   Future<void> save({
     required int perceivedExertion,
     required String notes,
@@ -925,7 +1057,10 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
         ]);
       }
       // Leaving the results meanwhile starts over with another workout.
-      if (identical(state, workout)) state = state.copyWith(saved: true);
+      if (state.phase == WorkoutPhase.done &&
+          state.startedAt == workout.startedAt) {
+        state = state.copyWith(saved: true);
+      }
     } finally {
       _saving = false;
     }

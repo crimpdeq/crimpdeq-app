@@ -106,9 +106,14 @@ class _AddBodyWeightState extends ConsumerState<_AddBodyWeight> {
         );
       return;
     }
-    await ref
-        .read(bodyWeightsProvider.notifier)
-        .add(BodyWeight(day: _day, kg: kg));
+    final weights = ref.read(bodyWeightsProvider.notifier);
+    if (!await tryStore(
+      messenger,
+      () => weights.add(BodyWeight(day: _day, kg: kg)),
+      action: 'save the body weight',
+    )) {
+      return;
+    }
     _kg.clear();
     messenger
       ..removeCurrentSnackBar()
@@ -183,6 +188,8 @@ class _Entry extends ConsumerWidget {
         tooltip: 'Delete body weight',
         icon: const Icon(Icons.delete_outline),
         onPressed: () async {
+          final messenger = ScaffoldMessenger.of(context);
+          final weights = ref.read(bodyWeightsProvider.notifier);
           if (await confirm(
             context,
             title: 'Delete the body weight?',
@@ -191,7 +198,11 @@ class _Entry extends ConsumerWidget {
                 'of its days compare with the previous weight instead.',
             action: 'Delete',
           )) {
-            await ref.read(bodyWeightsProvider.notifier).delete(weight);
+            await tryStore(
+              messenger,
+              () => weights.delete(weight),
+              action: 'delete the body weight',
+            );
           }
         },
       ),

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../analysis/force_trace.dart';
@@ -40,6 +41,8 @@ class WarmupNotifier extends Notifier<WarmupState> {
   bool _starting = false;
   // A failed restart sets the measurement off again, which would restart it.
   bool _restarting = false;
+  // The results being stored: a second tap meanwhile would store them twice.
+  WarmupState? _saving;
 
   @override
   WarmupState build() {
@@ -274,9 +277,7 @@ class WarmupNotifier extends Notifier<WarmupState> {
     if (state.phase != WorkoutPhase.hold) return;
     _cue(WorkoutCue.go);
     final hold = _hold!;
-    final fullWindow =
-        hold.heldSeconds * Duration.microsecondsPerSecond >=
-        FiveSecondMax.windowUs;
+    final fullWindow = hold.heldUs >= FiveSecondMax.windowUs;
     state = state.copyWith(
       bestKg: [...state.bestKg, fullWindow ? _max?.bestKg : null],
     );
@@ -288,7 +289,7 @@ class WarmupNotifier extends Notifier<WarmupState> {
     _hold = null;
     state = state.copyWith(phase: WorkoutPhase.done);
     unawaited(_release());
-    unawaited(_saveReadiness());
+    unawaited(saveReadiness());
     if (state.kind == WarmupKind.training) _restBeforeWorkout();
   }
 
@@ -315,13 +316,18 @@ class WarmupNotifier extends Notifier<WarmupState> {
     // The measurement ended with the connection, or did not start again.
     _startedMeasurement = false;
     state = state.copyWith(phase: WorkoutPhase.done, endedEarly: reason);
-    unawaited(_saveReadiness());
+    unawaited(saveReadiness());
   }
 
-  /// Stores the readiness pulls of at least 5 s, if any.
-  Future<void> _saveReadiness() async {
-    final done = state;
-    if (done.kind != WarmupKind.readiness) return;
+  /// Stores the readiness pulls of at least 5 s, if any, also again after it
+  /// failed.
+  Future<void> saveReadiness() async {
+    if (state.kind != WarmupKind.readiness ||
+        state.saved ||
+        identical(state, _saving)) {
+      return;
+    }
+    final done = state = state.copyWith(saveFailed: false);
     final pulls = [
       for (final (index, forceKg) in done.bestKg.indexed)
         if (forceKg != null)
@@ -332,17 +338,25 @@ class WarmupNotifier extends Notifier<WarmupState> {
           ),
     ];
     if (pulls.isEmpty) return;
-    await ref
-        .read(trainingLogProvider.notifier)
-        .addReadiness(
-          ReadinessCheck(
-            date: DateTime.now(),
-            tool: readinessTool,
-            pulls: pulls,
-          ),
-        );
+    _saving = done;
+    var saved = true;
+    try {
+      await ref
+          .read(trainingLogProvider.notifier)
+          .addReadiness(
+            ReadinessCheck(
+              date: DateTime.now(),
+              tool: readinessTool,
+              pulls: pulls,
+            ),
+          );
+    } catch (error) {
+      debugPrint('Could not save the readiness check: $error');
+      saved = false;
+    }
     // Leaving the results meanwhile starts over with another warm-up.
-    if (identical(state, done)) state = state.copyWith(saved: true);
+    if (!identical(state, done)) return;
+    state = state.copyWith(saved: saved, saveFailed: !saved);
   }
 
   /// Warns at 5 s of rest left, then counts the last 2 s down.

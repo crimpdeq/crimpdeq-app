@@ -12,6 +12,7 @@ import 'package:crimpdeq/providers/live_provider.dart';
 import 'package:crimpdeq/providers/progressor_provider.dart';
 import 'package:crimpdeq/providers/recordings_provider.dart';
 import 'package:crimpdeq/providers/schedule_provider.dart';
+import 'package:crimpdeq/providers/storage.dart';
 import 'package:crimpdeq/providers/training_provider.dart';
 import 'package:crimpdeq/providers/warmup_provider.dart';
 import 'package:crimpdeq/providers/workout_feedback_provider.dart';
@@ -22,6 +23,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../support/declining_store.dart';
 import '../support/fake_notifications.dart';
 
 /// Measures without Bluetooth; the test feeds the samples to the workout.
@@ -530,6 +532,113 @@ void main() {
     expect(saved, hasLength(1));
   });
 
+  testWidgets('keeps the results to save again when the storage declines', (
+    tester,
+  ) async {
+    final store = DecliningStore.install()..declined.add('training.workouts');
+    final container = _measuring();
+    addTearDown(container.dispose);
+    final workout = container.read(workoutProvider.notifier);
+    await workout.start([plan.copyWith(reps: 2)]);
+    _holdOnceThenSkip(container);
+    await tester.pump();
+
+    await expectLater(
+      workout.save(perceivedExertion: 5, notes: ''),
+      throwsA(isA<StorageException>()),
+    );
+    await tester.pump();
+    expect(container.read(workoutProvider).saved, isFalse);
+    expect(await store.stored('training.unsavedWorkout'), isNotNull);
+    expect(container.read(trainingLogProvider).value!.workouts, isEmpty);
+
+    store.declined.clear();
+    await workout.save(perceivedExertion: 5, notes: '');
+    await tester.pump();
+    expect(container.read(workoutProvider).saved, isTrue);
+    expect(await store.stored('training.unsavedWorkout'), isNull);
+    expect(container.read(trainingLogProvider).value!.workouts, hasLength(1));
+  });
+
+  testWidgets('keeps the effort and notes when the app closes', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final container = _measuring();
+    addTearDown(container.dispose);
+    final workout = container.read(workoutProvider.notifier);
+    await workout.start([plan.copyWith(reps: 2)]);
+    _holdOnceThenSkip(container);
+    workout
+      ..rateExertion(8)
+      ..writeNotes('Felt')
+      ..writeNotes('Felt strong');
+    await tester.pump();
+
+    Future<WorkoutState> reopen() async {
+      final reopened = _measuring()..listen(workoutProvider, (_, _) {});
+      addTearDown(reopened.dispose);
+      await tester.pump();
+      return reopened.read(workoutProvider);
+    }
+
+    final restored = await reopen();
+    expect((restored.perceivedExertion, restored.notes), (8, 'Felt strong'));
+    expect(
+      restored.actualSeconds,
+      container.read(workoutProvider).actualSeconds,
+    );
+
+    // The results left by app 4.1.0 have neither.
+    final prefs = await SharedPreferences.getInstance();
+    const key = 'training.unsavedWorkout';
+    final json = jsonDecode(prefs.getString(key)!) as Map<String, Object?>
+      ..remove('perceivedExertion')
+      ..remove('notes');
+    await prefs.setString(key, jsonEncode(json));
+    final older = await reopen();
+    expect(older.phase, WorkoutPhase.done);
+    expect((older.perceivedExertion, older.notes), (null, ''));
+
+    // Notes still written while it saves do not leave it unsaved.
+    final save = workout.save(perceivedExertion: 8, notes: 'Felt strong');
+    workout.writeNotes('Felt strong!');
+    await save;
+    await tester.pump();
+    expect(container.read(workoutProvider).saved, isTrue);
+    expect(prefs.getString(key), isNull);
+  });
+
+  testWidgets('saves once when the app closes before it drops the results', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final container = _measuring();
+    addTearDown(container.dispose);
+    await container.read(workoutProvider.notifier).start([
+      plan.copyWith(reps: 2),
+      plan.copyWith(hand: Hand.left, reps: 2),
+    ]);
+    _holdOnceThenSkip(container);
+    await tester.pump();
+    final prefs = await SharedPreferences.getInstance();
+    final unsaved = prefs.getString('training.unsavedWorkout')!;
+    await container
+        .read(workoutProvider.notifier)
+        .save(perceivedExertion: 5, notes: '');
+    await tester.pump();
+    // As left by an app closed right after the log was stored.
+    await prefs.setString('training.unsavedWorkout', unsaved);
+
+    final reopened = _measuring()..listen(workoutProvider, (_, _) {});
+    addTearDown(reopened.dispose);
+    await tester.pump();
+    expect(reopened.read(workoutProvider).phase, WorkoutPhase.done);
+    await reopened
+        .read(workoutProvider.notifier)
+        .save(perceivedExertion: 6, notes: '');
+    final saved = (await reopened.read(trainingLogProvider.future)).workouts;
+    expect(saved.single.perceivedExertion, 6);
+  });
+
   testWidgets('notifies when the rest before the other gripper is over', (
     tester,
   ) async {
@@ -623,6 +732,45 @@ void main() {
     expect(recording.trace, hasLength(70));
     expect(recording.trace.last.x, closeTo(6.9, 1e-9));
     expect(recording.trace.last.y, 25);
+  });
+
+  testWidgets('makes no benchmark of a pull held for less than 5 s', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final container = _measuring();
+    addTearDown(container.dispose);
+    final device =
+        container.read(progressorProvider.notifier) as _MeasuringProgressor;
+    BenchmarkRecording recording() => container.read(benchmarkRecorderProvider);
+
+    await container.read(benchmarkRecorderProvider.notifier).start();
+    // The wait before the pull is neither its time nor a part of its mean.
+    device.samples.add(_pull(0, 6, 0));
+    await tester.pump();
+    expect(recording().recording, isTrue);
+    expect((recording().elapsedSeconds, recording().bestKg), (0, null));
+    for (final (kg, seconds, startMs) in [
+      (40.0, 1.0, 6000),
+      (0.0, 1.1, 7000),
+    ]) {
+      device.samples.add(_pull(kg, seconds, startMs));
+      await tester.pump();
+    }
+    expect(recording().recording, isFalse);
+    expect((recording().elapsedSeconds, recording().bestKg), (0.9, null));
+
+    // A full pull, whose best 5 s starts with it.
+    await container.read(benchmarkRecorderProvider.notifier).start();
+    device.samples.add([
+      ..._pull(0, 6, 0),
+      ..._pull(30, 5.1, 6000),
+      ..._pull(0, 1.1, 11100),
+    ]);
+    await tester.pump();
+    expect(recording().recording, isFalse);
+    expect(recording().elapsedSeconds, 5);
+    expect(recording().bestKg, closeTo(30, 1e-9));
   });
 
   testWidgets('stops a benchmark pull once it is released', (tester) async {
@@ -735,6 +883,28 @@ void main() {
     expect(current().peak, const FlSpot(0, 15));
   });
 
+  testWidgets('shows a peak at the very end of a live recording', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final container = _measuring();
+    addTearDown(container.dispose);
+    final device =
+        container.read(progressorProvider.notifier) as _MeasuringProgressor;
+    device.link();
+    final recorder = container.read(liveRecorderProvider.notifier);
+    await recorder.start();
+    device.samples.add([
+      ..._pull(5, 1.1, 0),
+      const WeightMeasurement(weightKg: 30, timestampUs: 1050000),
+    ]);
+    await tester.pump();
+    await recorder.finish();
+    final finished = container.read(liveRecorderProvider).current!;
+    expect(finished.peak, const FlSpot(1.05, 30));
+    expect(finished.trace.last, finished.peak);
+  });
+
   testWidgets('publishes a live recording with each point, not each batch', (
     tester,
   ) async {
@@ -824,6 +994,29 @@ void main() {
     expect(reloaded.read(liveRecorderProvider).current, isNull);
     expect(await reloaded.read(savedRecordingsProvider.future), isEmpty);
     expect(directory.listSync(), isEmpty);
+  });
+
+  test('lists the other live recordings when one is damaged', () async {
+    final directory = Directory.systemTemp.createTempSync('crimpdeq_test');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    const good =
+        '{"id":"2","startedAt":"2026-10-27T07:20:00.000","thresholdKg":2,'
+        '"seconds":107,"peak":[95,5.3]}';
+    final files = {
+      '1.json': good.substring(0, 40),
+      '2.json': good,
+      '3.json': '{"id":"3"}',
+      '4.json': '',
+    };
+    for (final MapEntry(key: name, value: json) in files.entries) {
+      File('${directory.path}/$name').writeAsStringSync(json);
+    }
+    final container = _measuring(recordings: directory);
+    addTearDown(container.dispose);
+    final saved = await container.read(savedRecordingsProvider.future);
+    expect(saved.single.id, '2');
+    expect(container.read(savedRecordingsProvider.notifier).unreadable, 3);
+    expect(directory.listSync(), hasLength(4));
   });
 
   testWidgets('measures again when the measurement stops mid-recording', (
@@ -1224,6 +1417,66 @@ void main() {
       [(DateTime(2026, 10, 20), 71.0), (DateTime(2026, 10, 26), 68.0)],
     );
   });
+  testWidgets('keeps the body weights when the storage declines', (
+    tester,
+  ) async {
+    final store = DecliningStore.install()
+      ..declined.add('training.bodyWeights');
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final notifier = container.read(bodyWeightsProvider.notifier);
+    final weight = BodyWeight(day: DateTime(2026, 10, 26), kg: 68);
+    await expectLater(notifier.add(weight), throwsA(isA<StorageException>()));
+    expect(await container.read(bodyWeightsProvider.future), isEmpty);
+
+    store.declined.clear();
+    await notifier.add(weight);
+    expect(await container.read(bodyWeightsProvider.future), hasLength(1));
+  });
+
+  testWidgets('saves a readiness check again after the storage declines', (
+    tester,
+  ) async {
+    final store = DecliningStore.install()..declined.add('training.readiness');
+    final container = _measuring();
+    addTearDown(container.dispose);
+    final warmup = container.read(warmupProvider.notifier);
+    await warmup.start(
+      WarmupKind.readiness,
+      readinessCheck([
+        for (final hand in Hand.values)
+          Benchmark(
+            date: DateTime(2026, 10, 26),
+            tool: 'Photon',
+            hand: hand,
+            forceKg: 20,
+          ),
+      ]),
+    );
+    warmup.skip();
+    warmup.addSamples([
+      ..._pull(0, 1, 0),
+      ..._pull(18, 6, 1000),
+      ..._pull(0, 1.1, 7000),
+    ]);
+    warmup.addSamples([
+      ..._pull(0, 0.5, 19500),
+      ..._pull(18, 6, 20000),
+      ..._pull(0, 1.1, 26000),
+    ]);
+    await tester.pump();
+    WarmupState state() => container.read(warmupProvider);
+    expect(state().phase, WorkoutPhase.done);
+    expect((state().saved, state().saveFailed), (false, true));
+
+    store.declined.clear();
+    // Once for a second tap.
+    await Future.wait([warmup.saveReadiness(), warmup.saveReadiness()]);
+    expect((state().saved, state().saveFailed), (true, false));
+    final log = await container.read(trainingLogProvider.future);
+    expect(log.readiness, hasLength(1));
+  });
+
   testWidgets('ends each warm-up hold at its target or release', (
     tester,
   ) async {

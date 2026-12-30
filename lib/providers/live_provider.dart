@@ -151,7 +151,7 @@ class LiveRecorder extends Notifier<LiveState> {
     if (!state.recording) return;
     _subscription?.cancel();
     _subscription = null;
-    final recording = _recording!..attempts.end();
+    final recording = _recording!..end();
     _recording = null;
     // Not recording first, so stopping the measurement does not restart it.
     state = LiveState(
@@ -199,7 +199,7 @@ class LiveRecorder extends Notifier<LiveState> {
     if (state.recording || state.starting) return;
     final recording = ForceRecording(thresholdKg: saved.thresholdKg)
       ..addAll(samples)
-      ..attempts.end();
+      ..end();
     state = LiveState(
       current: LiveRecording(
         id: saved.id,

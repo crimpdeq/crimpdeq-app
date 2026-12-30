@@ -835,7 +835,10 @@ as List<double>,
 /// @nodoc
 mixin _$MeasurementState {
 
- bool get isMeasuring; double? get currentKg; double? get minKg; double? get peakKg; double? get peakRfdKgPerS;/// Device timestamp of the latest sample.
+ bool get isMeasuring;/// The device sends no samples, though connected and measuring.
+ bool get stalled;/// Null without a current reading, such as before the first sample or
+/// once stalled.
+ double? get currentKg; double? get minKg; double? get peakKg; double? get peakRfdKgPerS;/// Device timestamp of the latest sample.
  int get elapsedUs;/// Mean of each published batch, so the chart does not alias.
  List<FlSpot> get weightHistory;/// Latest samples, newest first.
  List<WeightMeasurement> get receivedData;
@@ -850,20 +853,20 @@ $MeasurementStateCopyWith<MeasurementState> get copyWith => _$MeasurementStateCo
 @override
 bool operator ==(Object other) {
   final _this = this as MeasurementState;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is MeasurementState&&(identical(other.isMeasuring, _this.isMeasuring) || other.isMeasuring == _this.isMeasuring)&&(identical(other.currentKg, _this.currentKg) || other.currentKg == _this.currentKg)&&(identical(other.minKg, _this.minKg) || other.minKg == _this.minKg)&&(identical(other.peakKg, _this.peakKg) || other.peakKg == _this.peakKg)&&(identical(other.peakRfdKgPerS, _this.peakRfdKgPerS) || other.peakRfdKgPerS == _this.peakRfdKgPerS)&&(identical(other.elapsedUs, _this.elapsedUs) || other.elapsedUs == _this.elapsedUs)&&const DeepCollectionEquality().equals(other.weightHistory, _this.weightHistory)&&const DeepCollectionEquality().equals(other.receivedData, _this.receivedData));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is MeasurementState&&(identical(other.isMeasuring, _this.isMeasuring) || other.isMeasuring == _this.isMeasuring)&&(identical(other.stalled, _this.stalled) || other.stalled == _this.stalled)&&(identical(other.currentKg, _this.currentKg) || other.currentKg == _this.currentKg)&&(identical(other.minKg, _this.minKg) || other.minKg == _this.minKg)&&(identical(other.peakKg, _this.peakKg) || other.peakKg == _this.peakKg)&&(identical(other.peakRfdKgPerS, _this.peakRfdKgPerS) || other.peakRfdKgPerS == _this.peakRfdKgPerS)&&(identical(other.elapsedUs, _this.elapsedUs) || other.elapsedUs == _this.elapsedUs)&&const DeepCollectionEquality().equals(other.weightHistory, _this.weightHistory)&&const DeepCollectionEquality().equals(other.receivedData, _this.receivedData));
 }
 
 
 @override
 int get hashCode {
   final _this = this as MeasurementState;
-  return Object.hash(runtimeType,_this.isMeasuring,_this.currentKg,_this.minKg,_this.peakKg,_this.peakRfdKgPerS,_this.elapsedUs,const DeepCollectionEquality().hash(_this.weightHistory),const DeepCollectionEquality().hash(_this.receivedData));
+  return Object.hash(runtimeType,_this.isMeasuring,_this.stalled,_this.currentKg,_this.minKg,_this.peakKg,_this.peakRfdKgPerS,_this.elapsedUs,const DeepCollectionEquality().hash(_this.weightHistory),const DeepCollectionEquality().hash(_this.receivedData));
 }
 
 @override
 String toString() {
   final _this = this as MeasurementState;
-  return 'MeasurementState(isMeasuring: ${_this.isMeasuring}, currentKg: ${_this.currentKg}, minKg: ${_this.minKg}, peakKg: ${_this.peakKg}, peakRfdKgPerS: ${_this.peakRfdKgPerS}, elapsedUs: ${_this.elapsedUs}, weightHistory: ${_this.weightHistory}, receivedData: ${_this.receivedData})';
+  return 'MeasurementState(isMeasuring: ${_this.isMeasuring}, stalled: ${_this.stalled}, currentKg: ${_this.currentKg}, minKg: ${_this.minKg}, peakKg: ${_this.peakKg}, peakRfdKgPerS: ${_this.peakRfdKgPerS}, elapsedUs: ${_this.elapsedUs}, weightHistory: ${_this.weightHistory}, receivedData: ${_this.receivedData})';
 }
 
 
@@ -874,7 +877,7 @@ abstract mixin class $MeasurementStateCopyWith<$Res>  {
   factory $MeasurementStateCopyWith(MeasurementState value, $Res Function(MeasurementState) _then) = _$MeasurementStateCopyWithImpl;
 @useResult
 $Res call({
- bool isMeasuring, double? currentKg, double? minKg, double? peakKg, double? peakRfdKgPerS, int elapsedUs, List<FlSpot> weightHistory, List<WeightMeasurement> receivedData
+ bool isMeasuring, bool stalled, double? currentKg, double? minKg, double? peakKg, double? peakRfdKgPerS, int elapsedUs, List<FlSpot> weightHistory, List<WeightMeasurement> receivedData
 });
 
 
@@ -891,9 +894,10 @@ class _$MeasurementStateCopyWithImpl<$Res>
 
 /// Create a copy of MeasurementState
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? isMeasuring = null,Object? currentKg = freezed,Object? minKg = freezed,Object? peakKg = freezed,Object? peakRfdKgPerS = freezed,Object? elapsedUs = null,Object? weightHistory = null,Object? receivedData = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? isMeasuring = null,Object? stalled = null,Object? currentKg = freezed,Object? minKg = freezed,Object? peakKg = freezed,Object? peakRfdKgPerS = freezed,Object? elapsedUs = null,Object? weightHistory = null,Object? receivedData = null,}) {
   return _then(MeasurementState(
 isMeasuring: null == isMeasuring ? _self.isMeasuring : isMeasuring // ignore: cast_nullable_to_non_nullable
+as bool,stalled: null == stalled ? _self.stalled : stalled // ignore: cast_nullable_to_non_nullable
 as bool,currentKg: freezed == currentKg ? _self.currentKg : currentKg // ignore: cast_nullable_to_non_nullable
 as double?,minKg: freezed == minKg ? _self.minKg : minKg // ignore: cast_nullable_to_non_nullable
 as double?,peakKg: freezed == peakKg ? _self.peakKg : peakKg // ignore: cast_nullable_to_non_nullable
@@ -983,10 +987,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( bool isMeasuring,  double? currentKg,  double? minKg,  double? peakKg,  double? peakRfdKgPerS,  int elapsedUs,  List<FlSpot> weightHistory,  List<WeightMeasurement> receivedData)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( bool isMeasuring,  bool stalled,  double? currentKg,  double? minKg,  double? peakKg,  double? peakRfdKgPerS,  int elapsedUs,  List<FlSpot> weightHistory,  List<WeightMeasurement> receivedData)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _MeasurementState() when $default != null:
-return $default(_that.isMeasuring,_that.currentKg,_that.minKg,_that.peakKg,_that.peakRfdKgPerS,_that.elapsedUs,_that.weightHistory,_that.receivedData);case _:
+return $default(_that.isMeasuring,_that.stalled,_that.currentKg,_that.minKg,_that.peakKg,_that.peakRfdKgPerS,_that.elapsedUs,_that.weightHistory,_that.receivedData);case _:
   return orElse();
 
 }
@@ -1004,10 +1008,10 @@ return $default(_that.isMeasuring,_that.currentKg,_that.minKg,_that.peakKg,_that
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( bool isMeasuring,  double? currentKg,  double? minKg,  double? peakKg,  double? peakRfdKgPerS,  int elapsedUs,  List<FlSpot> weightHistory,  List<WeightMeasurement> receivedData)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( bool isMeasuring,  bool stalled,  double? currentKg,  double? minKg,  double? peakKg,  double? peakRfdKgPerS,  int elapsedUs,  List<FlSpot> weightHistory,  List<WeightMeasurement> receivedData)  $default,) {final _that = this;
 switch (_that) {
 case _MeasurementState():
-return $default(_that.isMeasuring,_that.currentKg,_that.minKg,_that.peakKg,_that.peakRfdKgPerS,_that.elapsedUs,_that.weightHistory,_that.receivedData);}
+return $default(_that.isMeasuring,_that.stalled,_that.currentKg,_that.minKg,_that.peakKg,_that.peakRfdKgPerS,_that.elapsedUs,_that.weightHistory,_that.receivedData);}
 }
 /// A variant of `when` that fallback to returning `null`
 ///
@@ -1021,10 +1025,10 @@ return $default(_that.isMeasuring,_that.currentKg,_that.minKg,_that.peakKg,_that
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( bool isMeasuring,  double? currentKg,  double? minKg,  double? peakKg,  double? peakRfdKgPerS,  int elapsedUs,  List<FlSpot> weightHistory,  List<WeightMeasurement> receivedData)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( bool isMeasuring,  bool stalled,  double? currentKg,  double? minKg,  double? peakKg,  double? peakRfdKgPerS,  int elapsedUs,  List<FlSpot> weightHistory,  List<WeightMeasurement> receivedData)?  $default,) {final _that = this;
 switch (_that) {
 case _MeasurementState() when $default != null:
-return $default(_that.isMeasuring,_that.currentKg,_that.minKg,_that.peakKg,_that.peakRfdKgPerS,_that.elapsedUs,_that.weightHistory,_that.receivedData);case _:
+return $default(_that.isMeasuring,_that.stalled,_that.currentKg,_that.minKg,_that.peakKg,_that.peakRfdKgPerS,_that.elapsedUs,_that.weightHistory,_that.receivedData);case _:
   return null;
 
 }
@@ -1036,10 +1040,14 @@ return $default(_that.isMeasuring,_that.currentKg,_that.minKg,_that.peakKg,_that
 
 
 class _MeasurementState implements MeasurementState {
-  const _MeasurementState({this.isMeasuring = false, this.currentKg, this.minKg, this.peakKg, this.peakRfdKgPerS, this.elapsedUs = 0,  List<FlSpot> weightHistory = const [],  List<WeightMeasurement> receivedData = const []}): _weightHistory = weightHistory,_receivedData = receivedData;
+  const _MeasurementState({this.isMeasuring = false, this.stalled = false, this.currentKg, this.minKg, this.peakKg, this.peakRfdKgPerS, this.elapsedUs = 0,  List<FlSpot> weightHistory = const [],  List<WeightMeasurement> receivedData = const []}): _weightHistory = weightHistory,_receivedData = receivedData;
   
 
 @override@JsonKey() final  bool isMeasuring;
+/// The device sends no samples, though connected and measuring.
+@override@JsonKey() final  bool stalled;
+/// Null without a current reading, such as before the first sample or
+/// once stalled.
 @override final  double? currentKg;
 @override final  double? minKg;
 @override final  double? peakKg;
@@ -1075,18 +1083,18 @@ _$MeasurementStateCopyWith<_MeasurementState> get copyWith => __$MeasurementStat
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _MeasurementState&&(identical(other.isMeasuring, isMeasuring) || other.isMeasuring == isMeasuring)&&(identical(other.currentKg, currentKg) || other.currentKg == currentKg)&&(identical(other.minKg, minKg) || other.minKg == minKg)&&(identical(other.peakKg, peakKg) || other.peakKg == peakKg)&&(identical(other.peakRfdKgPerS, peakRfdKgPerS) || other.peakRfdKgPerS == peakRfdKgPerS)&&(identical(other.elapsedUs, elapsedUs) || other.elapsedUs == elapsedUs)&&const DeepCollectionEquality().equals(other.weightHistory, _weightHistory)&&const DeepCollectionEquality().equals(other.receivedData, _receivedData));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _MeasurementState&&(identical(other.isMeasuring, isMeasuring) || other.isMeasuring == isMeasuring)&&(identical(other.stalled, stalled) || other.stalled == stalled)&&(identical(other.currentKg, currentKg) || other.currentKg == currentKg)&&(identical(other.minKg, minKg) || other.minKg == minKg)&&(identical(other.peakKg, peakKg) || other.peakKg == peakKg)&&(identical(other.peakRfdKgPerS, peakRfdKgPerS) || other.peakRfdKgPerS == peakRfdKgPerS)&&(identical(other.elapsedUs, elapsedUs) || other.elapsedUs == elapsedUs)&&const DeepCollectionEquality().equals(other.weightHistory, _weightHistory)&&const DeepCollectionEquality().equals(other.receivedData, _receivedData));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,isMeasuring,currentKg,minKg,peakKg,peakRfdKgPerS,elapsedUs,const DeepCollectionEquality().hash(_weightHistory),const DeepCollectionEquality().hash(_receivedData));
+    return Object.hash(runtimeType,isMeasuring,stalled,currentKg,minKg,peakKg,peakRfdKgPerS,elapsedUs,const DeepCollectionEquality().hash(_weightHistory),const DeepCollectionEquality().hash(_receivedData));
 }
 
 @override
 String toString() {
-    return 'MeasurementState(isMeasuring: $isMeasuring, currentKg: $currentKg, minKg: $minKg, peakKg: $peakKg, peakRfdKgPerS: $peakRfdKgPerS, elapsedUs: $elapsedUs, weightHistory: $weightHistory, receivedData: $receivedData)';
+    return 'MeasurementState(isMeasuring: $isMeasuring, stalled: $stalled, currentKg: $currentKg, minKg: $minKg, peakKg: $peakKg, peakRfdKgPerS: $peakRfdKgPerS, elapsedUs: $elapsedUs, weightHistory: $weightHistory, receivedData: $receivedData)';
 }
 
 
@@ -1097,7 +1105,7 @@ abstract mixin class _$MeasurementStateCopyWith<$Res> implements $MeasurementSta
   factory _$MeasurementStateCopyWith(_MeasurementState value, $Res Function(_MeasurementState) _then) = __$MeasurementStateCopyWithImpl;
 @override @useResult
 $Res call({
- bool isMeasuring, double? currentKg, double? minKg, double? peakKg, double? peakRfdKgPerS, int elapsedUs, List<FlSpot> weightHistory, List<WeightMeasurement> receivedData
+ bool isMeasuring, bool stalled, double? currentKg, double? minKg, double? peakKg, double? peakRfdKgPerS, int elapsedUs, List<FlSpot> weightHistory, List<WeightMeasurement> receivedData
 });
 
 
@@ -1114,9 +1122,10 @@ class __$MeasurementStateCopyWithImpl<$Res>
 
 /// Create a copy of MeasurementState
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? isMeasuring = null,Object? currentKg = freezed,Object? minKg = freezed,Object? peakKg = freezed,Object? peakRfdKgPerS = freezed,Object? elapsedUs = null,Object? weightHistory = null,Object? receivedData = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? isMeasuring = null,Object? stalled = null,Object? currentKg = freezed,Object? minKg = freezed,Object? peakKg = freezed,Object? peakRfdKgPerS = freezed,Object? elapsedUs = null,Object? weightHistory = null,Object? receivedData = null,}) {
   return _then(_MeasurementState(
 isMeasuring: null == isMeasuring ? _self.isMeasuring : isMeasuring // ignore: cast_nullable_to_non_nullable
+as bool,stalled: null == stalled ? _self.stalled : stalled // ignore: cast_nullable_to_non_nullable
 as bool,currentKg: freezed == currentKg ? _self.currentKg : currentKg // ignore: cast_nullable_to_non_nullable
 as double?,minKg: freezed == minKg ? _self.minKg : minKg // ignore: cast_nullable_to_non_nullable
 as double?,peakKg: freezed == peakKg ? _self.peakKg : peakKg // ignore: cast_nullable_to_non_nullable

@@ -30,4 +30,10 @@ class ForceRecording {
   }
 
   void resetPeak() => peak = null;
+
+  /// Ends the trace at the last sample, and the attempt still pulling.
+  void end() {
+    trace.end();
+    attempts.end();
+  }
 }

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/custom_models.dart';
+import 'storage.dart';
 import 'training_provider.dart';
 
 /// What the Workout page trains.
@@ -218,17 +219,19 @@ class CustomTrainingNotifier extends AsyncNotifier<CustomTraining> {
   Future<void> _updated = Future.value();
 
   /// Applies [change] and stores it, after the pending updates, so
-  /// overlapping updates cannot drop each other.
+  /// overlapping updates cannot drop each other. Throws when it is not
+  /// stored, and the training stays as it was.
   Future<void> _update(
     CustomTraining Function(CustomTraining training) change,
   ) {
     final update = _updated.then((_) async {
       final training = change(await future);
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_gripsKey, jsonEncode(training.grips));
-      await prefs.setString(_maxesKey, jsonEncode(training.maxes));
-      await prefs.setString(_templatesKey, jsonEncode(training.templates));
-      await prefs.setString(_sessionsKey, jsonEncode(training.sessions));
+      await storeStrings({
+        _gripsKey: jsonEncode(training.grips),
+        _maxesKey: jsonEncode(training.maxes),
+        _templatesKey: jsonEncode(training.templates),
+        _sessionsKey: jsonEncode(training.sessions),
+      });
       state = AsyncData(training);
     });
     // A failed update fails its caller, not the later updates.

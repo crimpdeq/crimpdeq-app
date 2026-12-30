@@ -102,6 +102,8 @@ class _AddBenchmark extends ConsumerStatefulWidget {
 class _AddBenchmarkState extends ConsumerState<_AddBenchmark> {
   final _weightKg = TextEditingController();
   final _heldSeconds = TextEditingController(text: '5');
+  // A second tap before the first save is stored would save it twice.
+  bool _saving = false;
 
   @override
   void dispose() {
@@ -110,7 +112,22 @@ class _AddBenchmarkState extends ConsumerState<_AddBenchmark> {
     super.dispose();
   }
 
-  Future<void> _save(String tool, Hand hand, double forceKg) async {
+  /// Returns whether it is stored: a pull that is not stays to save again.
+  /// Off while another save is not stored yet.
+  Future<bool> _save(String tool, Hand hand, double forceKg) async {
+    if (_saving) return false;
+    setState(() => _saving = true);
+    try {
+      return await _store(tool, hand, forceKg);
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<bool> _store(String tool, Hand hand, double forceKg) async {
+    // Read before the save: the user can leave the page meanwhile.
+    final log = ref.read(trainingLogProvider.notifier);
+    final selection = ref.read(benchmarkSelectionProvider.notifier);
     final messenger = ScaffoldMessenger.of(context);
     final pages = ref.read(trainingPageProvider.notifier);
     final benchmark = Benchmark(
@@ -119,10 +136,16 @@ class _AddBenchmarkState extends ConsumerState<_AddBenchmark> {
       hand: hand,
       forceKg: forceKg,
     );
-    await ref.read(trainingLogProvider.notifier).addBenchmark(benchmark);
+    if (!await tryStore(
+      messenger,
+      () => log.addBenchmark(benchmark),
+      action: 'save the benchmark',
+    )) {
+      return false;
+    }
     // The tool and hand follow the next suggestion together, such as the
     // other hand, so the next pull is not saved for an unintended pair.
-    ref.read(benchmarkSelectionProvider.notifier).clear();
+    selection.clear();
     // Replaces a pending error instead of waiting behind it.
     messenger
       ..removeCurrentSnackBar()
@@ -141,6 +164,7 @@ class _AddBenchmarkState extends ConsumerState<_AddBenchmark> {
           persist: false,
         ),
       );
+    return true;
   }
 
   static double? _parse(TextEditingController field) =>
@@ -171,7 +195,7 @@ class _AddBenchmarkState extends ConsumerState<_AddBenchmark> {
       );
       return;
     }
-    await _save(tool, hand, benchmarkKg);
+    if (!await _save(tool, hand, benchmarkKg) || !mounted) return;
     _weightKg.clear();
     _heldSeconds.text = '5';
   }
@@ -308,11 +332,14 @@ class _AddBenchmarkState extends ConsumerState<_AddBenchmark> {
             ),
           FilledButton.icon(
             onPressed:
-                recording.recording || !pulled || tool == null || hand == null
+                recording.recording ||
+                    !pulled ||
+                    tool == null ||
+                    hand == null ||
+                    _saving
                 ? null
                 : () async {
-                    await _save(tool, hand, bestKg);
-                    recorder.clear();
+                    if (await _save(tool, hand, bestKg)) recorder.clear();
                   },
             icon: const Icon(Icons.emoji_events_outlined),
             label: const Text('Save Benchmark'),
@@ -362,7 +389,7 @@ class _AddBenchmarkState extends ConsumerState<_AddBenchmark> {
               listenable: _weightKg,
               builder: (context, _) => OutlinedButton(
                 onPressed: switch ((tool, hand, _weightEnteredKg)) {
-                  (final tool?, final hand?, final weightKg?) =>
+                  (final tool?, final hand?, final weightKg?) when !_saving =>
                     () => _saveHold(tool, hand, weightKg, minBenchmarkKg),
                   _ => null,
                 },
@@ -445,6 +472,8 @@ class _ToolBenchmarks extends ConsumerWidget {
                   bodyKg: bodyWeightOn(bodyWeights, benchmark.date),
                   comparison: _compare(benchmark, benchmarks),
                   onDelete: () async {
+                    final messenger = ScaffoldMessenger.of(context);
+                    final log = ref.read(trainingLogProvider.notifier);
                     if (await confirm(
                       context,
                       title: 'Delete the benchmark?',
@@ -454,9 +483,11 @@ class _ToolBenchmarks extends ConsumerWidget {
                           'tool and hand lock without a benchmark.',
                       action: 'Delete',
                     )) {
-                      await ref
-                          .read(trainingLogProvider.notifier)
-                          .deleteBenchmark(benchmark);
+                      await tryStore(
+                        messenger,
+                        () => log.deleteBenchmark(benchmark),
+                        action: 'delete the benchmark',
+                      );
                     }
                   },
                 ),

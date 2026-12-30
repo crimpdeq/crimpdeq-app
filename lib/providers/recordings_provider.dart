@@ -28,14 +28,27 @@ class SavedRecordingsNotifier extends AsyncNotifier<List<SavedRecording>> {
   @override
   Future<List<SavedRecording>> build() async {
     final directory = await ref.watch(recordingsDirectoryProvider.future);
+    _unreadable = 0;
     if (directory == null) return const [];
-    final saved = [
-      await for (final file in directory.list())
-        if (file is File && file.path.endsWith('.json'))
-          _fromJson(jsonDecode(await file.readAsString()) as Map),
-    ]..sort((a, b) => b.startedAt.compareTo(a.startedAt));
-    return saved;
+    final saved = <SavedRecording>[];
+    await for (final file in directory.list()) {
+      if (file is! File || !file.path.endsWith('.json')) continue;
+      try {
+        saved.add(_fromJson(jsonDecode(await file.readAsString()) as Map));
+        // A missing or mistyped value throws an error, not only exceptions.
+      } catch (error) {
+        debugPrint('Could not read the recording ${file.path}: $error');
+        _unreadable++;
+      }
+    }
+    return saved..sort((a, b) => b.startedAt.compareTo(a.startedAt));
   }
+
+  int _unreadable = 0;
+
+  /// How many recordings the list leaves out, since their file is damaged.
+  /// They stay on the device.
+  int get unreadable => _unreadable;
 
   /// Keeps [recording], finished, and returns its id, or null on the web.
   Future<String?> save(LiveRecording recording) async {

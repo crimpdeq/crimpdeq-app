@@ -366,6 +366,39 @@ void main() {
       expect(tracker.heldSeconds, closeTo(3.9, 1e-9));
     });
 
+    test('leaves out the time without samples', () {
+      final tracker = HoldTracker(thresholdKg: 2);
+      // Lost packets: 10 s without samples, pulling before and after.
+      _samples(_repeat(10, 1)).forEach(tracker.add);
+      _samples(_repeat(10, 1), startMs: 11000).forEach(tracker.add);
+      expect(tracker.heldSeconds, closeTo(1.8, 1e-9));
+      expect(tracker.meanKg, closeTo(10, 1e-9));
+
+      // Neither held nor released: the release takes a second of samples.
+      _samples(_repeat(0, 1), startMs: 20000).forEach(tracker.add);
+      expect(tracker.failed, isFalse);
+      _samples(_repeat(0, 0.2), startMs: 21000).forEach(tracker.add);
+      expect(tracker.failed, isTrue);
+      expect(tracker.heldSeconds, closeTo(1.8, 1e-9));
+    });
+
+    test('counts every sample of slow and late packets', () {
+      final tracker = HoldTracker(thresholdKg: 2);
+      // The slowest rate, 20 SPS, with single samples lost.
+      for (var ms = 0; ms <= 5000; ms += ms % 200 == 0 ? 50 : 150) {
+        tracker.add(WeightMeasurement(weightKg: 10, timestampUs: ms * 1000));
+      }
+      expect(tracker.heldSeconds, closeTo(5, 1e-9));
+    });
+
+    test('goes on after the timeline restarts, such as after a tare', () {
+      final tracker = HoldTracker(thresholdKg: 2);
+      // Close to the end of the 32-bit microseconds, then from 0 again.
+      _samples(_repeat(10, 1), startMs: 4294966).forEach(tracker.add);
+      _samples(_repeat(10, 1), startMs: 0).forEach(tracker.add);
+      expect(tracker.heldSeconds, closeTo(1.8, 1e-9));
+    });
+
     test('waits for a load left on to drop first', () {
       final tracker = HoldTracker(thresholdKg: 2, waitForRelease: true);
       _samples(_repeat(5, 2)).forEach(tracker.add);
@@ -438,6 +471,35 @@ void main() {
       expect(window[1].x, greaterThan(fromX));
     });
 
+    test('ends a recording at its last sample', () {
+      final trace = ForceTrace.recording()
+        ..addAll([
+          for (final (ms, kg) in [
+            (0, 5.0),
+            (100, 6.0),
+            // Under 0.1 s since the last point.
+            (120, 30.0),
+            (140, 4.0),
+            (160, 9.0),
+          ])
+            WeightMeasurement(weightKg: kg, timestampUs: ms * 1000),
+        ]);
+      expect(trace.points.last, const FlSpot(0.1, 6));
+      trace.end();
+      const ended = [
+        FlSpot(0, 5),
+        FlSpot(0.1, 6),
+        FlSpot(0.12, 30),
+        FlSpot(0.14, 4),
+        FlSpot(0.16, 9),
+      ];
+      expect(trace.points, ended);
+      // Once, and nothing without samples.
+      trace.end();
+      expect(trace.points, ended);
+      expect((ForceTrace.recording()..end()).points, isEmpty);
+    });
+
     test('continues after the timeline restarts', () {
       final trace = ForceTrace();
       _samples(_repeat(10, 2)).forEach((sample) => trace.addAll([sample]));
@@ -489,6 +551,16 @@ void main() {
       _samples([..._repeat(10, 3), ..._repeat(20, 6), ..._repeat(5, 3)])
           .forEach(max.add);
       expect(max.bestKg, closeTo(20, 1e-9));
+    });
+
+    test('never spans a time without samples', () {
+      final max = FiveSecondMax();
+      _samples(_repeat(30, 3)).forEach(max.add);
+      _samples(_repeat(30, 3), startMs: 8000).forEach(max.add);
+      expect(max.bestKg, isNull);
+      expect(max.elapsedUs, 2900000 + 2900000);
+      _samples(_repeat(20, 2.1), startMs: 11000).forEach(max.add);
+      expect(max.bestKg, closeTo((30 * 30 + 20 * 21) / 51, 1e-9));
     });
 
     test('continues the elapsed time after the timeline restarts', () {

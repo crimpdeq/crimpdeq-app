@@ -530,9 +530,15 @@ class CustomSession {
   /// Whether the results fit the workout, such as in a backup.
   bool get isValid =>
       run.blocks.isNotEmpty &&
-      run.blocks.every((block) => block.block.isValid) &&
+      run.blocks.every(
+        (block) => block.block.isValid && (block.maxKg ?? 0).isFinite,
+      ) &&
       heldSeconds.length == forcesKg.length &&
-      heldSeconds.length <= run.schedule.length;
+      heldSeconds.length <= run.schedule.length &&
+      heldSeconds.every((seconds) => seconds >= 0 && seconds.isFinite) &&
+      forcesKg.every((kg) => (kg ?? 0).isFinite) &&
+      perceivedExertion >= 1 &&
+      perceivedExertion <= 10;
 
   Map<String, Object?> toJson() => {
     'run': run,

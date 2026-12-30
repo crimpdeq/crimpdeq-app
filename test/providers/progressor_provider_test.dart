@@ -274,6 +274,77 @@ void main() {
     await dispose(tester, container);
   });
 
+  testWidgets('sends no status read once a measurement starts meanwhile', (
+    tester,
+  ) async {
+    ble.unanswered.addAll([
+      ControlOpCode.getSampleRate,
+      ControlOpCode.getBatteryStatus,
+      ControlOpCode.sampleBattery,
+    ]);
+    final container = await connect(tester);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(ble.writeCount(ControlOpCode.sampleBattery), 1);
+    unawaited(container.read(progressorProvider.notifier).startMeasurement());
+    await tester.pump();
+
+    // The voltage, 3900 mV, once it already measures.
+    ble.notify([0, 4, 0x3c, 0x0f, 0, 0]);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(
+      container.read(progressorProvider).deviceInfo.batteryMillivolts,
+      3900,
+    );
+    expect(ble.writeCount(ControlOpCode.getBatteryStatus), 0);
+    await dispose(tester, container);
+  });
+
+  testWidgets('marks a silent measurement as stalled until samples return', (
+    tester,
+  ) async {
+    final container = await connect(tester);
+    final notifier = container.read(progressorProvider.notifier);
+    await tester.pump(const Duration(seconds: 1));
+    MeasurementState measurement() =>
+        container.read(progressorProvider).measurement;
+
+    unawaited(notifier.startMeasurement());
+    await tester.pump();
+    // Slow packets are no stall.
+    for (var i = 0; i < 3; i++) {
+      ble.notify(_weights([(12, i * 1500)]));
+      await tester.pump(const Duration(milliseconds: 1500));
+      expect(measurement().stalled, isFalse);
+    }
+    await tester.pump(const Duration(seconds: 1));
+    expect((measurement().isMeasuring, measurement().stalled), (true, true));
+    expect(measurement().currentKg, isNull);
+    expect(measurement().peakKg, 12);
+    expect(container.read(progressorProvider).performance.currentHz, 0);
+    // A reset does not bring the samples back.
+    notifier.resetMeasurement();
+    expect(measurement().stalled, isTrue);
+
+    ble.notify(_weights([(15, 9000)]));
+    await tester.pump();
+    expect((measurement().stalled, measurement().currentKg), (false, 15));
+
+    // Started again by the user, still silent, then stopped.
+    await tester.pump(const Duration(seconds: 3));
+    expect(measurement().stalled, isTrue);
+    unawaited(notifier.startMeasurement());
+    await tester.pump();
+    expect(measurement().stalled, isFalse);
+    await tester.pump(const Duration(seconds: 3));
+    expect(measurement().stalled, isTrue);
+    unawaited(notifier.stopMeasurement());
+    await tester.pump();
+    expect((measurement().isMeasuring, measurement().stalled), (false, false));
+    await tester.pump(const Duration(seconds: 3));
+    expect(measurement().stalled, isFalse);
+    await dispose(tester, container);
+  });
+
   // The second previous measurement passed half the u32 range, where the jump
   // back after the start looks like a wrap.
   for (final staleMs in [5000, 2400000]) {

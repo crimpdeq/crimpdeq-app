@@ -4,12 +4,17 @@ import 'package:crimpdeq/analysis/opengrips_curve.dart';
 import 'package:crimpdeq/models/backup.dart';
 import 'package:crimpdeq/models/custom_models.dart';
 import 'package:crimpdeq/models/training_models.dart';
+import 'package:crimpdeq/providers/backup_provider.dart';
+import 'package:crimpdeq/providers/custom_provider.dart';
 import 'package:crimpdeq/providers/schedule_provider.dart';
+import 'package:crimpdeq/providers/storage.dart';
 import 'package:crimpdeq/providers/training_provider.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../support/custom_training.dart';
+import '../support/declining_store.dart';
 import '../support/fake_notifications.dart';
 
 Benchmark _benchmark(int day, double forceKg) => Benchmark(
@@ -97,6 +102,242 @@ void main() {
       ),
     );
   });
+
+  group('refuses a backup whose', () {
+    const huge = '1e999';
+    for (final (name, key, change) in <(String, String, Map<String, Object?>)>[
+      ('benchmark is 0 kg', 'benchmarks', {'forceKg': 0}),
+      ('benchmark is not finite', 'benchmarks', {'forceKg': huge}),
+      ('benchmark has an unknown tool', 'benchmarks', {'tool': 'Anvil'}),
+      ('workout has no reps', 'workouts', {'actualSeconds': <Object>[]}),
+      (
+        'workout has more reps than targets',
+        'workouts',
+        {
+          'targetSeconds': [20],
+        },
+      ),
+      (
+        'workout has fractional targets',
+        'workouts',
+        {
+          'targetSeconds': [20.5, 18],
+        },
+      ),
+      (
+        'workout misses the force of a rep',
+        'workouts',
+        {
+          'repForcesKg': [24.1],
+        },
+      ),
+      (
+        'workout has a hold that is not finite',
+        'workouts',
+        {
+          'actualSeconds': [huge, 0],
+        },
+      ),
+      (
+        'workout has a negative hold',
+        'workouts',
+        {
+          'actualSeconds': [-1, 0],
+        },
+      ),
+      (
+        'workout has an effort off the scale',
+        'workouts',
+        {'perceivedExertion': 11},
+      ),
+      ('readiness check has no pulls', 'readiness', {'pulls': <Object>[]}),
+      (
+        'readiness check compares with 0 kg',
+        'readiness',
+        {
+          'pulls': [
+            {'hand': 'left', 'forceKg': 28, 'benchmarkKg': 0},
+          ],
+        },
+      ),
+      ('body weight is 0 kg', 'bodyWeights', {'kg': 0}),
+      ('body weight has no day', 'bodyWeights', {'day': null}),
+    ]) {
+      test(name, () {
+        final json = jsonDecode(
+          encodeBackup(backup, exportedAt: DateTime(2026)),
+        ) as Map<String, Object?>;
+        final entries = json[key]! as List;
+        (entries.last as Map).addAll(change);
+        final label = {
+          'benchmarks': 'benchmark',
+          'workouts': 'workout',
+          'readiness': 'readiness check',
+          'bodyWeights': 'body weight',
+        }[key];
+        expect(
+          // A number too large for a double is infinite once read.
+          () => decodeBackup(jsonEncode(json).replaceAll('"$huge"', huge)),
+          throwsA(
+            isA<FormatException>().having(
+              (e) => e.message,
+              'message',
+              'The backup is damaged: $label ${entries.length} of '
+                  '${entries.length} has missing or wrong values. Nothing was '
+                  'imported.',
+            ),
+          ),
+        );
+      });
+    }
+  });
+
+  test('refuses a backup without one of its lists', () {
+    final json = jsonDecode(
+      encodeBackup(backup, exportedAt: DateTime(2026)),
+    ) as Map<String, Object?>..remove('readiness');
+    expect(
+      () => decodeBackup(jsonEncode(json)),
+      throwsA(
+        isA<FormatException>().having(
+          (e) => e.message,
+          'message',
+          'The backup is damaged: its readiness check list is missing.',
+        ),
+      ),
+    );
+  });
+
+  test('reads a workout of app 4.0.0, without the force of each rep', () {
+    final json = jsonDecode(
+      encodeBackup(backup, exportedAt: DateTime(2026)),
+    ) as Map<String, Object?>..['version'] = 1;
+    ((json['workouts']! as List).single as Map)
+      ..remove('repForcesKg')
+      ..remove('durationSeconds');
+    expect(decodeBackup(jsonEncode(json)).workouts, hasLength(1));
+  });
+
+  test('imports all of a backup or none', () async {
+    final before = {
+      'training.benchmarks': jsonEncode([_benchmark(5, 29)]),
+      'training.bodyWeights': jsonEncode([_weight(3, 71)]),
+    };
+    final store = DecliningStore.install(before)
+      ..declined.add('custom.sessions');
+    final container = ProviderContainer(
+      overrides: [
+        trainingNotificationsProvider.overrideWithValue(FakeNotifications()),
+      ],
+    );
+    addTearDown(container.dispose);
+    final Backup imported = (
+      benchmarks: backup.benchmarks,
+      workouts: backup.workouts,
+      readiness: backup.readiness,
+      bodyWeights: backup.bodyWeights,
+      custom: training,
+    );
+
+    await expectLater(
+      container.read(importBackupProvider)(imported),
+      throwsA(isA<StorageException>()),
+    );
+    for (final MapEntry(:key, :value) in before.entries) {
+      expect(await store.stored(key), value);
+    }
+    final log = await container.read(trainingLogProvider.future);
+    expect(log.benchmarks, hasLength(1));
+    expect(log.workouts, isEmpty);
+    expect(log.readiness, isEmpty);
+    expect(await container.read(bodyWeightsProvider.future), hasLength(1));
+    expect(
+      (await container.read(customTrainingProvider.future)).grips,
+      isEmpty,
+    );
+
+    store.declined.clear();
+    expect(await container.read(importBackupProvider)(imported), 10);
+  });
+
+  test('keeps what is saved while an import fails', () async {
+    DecliningStore.install({
+      'training.benchmarks': jsonEncode([_benchmark(5, 29)]),
+    }).declined.add('custom.sessions');
+    final container = ProviderContainer(
+      overrides: [
+        trainingNotificationsProvider.overrideWithValue(FakeNotifications()),
+      ],
+    );
+    addTearDown(container.dispose);
+    final log = container.read(trainingLogProvider.notifier);
+    final weights = container.read(bodyWeightsProvider.notifier);
+    await container.read(trainingLogProvider.future);
+    await container.read(bodyWeightsProvider.future);
+
+    // Saved once the import has added its log, before it fails.
+    Future<void>? saves;
+    container.listen(trainingLogProvider, (_, next) {
+      if (saves != null || next.value!.workouts.isEmpty) return;
+      saves = Future.wait([
+        log.addBenchmark(_benchmark(20, 33)),
+        weights.add(_weight(20, 68)),
+      ]);
+    });
+    await expectLater(
+      container.read(importBackupProvider)((
+        benchmarks: backup.benchmarks,
+        workouts: backup.workouts,
+        readiness: backup.readiness,
+        bodyWeights: backup.bodyWeights,
+        custom: training,
+      )),
+      throwsA(isA<StorageException>()),
+    );
+    await saves;
+    final after = await container.read(trainingLogProvider.future);
+    expect(
+      [for (final benchmark in after.benchmarks) benchmark.forceKg],
+      [29, 33],
+    );
+    expect(after.workouts, isEmpty);
+    expect(
+      [
+        for (final weight in await container.read(bodyWeightsProvider.future))
+          weight.kg,
+      ],
+      [68],
+    );
+  });
+
+  test(
+    'leaves out the damaged entries stored earlier, and keeps them',
+    () async {
+      final damaged =
+          jsonDecode(jsonEncode(_workout(3))) as Map<String, Object?>
+            ..['actualSeconds'] = <Object>[];
+      SharedPreferences.setMockInitialValues({
+        'training.workouts': jsonEncode([damaged, _workout(2)]),
+      });
+      final container = ProviderContainer(
+        overrides: [
+          trainingNotificationsProvider.overrideWithValue(FakeNotifications()),
+        ],
+      );
+      addTearDown(container.dispose);
+      final log = await container.read(trainingLogProvider.future);
+      expect(log.workouts.single.date, _workout(2).date);
+      final notifier = container.read(trainingLogProvider.notifier);
+      expect(notifier.unreadable, 1);
+
+      await notifier.addWorkouts([_workout(4)]);
+      final stored = (await SharedPreferences.getInstance()).getString(
+        'training.workouts',
+      )!;
+      expect(jsonDecode(stored), hasLength(3));
+      expect((jsonDecode(stored) as List).last, damaged);
+    },
+  );
 
   test('adds only what the device does not have, in date order', () async {
     SharedPreferences.setMockInitialValues({

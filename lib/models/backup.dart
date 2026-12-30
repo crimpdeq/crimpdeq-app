@@ -53,42 +53,100 @@ Backup decodeBackup(String text) {
       'The backup is from a newer Crimpdeq app. Update this one to import it.',
     );
   }
-  List<T> read<T>(String key, T Function(Map<String, Object?>) fromJson) => [
-    for (final entry in backup[key]! as List)
-      fromJson(entry as Map<String, Object?>),
-  ];
-  try {
-    return (
-      benchmarks: read('benchmarks', Benchmark.fromJson),
-      workouts: read('workouts', WorkoutRecord.fromJson),
-      readiness: read('readiness', ReadinessCheck.fromJson),
-      bodyWeights: read('bodyWeights', BodyWeight.fromJson),
-      custom: version < 2
-          ? noCustomTraining
-          : _checked((
-              grips: read('grips', Grip.fromJson),
-              maxes: read('gripMaxes', GripMax.fromJson),
-              templates: read('customWorkouts', WorkoutTemplate.fromJson),
-              sessions: read('customSessions', CustomSession.fromJson),
+
+  /// The entries of the list [key], each a [name] that the pages can show.
+  List<T> read<T>(
+    String key,
+    String name,
+    T Function(Map<String, Object?>) fromJson,
+    bool Function(T entry) isValid,
+  ) {
+    final entries = backup[key];
+    if (entries is! List) {
+      throw FormatException(
+        'The backup is damaged: its $name list is missing.',
+      );
+    }
+    return [
+      for (final (index, json) in entries.indexed)
+        readEntry(json, fromJson, isValid) ??
+            (throw FormatException(
+              'The backup is damaged: $name ${index + 1} of ${entries.length} '
+              'has missing or wrong values. Nothing was imported.',
             )),
-    );
-    // A missing or mistyped value throws an error, not only exceptions.
-  } catch (e) {
-    throw FormatException('The backup is damaged: $e');
+    ];
   }
+
+  return (
+    benchmarks: read(
+      'benchmarks',
+      'benchmark',
+      Benchmark.fromJson,
+      (benchmark) => benchmark.isValid,
+    ),
+    workouts: read(
+      'workouts',
+      'workout',
+      WorkoutRecord.fromJson,
+      (workout) => workout.isValid,
+    ),
+    readiness: read(
+      'readiness',
+      'readiness check',
+      ReadinessCheck.fromJson,
+      (check) => check.isValid,
+    ),
+    bodyWeights: read(
+      'bodyWeights',
+      'body weight',
+      BodyWeight.fromJson,
+      (weight) => weight.isValid,
+    ),
+    custom: version < 2
+        ? noCustomTraining
+        : (
+            grips: read(
+              'grips',
+              'grip',
+              Grip.fromJson,
+              (grip) => grip.fingers.isNotEmpty,
+            ),
+            maxes: read(
+              'gripMaxes',
+              'grip max',
+              GripMax.fromJson,
+              (max) => max.kg > 0 && max.kg.isFinite,
+            ),
+            templates: read(
+              'customWorkouts',
+              'custom workout',
+              WorkoutTemplate.fromJson,
+              (template) =>
+                  template.blocks.isNotEmpty &&
+                  template.blocks.every((block) => block.isValid),
+            ),
+            sessions: read(
+              'customSessions',
+              'custom workout result',
+              CustomSession.fromJson,
+              (session) => session.isValid,
+            ),
+          ),
+  );
 }
 
-/// [custom], unless a value would break the timer or a page.
-CustomTraining _checked(CustomTraining custom) {
-  final valid =
-      custom.grips.every((grip) => grip.fingers.isNotEmpty) &&
-      custom.maxes.every((entry) => entry.kg > 0 && entry.kg.isFinite) &&
-      custom.templates.every(
-        (template) =>
-            template.blocks.isNotEmpty &&
-            template.blocks.every((block) => block.isValid),
-      ) &&
-      custom.sessions.every((session) => session.isValid);
-  if (!valid) throw const FormatException('a custom workout has wrong values');
-  return custom;
+/// The entry of [json], or null when a value is missing, mistyped or not
+/// [isValid].
+T? readEntry<T>(
+  Object? json,
+  T Function(Map<String, Object?>) fromJson,
+  bool Function(T entry) isValid,
+) {
+  try {
+    final entry = fromJson(json! as Map<String, Object?>);
+    return isValid(entry) ? entry : null;
+    // A missing or mistyped value throws an error, not only exceptions.
+  } catch (_) {
+    return null;
+  }
 }

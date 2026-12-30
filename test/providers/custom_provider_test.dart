@@ -8,6 +8,7 @@ import 'package:crimpdeq/models/training_models.dart';
 import 'package:crimpdeq/providers/custom_provider.dart';
 import 'package:crimpdeq/providers/progressor_provider.dart';
 import 'package:crimpdeq/providers/schedule_provider.dart';
+import 'package:crimpdeq/providers/storage.dart';
 import 'package:crimpdeq/providers/training_provider.dart';
 import 'package:crimpdeq/providers/workout_feedback_provider.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -15,6 +16,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/custom_training.dart';
+import '../support/declining_store.dart';
 import '../support/fake_notifications.dart';
 
 /// Measures without Bluetooth; the test feeds the samples.
@@ -101,6 +103,24 @@ WorkoutBlock _block({int reps = 2, int rest = 3, int sets = 1}) => WorkoutBlock(
 
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  test('keeps the training when the storage declines', () async {
+    final store = DecliningStore.install();
+    final container = _container();
+    addTearDown(container.dispose);
+    final notifier = container.read(customTrainingProvider.notifier);
+    await notifier.saveGrip(edge);
+    store.declined.add('custom.gripMaxes');
+    await expectLater(
+      notifier.addMax(gripMax('edge', Hand.left, 40)),
+      throwsA(isA<StorageException>()),
+    );
+    expect(container.read(customTrainingProvider).value!.maxes, isEmpty);
+
+    store.declined.clear();
+    await notifier.addMax(gripMax('edge', Hand.left, 40));
+    expect(container.read(customTrainingProvider).value!.maxes, hasLength(1));
+  });
 
   testWidgets('runs the blocks in order at fixed times and saves once', (
     tester,

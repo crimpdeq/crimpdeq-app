@@ -26,6 +26,8 @@ class ForceTrace {
   // first sample.
   WeightMeasurement? _lowest;
   WeightMeasurement? _highest;
+  // The latest sample, timed since the first one.
+  WeightMeasurement? _last;
 
   /// Replaced, not changed, when points are added, so a state holding it
   /// changes only then.
@@ -46,6 +48,7 @@ class ForceTrace {
       final sinceStartUs = sample.timestampUs - startUs;
       final sinceStart = sample.copyWith(timestampUs: sinceStartUs);
       timed.add(sinceStart);
+      _last = sinceStart;
       _kg += sample.weightKg;
       _samples++;
       final lowest = _lowest;
@@ -59,11 +62,7 @@ class ForceTrace {
       final pointAtUs = _pointAtUs;
       if (pointAtUs == null || sinceStartUs - pointAtUs >= _intervalUs) {
         added.addAll(_recording ? _extremes() : [_mean(sinceStartUs)]);
-        _pointAtUs = sinceStartUs;
-        _kg = 0;
-        _samples = 0;
-        _lowest = null;
-        _highest = null;
+        _startInterval(sinceStartUs);
       }
     }
     if (added.isNotEmpty) {
@@ -73,6 +72,27 @@ class ForceTrace {
     return timed;
   }
 
+  /// Adds the samples since the last point of a finished recording, up to its
+  /// last one: a peak in the last tenth of a second would be off its trace.
+  void end() {
+    final last = _last;
+    if (!_recording || last == null || _samples == 0) return;
+    points = [
+      ...points,
+      ..._extremes(),
+      if (!identical(last, _lowest) && !identical(last, _highest)) _spot(last),
+    ];
+    _startInterval(last.timestampUs);
+  }
+
+  void _startInterval(int atUs) {
+    _pointAtUs = atUs;
+    _kg = 0;
+    _samples = 0;
+    _lowest = null;
+    _highest = null;
+  }
+
   FlSpot _mean(int atUs) =>
       FlSpot(atUs / Duration.microsecondsPerSecond, _kg / _samples);
 
@@ -80,13 +100,14 @@ class ForceTrace {
   List<FlSpot> _extremes() {
     final lowest = _lowest!;
     final highest = _highest!;
-    FlSpot spot(WeightMeasurement sample) =>
-        FlSpot(sample.timestampSec, sample.weightKg);
-    if (identical(lowest, highest)) return [spot(lowest)];
+    if (identical(lowest, highest)) return [_spot(lowest)];
     return lowest.timestampUs <= highest.timestampUs
-        ? [spot(lowest), spot(highest)]
-        : [spot(highest), spot(lowest)];
+        ? [_spot(lowest), _spot(highest)]
+        : [_spot(highest), _spot(lowest)];
   }
+
+  static FlSpot _spot(WeightMeasurement sample) =>
+      FlSpot(sample.timestampSec, sample.weightKg);
 
   /// The points of the latest [windowSeconds], from the last one before it,
   /// so the line reaches the window's edge.

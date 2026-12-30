@@ -13,6 +13,7 @@ A Flutter app for calibrating, testing and communicating with [Crimpdeq](https:/
   it flagged
 - Real-time weight measurement with min, peak force and peak rate of force development (RFD)
 - Measurement reset, tare and selectable sample rate
+- A notice when the connected device stops sending readings, with a button to restart them
 - Battery voltage and estimated state of charge, with a low battery warning
 - Data visualization with charts
 - Live force, from the app bar menu: a graph of the last 15 s with the current force and the
@@ -48,7 +49,7 @@ A Flutter app for calibrating, testing and communicating with [Crimpdeq](https:/
     short first hold does not scale down the later targets. A lost connection does not end a
     workout or warm-up: its rests go on, and its holds count again once the Crimpdeq
     reconnects. Stopping a workout saves or discards the reps done, if any was held, and
-    results not saved yet are still there when the app reopens
+    results not saved yet, with their effort and notes, are still there when the app reopens
   - Custom workouts, beside the OpenGrips ones on the Workout page: ordered blocks, each with a
     grip, a hand, its sets, reps, hold and rest times, and a target as a percentage of that
     hand's max on that grip, or none. The targets follow a new max from the next workout on. The
@@ -79,7 +80,8 @@ A Flutter app for calibrating, testing and communicating with [Crimpdeq](https:/
 - Settings, in the app bar menu: the theme (system, light or dark), the hold threshold, and
   your data: an export of the benchmarks, grips, workouts, readiness checks and body weights as a
   JSON file, through the share sheet or as a download, and its import, which adds what the
-  device does not have yet, such as on a new phone or in the web app
+  device does not have yet, such as on a new phone or in the web app, and nothing from a
+  damaged file
 - Device tools, in the app bar menu: calibration and measurements
 - Compatible with Tindeq Progressor API
 - Cross-platform support (Android, macOS, Windows, Linux, Web)

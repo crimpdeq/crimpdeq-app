@@ -29,6 +29,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/calibration_details.dart';
+import '../support/declining_store.dart';
 import '../support/fake_notifications.dart';
 
 /// Serves a fixed state and records the commands instead of using Bluetooth.
@@ -49,6 +50,9 @@ class _FakeProgressor extends ProgressorNotifier {
 
   @override
   void resetMeasurement() => calls.add('reset');
+
+  @override
+  Future<void> startMeasurement() async => calls.add('start');
 
   @override
   Future<void> tareScale() async => calls.add('tare');
@@ -127,9 +131,12 @@ class _FixedLive extends LiveRecorder {
 
 /// Saved live recordings, fixed.
 class _FixedSavedRecordings extends SavedRecordingsNotifier {
-  _FixedSavedRecordings(this.saved);
+  _FixedSavedRecordings(this.saved, {this.unreadable = 0});
 
   final List<SavedRecording> saved;
+
+  @override
+  final int unreadable;
 
   @override
   Future<List<SavedRecording>> build() async => saved;
@@ -1324,6 +1331,45 @@ void main() {
     });
   }
 
+  testWidgets('saves a benchmark once for a second tap', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await _pumpScreen(
+      tester,
+      ProgressorState(connection: _connected),
+      deviceTools: false,
+      overrides: [benchmarkRecorderProvider.overrideWith(() => _Recorded(30))],
+    );
+    await _openPage(tester, 'Benchmarks');
+    await _select(tester, 'Photon');
+    await _select(tester, 'Right');
+    final log = ProviderScope.containerOf(
+      tester.element(find.byType(CrimpdeqScreen)),
+    );
+    Future<List<Benchmark>> benchmarks() async =>
+        (await log.read(trainingLogProvider.future)).benchmarks;
+
+    final pull = find.widgetWithText(FilledButton, 'Save Benchmark');
+    await tester.ensureVisible(pull);
+    // Both before the first one is stored and shown.
+    await tester.tap(pull);
+    await tester.tap(pull);
+    await tester.pumpAndSettle(const Duration(seconds: 5));
+    expect(await benchmarks(), hasLength(1));
+
+    await tester.ensureVisible(find.text('Enter a held weight instead'));
+    await tester.tap(find.text('Enter a held weight instead'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'Weight (kg)'), '30');
+    await tester.pumpAndSettle();
+    final hold = find.widgetWithText(OutlinedButton, 'Save Hold');
+    await tester.ensureVisible(hold);
+    await tester.pumpAndSettle();
+    await tester.tap(hold);
+    await tester.tap(hold);
+    await tester.pumpAndSettle();
+    expect(await benchmarks(), hasLength(2));
+  });
+
   testWidgets('moves to the next missing benchmark after a save', (
     tester,
   ) async {
@@ -2016,6 +2062,59 @@ void main() {
     expect(save().onPressed, isNull);
   });
 
+  testWidgets('says when the device sends no readings, to restart them', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1080, 1920);
+    tester.view.devicePixelRatio = 3.0;
+    addTearDown(tester.view.reset);
+    final fake = await _pumpScreen(
+      tester,
+      ProgressorState(
+        connection: _connected,
+        measurement: const MeasurementState(isMeasuring: true, stalled: true),
+      ),
+      deviceTools: false,
+      overrides: [
+        workoutProvider.overrideWith(
+          () => _FixedWorkout(
+            WorkoutState(
+              plans: [strength],
+              phase: WorkoutPhase.hold,
+              holding: true,
+              heldSeconds: 5,
+            ),
+          ),
+        ),
+      ],
+    );
+    expect(
+      find.textContaining('No force readings from the Crimpdeq.'),
+      findsOne,
+    );
+    // The last force is not the one now.
+    expect(find.byType(LineChart), findsNothing);
+    final restart = find.text('Restart Readings');
+    await tester.ensureVisible(restart);
+    await tester.tap(restart);
+    expect(fake.calls, ['start']);
+  });
+
+  testWidgets('says in the device tools that there are no readings', (
+    tester,
+  ) async {
+    await _pumpScreen(
+      tester,
+      ProgressorState(
+        connection: _connected,
+        measurement: const MeasurementState(isMeasuring: true, stalled: true),
+      ),
+    );
+    await tester.tap(find.widgetWithText(Tab, 'Measurements'));
+    await tester.pumpAndSettle();
+    expect(find.text('Restart Readings'), findsOne);
+  });
+
   testWidgets('keeps a reading below zero in the force graph', (tester) async {
     await tester.pumpWidget(
       ProviderScope(
@@ -2318,6 +2417,30 @@ void main() {
     );
   });
 
+  testWidgets('says that a damaged live recording is not listed', (
+    tester,
+  ) async {
+    await _pumpScreen(
+      tester,
+      ProgressorState(connection: _connected),
+      deviceTools: false,
+      overrides: [
+        savedRecordingsProvider.overrideWith(
+          () => _FixedSavedRecordings([], unreadable: 1),
+        ),
+      ],
+    );
+    await _openLive(tester);
+    expect(find.text('Saved recordings'), findsOne);
+    expect(
+      find.text(
+        '1 recording is damaged and is not shown. Its files stay on this '
+        'device.',
+      ),
+      findsOne,
+    );
+  });
+
   testWidgets('lists the saved live recordings to open and delete', (
     tester,
   ) async {
@@ -2557,6 +2680,107 @@ void main() {
     // Saved at the end of its last rep, in October.
     expect(find.text('Photon · #1 in Oct'), findsOne);
     expect(find.text('6:40'), findsOne);
+  });
+
+  testWidgets('says that the history leaves out a damaged entry', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({
+      'training.workouts': '[{"tool": "Photon"}]',
+    });
+    await _pumpScreen(tester, const ProgressorState(), deviceTools: false);
+    await _openPage(tester, 'History');
+    expect(find.text('No workouts yet'), findsOne);
+    expect(
+      find.text(
+        '1 stored entry is damaged and is not shown. It stays on this device.',
+      ),
+      findsOne,
+    );
+  });
+
+  testWidgets('shows the effort and notes kept with the results', (
+    tester,
+  ) async {
+    await _pumpScreen(
+      tester,
+      ProgressorState(connection: _connected),
+      deviceTools: false,
+      overrides: [
+        workoutProvider.overrideWith(
+          () => _FixedWorkout(
+            WorkoutState(
+              plans: [strength],
+              phase: WorkoutPhase.done,
+              actualSeconds: const [98],
+              repForcesKg: const [12],
+              perceivedExertion: 7,
+              notes: 'Left pinky',
+            ),
+          ),
+        ),
+      ],
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Effort: 7/10'), findsOne);
+    expect(find.text('Left pinky'), findsOne);
+
+    // Kept through a visit to another page.
+    await tester.ensureVisible(find.byType(TextField));
+    await tester.enterText(find.byType(TextField), 'Left pinky sore');
+    await _openPage(tester, 'History');
+    await _openPage(tester, 'Workout');
+    expect(find.text('Left pinky sore'), findsOne);
+    expect(find.textContaining('Effort: 7/10'), findsOne);
+  });
+
+  testWidgets('says when the results are not stored, to save them again', (
+    tester,
+  ) async {
+    final store = DecliningStore.install({
+      'training.benchmarks': '[$_benchmark]',
+    })..declined.add('training.workouts');
+    await _pumpScreen(
+      tester,
+      ProgressorState(connection: _connected),
+      deviceTools: false,
+      overrides: [
+        workoutProvider.overrideWith(
+          () => _FixedWorkout(
+            WorkoutState(
+              plans: [strength],
+              phase: WorkoutPhase.done,
+              actualSeconds: const [98],
+              repForcesKg: const [12],
+              startedAt: DateTime(2026, 10, 27, 10),
+              endedAt: DateTime(2026, 10, 27, 10, 6, 40),
+            ),
+          ),
+        ),
+      ],
+    );
+    await tester.pumpAndSettle();
+    final effort = find.byType(Slider);
+    await tester.ensureVisible(effort);
+    await tester.tap(effort);
+    await tester.pumpAndSettle();
+    final save = find.widgetWithText(FilledButton, 'Save Results');
+    await tester.ensureVisible(save);
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Could not save the workout: the device did not store it.'),
+      findsOne,
+    );
+    expect(find.text('Saved to your history.'), findsNothing);
+
+    store.declined.clear();
+    // The message, over the button, leaves.
+    await tester.pumpAndSettle(const Duration(seconds: 5));
+    await tester.ensureVisible(save);
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(find.text('Saved to your history.'), findsOne);
   });
 
   testWidgets('starts a workout of both hands at their benchmarks', (

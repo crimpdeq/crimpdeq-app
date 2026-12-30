@@ -19,6 +19,26 @@ class HistoryTab extends ConsumerStatefulWidget {
   ConsumerState<HistoryTab> createState() => _HistoryTabState();
 }
 
+/// Says that the history leaves out [count] damaged entries.
+class _Unreadable extends StatelessWidget {
+  const _Unreadable({required this.count});
+
+  final int count;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 12),
+    child: Text(
+      count == 1
+          ? '1 stored entry is damaged and is not shown. It stays on this '
+                'device.'
+          : '$count stored entries are damaged and are not shown. They stay on '
+                'this device.',
+      style: Theme.of(context).textTheme.bodySmall,
+    ),
+  );
+}
+
 class _HistoryTabState extends ConsumerState<HistoryTab> {
   // The filter of the custom workouts, beside the tools.
   static const _custom = 'Custom';
@@ -31,10 +51,17 @@ class _HistoryTabState extends ConsumerState<HistoryTab> {
     return TrainingLogView(
       builder: (context, log) {
         final customSessions = watchCustomTraining(ref).sessions;
+        final unreadable = ref.read(trainingLogProvider.notifier).unreadable;
         if (log.workouts.isEmpty && customSessions.isEmpty) {
-          return const TitledCard(
-            title: 'No workouts yet',
-            child: _StartWorkout(),
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (unreadable > 0) _Unreadable(count: unreadable),
+              const TitledCard(
+                title: 'No workouts yet',
+                child: _StartWorkout(),
+              ),
+            ],
           );
         }
         // Without its filter once the last custom workout is deleted.
@@ -75,6 +102,7 @@ class _HistoryTabState extends ConsumerState<HistoryTab> {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (unreadable > 0) _Unreadable(count: unreadable),
             ToolAndHand(
               tools: [
                 null,
@@ -439,6 +467,7 @@ class _SessionDetails extends ConsumerWidget {
 
   Future<void> _delete(BuildContext context, WidgetRef ref) async {
     final navigator = Navigator.of(context);
+    final messenger = ScaffoldMessenger.of(context);
     final log = ref.read(trainingLogProvider.notifier);
     if (!await confirm(
       context,
@@ -453,7 +482,11 @@ class _SessionDetails extends ConsumerWidget {
     }
     // Closed first, so the page does not show the deleted workout.
     navigator.pop();
-    await log.deleteWorkouts(session);
+    await tryStore(
+      messenger,
+      () => log.deleteWorkouts(session),
+      action: 'delete the workout',
+    );
   }
 
   @override

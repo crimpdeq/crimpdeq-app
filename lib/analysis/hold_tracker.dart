@@ -2,6 +2,20 @@ import 'dart:collection';
 
 import '../models/progressor_models.dart';
 
+/// The longest time between two samples that still measured the force: the
+/// device samples at least every 50 ms, so more are missing in a longer one.
+const maxSampleGapUs = 500000;
+
+/// The time from the sample at [lastUs] to the one at [timestampUs], or null
+/// when the device did not measure it: before the first sample, when a tare
+/// or restart moves the timeline back, or when samples are missing, such as
+/// lost packets. A late packet counts, since its samples keep their times.
+int? _measuredUs(int? lastUs, int timestampUs) {
+  if (lastUs == null) return null;
+  final dtUs = timestampUs - lastUs;
+  return dtUs < 0 || dtUs > maxSampleGapUs ? null : dtUs;
+}
+
 /// Times a hold on the Crimpdeq, which stands in for a hung weight. The hold
 /// counts only while the pull is above [thresholdKg], so it starts with the
 /// pull at any force and ends when the force stays at or below the threshold
@@ -28,17 +42,15 @@ class HoldTracker {
   bool started = false;
   bool failed = false;
 
+  int get heldUs => _heldUs;
+
   double get heldSeconds => _heldUs / Duration.microsecondsPerSecond;
 
   /// Mean force over the time held, null before the hang starts.
   double? get meanKg => _heldUs == 0 ? null : _heldKgUs / _heldUs;
 
   void add(WeightMeasurement sample) {
-    // A tare or restart moves the timeline back: skip the gap.
-    final lastUs = _lastUs;
-    final dtUs = lastUs == null || sample.timestampUs < lastUs
-        ? 0
-        : sample.timestampUs - lastUs;
+    final dtUs = _measuredUs(_lastUs, sample.timestampUs) ?? 0;
     _lastUs = sample.timestampUs;
     if (failed) return;
     final pulling = sample.weightKg > thresholdKg;
@@ -108,8 +120,9 @@ class FiveSecondMax {
   int elapsedUs = 0;
 
   void add(WeightMeasurement sample) {
-    // A tare or restart moves the timeline back: start a new window.
-    if (_window.isNotEmpty && sample.timestampUs < _window.last.timestampUs) {
+    // The window has no hole: start a new one, after the time measured.
+    if (_window.isNotEmpty &&
+        _measuredUs(_window.last.timestampUs, sample.timestampUs) == null) {
       _window.clear();
       _windowKg = 0;
       _firstUs = sample.timestampUs - elapsedUs;
