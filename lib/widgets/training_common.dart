@@ -8,7 +8,6 @@ import 'package:share_plus/share_plus.dart';
 import '../analysis/hold_tracker.dart';
 import '../analysis/opengrips_curve.dart';
 import '../models/training_models.dart';
-import '../providers/navigation_provider.dart';
 import '../providers/progressor_provider.dart';
 import '../providers/training_provider.dart';
 import '../providers/warmup_provider.dart';
@@ -964,27 +963,54 @@ class TareButton extends ConsumerWidget {
   }
 }
 
-/// Asks for the benchmark that sets a workout's or warm-up's forces.
-class RecordBenchmark extends ConsumerWidget {
-  const RecordBenchmark({super.key, required this.message});
+/// Runs [start], then shows the timer of the workout or warm-up it started:
+/// it awaits the device, during which another page can be opened.
+Future<void> startTimer(
+  BuildContext context,
+  Future<void> Function() start,
+) async {
+  final navigator = Navigator.of(context);
+  final container = ProviderScope.containerOf(context, listen: false);
+  await start();
+  final running =
+      container.read(workoutProvider).isRunning ||
+      container.read(warmupProvider).isRunning;
+  if (running && navigator.mounted) {
+    navigator.popUntil((route) => route.isFirst);
+  }
+}
 
-  final String message;
+/// Stops the pull that [recorder] records when the user leaves the page, which
+/// waits for one that is [starting]: it would record out of sight.
+class StopOnLeave extends ConsumerWidget {
+  const StopOnLeave({
+    super.key,
+    required this.recorder,
+    required this.starting,
+    required this.child,
+  });
+
+  final NotifierProvider<BenchmarkRecorder, BenchmarkRecording> recorder;
+  final bool starting;
+  final Widget child;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text(message),
-        const SizedBox(height: 12),
-        FilledButton.icon(
-          onPressed: () => ref
-              .read(trainingPageProvider.notifier)
-              .open(TrainingPage.benchmarks),
-          icon: const Icon(Icons.emoji_events_outlined),
-          label: const Text('Record a Benchmark'),
-        ),
-      ],
+    final recording = ref.watch(
+      recorder.select((recording) => recording.recording),
+    );
+    return PopScope(
+      canPop: !recording && !starting,
+      onPopInvokedWithResult: (didPop, _) async {
+        if (didPop || starting) return;
+        final route = ModalRoute.of(context);
+        await ref.read(recorder.notifier).stop();
+        // Unless a second back gesture closed it meanwhile.
+        if (context.mounted && (route?.isCurrent ?? false)) {
+          Navigator.pop(context);
+        }
+      },
+      child: child,
     );
   }
 }

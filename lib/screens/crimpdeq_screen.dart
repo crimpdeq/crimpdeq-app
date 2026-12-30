@@ -4,18 +4,16 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/training_models.dart';
-import '../providers/live_provider.dart';
 import '../providers/navigation_provider.dart';
 import '../providers/progressor_provider.dart';
 import '../providers/training_provider.dart';
 import '../providers/warmup_provider.dart';
-import '../theme.dart';
-import '../widgets/benchmark_widgets.dart';
+import '../widgets/app_body.dart';
 import '../widgets/body_weight_widgets.dart';
 import '../widgets/calibration_widgets.dart';
 import '../widgets/connection_widgets.dart';
 import '../widgets/history_widgets.dart';
-import '../widgets/live_widgets.dart';
+import '../widgets/measure_widgets.dart';
 import '../widgets/measurement_widgets.dart';
 import '../widgets/schedule_widgets.dart';
 import '../widgets/settings_widgets.dart';
@@ -36,11 +34,11 @@ const _pages = {
     Icons.timer,
     WorkoutTab(),
   ),
-  TrainingPage.benchmarks: (
-    'Benchmarks',
-    Icons.emoji_events_outlined,
-    Icons.emoji_events,
-    BenchmarksTab(),
+  TrainingPage.measure: (
+    'Measure',
+    Icons.speed_outlined,
+    Icons.speed,
+    MeasureTab(),
   ),
   TrainingPage.history: (
     'History',
@@ -107,7 +105,7 @@ class CrimpdeqScreen extends ConsumerWidget {
                   ],
                 ),
               ),
-        body: _AppBody(child: _pages[page]!.$4),
+        body: AppBody(child: _pages[page]!.$4),
       ),
     );
   }
@@ -154,7 +152,7 @@ class DeviceToolsScreen extends ConsumerWidget {
     );
     return Scaffold(
       appBar: AppBar(title: const Text('Device tools')),
-      body: _AppBody(
+      body: AppBody(
         child: isConnected
             ? const DefaultTabController(
                 length: 2,
@@ -181,35 +179,6 @@ class DeviceToolsScreen extends ConsumerWidget {
   }
 }
 
-/// The force as it is applied, recorded to export. A recording keeps the
-/// screen, and cannot be left by a stray tap or the back gesture.
-class LiveScreen extends ConsumerWidget {
-  const LiveScreen({super.key});
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    // Also while it starts, which would record out of sight.
-    final recording = ref.watch(
-      liveRecorderProvider.select((state) => state.recording || state.starting),
-    );
-    return PopScope(
-      canPop: !recording,
-      onPopInvokedWithResult: (didPop, _) {
-        if (didPop) return;
-        ScaffoldMessenger.of(context)
-          ..removeCurrentSnackBar()
-          ..showSnackBar(
-            const SnackBar(content: Text('Finish the recording to leave.')),
-          );
-      },
-      child: Scaffold(
-        appBar: AppBar(title: const Text('Live force')),
-        body: const _AppBody(child: LiveTab()),
-      ),
-    );
-  }
-}
-
 /// The rest between grippers and the training reminders.
 class ScheduleScreen extends StatelessWidget {
   const ScheduleScreen({super.key});
@@ -218,7 +187,7 @@ class ScheduleScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('Schedule')),
-      body: const _AppBody(child: ScheduleTab()),
+      body: const AppBody(child: ScheduleTab()),
     );
   }
 }
@@ -231,7 +200,7 @@ class SettingsScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('Settings')),
-      body: const _AppBody(child: SettingsTab()),
+      body: const AppBody(child: SettingsTab()),
     );
   }
 }
@@ -244,74 +213,12 @@ class BodyWeightScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('Body weight')),
-      body: const _AppBody(child: BodyWeightTab()),
+      body: const AppBody(child: BodyWeightTab()),
     );
   }
 }
 
-/// The background and the low battery warning around a page.
-class _AppBody extends ConsumerWidget {
-  const _AppBody({required this.child});
-
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final lowBattery = ref.watch(
-      progressorProvider.select((state) => state.deviceInfo.lowBattery),
-    );
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: isDark
-              ? const [webBg, Color(0xFF070C12)]
-              : const [Color(0xFFF5FAFF), Color(0xFFEAF3FB)],
-        ),
-      ),
-      child: Stack(
-        children: [
-          Positioned(
-            top: -80,
-            left: -40,
-            child: _BackgroundGlow(
-              size: 260,
-              color: webAccent.withValues(alpha: 0.14),
-            ),
-          ),
-          Positioned(
-            top: 30,
-            right: -70,
-            child: _BackgroundGlow(
-              size: 220,
-              color: webAccentStrong.withValues(alpha: 0.10),
-            ),
-          ),
-          // The background reaches under the system bars, the page does not.
-          SafeArea(
-            top: false,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-              child: Column(
-                children: [
-                  if (lowBattery) ...[
-                    const LowBatteryBanner(),
-                    const SizedBox(height: 12),
-                  ],
-                  Expanded(child: child),
-                ],
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-enum _MenuAction { live, schedule, bodyWeight, settings, deviceTools }
+enum _MenuAction { schedule, bodyWeight, settings, deviceTools }
 
 class _CrimpdeqAppBar extends ConsumerWidget implements PreferredSizeWidget {
   const _CrimpdeqAppBar();
@@ -355,9 +262,6 @@ class _CrimpdeqAppBar extends ConsumerWidget implements PreferredSizeWidget {
         PopupMenuButton<_MenuAction>(
           tooltip: 'More',
           onSelected: (action) => switch (action) {
-            _MenuAction.live => Navigator.of(context).push(
-              MaterialPageRoute<void>(builder: (context) => const LiveScreen()),
-            ),
             _MenuAction.schedule => Navigator.of(context).push(
               MaterialPageRoute<void>(
                 builder: (context) => const ScheduleScreen(),
@@ -380,14 +284,6 @@ class _CrimpdeqAppBar extends ConsumerWidget implements PreferredSizeWidget {
             ),
           },
           itemBuilder: (context) => [
-            const PopupMenuItem(
-              value: _MenuAction.live,
-              child: ListTile(
-                leading: Icon(Icons.show_chart),
-                title: Text('Live force'),
-                subtitle: Text('Record the force and export it'),
-              ),
-            ),
             const PopupMenuItem(
               value: _MenuAction.schedule,
               child: ListTile(
@@ -461,27 +357,6 @@ class _AppTitle extends StatelessWidget {
           Text('Crimpdeq', style: theme.appBarTheme.titleTextStyle),
         ],
       ],
-    );
-  }
-}
-
-class _BackgroundGlow extends StatelessWidget {
-  const _BackgroundGlow({required this.size, required this.color});
-
-  final double size;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    return IgnorePointer(
-      child: Container(
-        width: size,
-        height: size,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          gradient: RadialGradient(colors: [color, color.withValues(alpha: 0)]),
-        ),
-      ),
     );
   }
 }

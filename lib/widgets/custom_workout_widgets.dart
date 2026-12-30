@@ -234,6 +234,11 @@ class _WorkoutPage extends ConsumerWidget {
           _BlockPreview(
             index: index,
             resolved: block,
+            max: currentMax(
+              training.maxes,
+              block.block.gripId,
+              block.block.hand,
+            ),
             thresholdKg: thresholdKg,
             onEdit: () => _openEditor(context, template),
           ),
@@ -255,7 +260,12 @@ class _WorkoutPage extends ConsumerWidget {
               child: FilledButton.icon(
                 onPressed: notice != null
                     ? null
-                    : () => _start(context, ref, customRun(template, blocks)!),
+                    : () => startTimer(
+                        context,
+                        () => ref
+                            .read(workoutProvider.notifier)
+                            .startCustom(customRun(template, blocks)!),
+                      ),
                 icon: const Icon(Icons.play_arrow),
                 label: const Text('Start Workout'),
                 style: FilledButton.styleFrom(
@@ -275,17 +285,6 @@ class _WorkoutPage extends ConsumerWidget {
         ),
       ],
     );
-  }
-
-  Future<void> _start(
-    BuildContext context,
-    WidgetRef ref,
-    CustomRun run,
-  ) async {
-    await ref.read(workoutProvider.notifier).startCustom(run);
-    if (!context.mounted || !ref.read(workoutProvider).isRunning) return;
-    // The timer runs on the Workout page.
-    Navigator.of(context).popUntil((route) => route.isFirst);
   }
 }
 
@@ -315,12 +314,16 @@ class _BlockPreview extends StatelessWidget {
   const _BlockPreview({
     required this.index,
     required this.resolved,
+    required this.max,
     required this.thresholdKg,
     required this.onEdit,
   });
 
   final int index;
   final ResolvedBlock resolved;
+
+  /// What the target is a percentage of, null without one.
+  final GripMax? max;
   final double thresholdKg;
   final VoidCallback onEdit;
 
@@ -346,6 +349,8 @@ class _BlockPreview extends StatelessWidget {
                 : _formatTarget(percent, maxKg),
             style: textTheme.titleMedium,
           ),
+          if (max case final max? when percent != null)
+            Text(maxOfHandLabel(max), style: textTheme.bodySmall),
           if (issue != null) ...[
             const SizedBox(height: 8),
             Text(
@@ -836,11 +841,13 @@ class _BlockEditor extends ConsumerWidget {
                 ),
                 const SizedBox(height: 8),
                 MaxButtons(grip: grip, hand: block.hand),
-              ] else if (percent != null && percent >= 1 && percent <= 100)
+              ] else if (percent != null && percent >= 1 && percent <= 100) ...[
                 Text(
                   _formatTarget(percent, max.kg),
                   style: textTheme.titleSmall,
                 ),
+                Text(maxOfHandLabel(max), style: textTheme.bodySmall),
+              ],
             ],
           ],
         ],

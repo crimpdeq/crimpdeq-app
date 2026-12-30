@@ -4,7 +4,7 @@ import 'training_provider.dart';
 import 'warmup_provider.dart';
 
 /// The training pages of the home screen, which link to each other.
-enum TrainingPage { warmup, workout, benchmarks, history }
+enum TrainingPage { warmup, workout, measure, history }
 
 final trainingPageProvider =
     NotifierProvider<TrainingPageNotifier, TrainingPage>(

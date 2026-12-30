@@ -27,50 +27,25 @@ void openGrips(BuildContext context) =>
 Future<Grip?> openGripEditor(BuildContext context, {Grip? grip}) =>
     _open<Grip>(context, _GripEditor(grip: grip));
 
-/// Links the benchmarks to the grips of the custom workouts.
-class GripsCard extends ConsumerWidget {
-  const GripsCard({super.key});
+class _GripsPage extends StatelessWidget {
+  const _GripsPage();
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final count = watchCustomTraining(ref).grips
-        .where((grip) => !grip.archived)
-        .length;
-    return TitledCard(
-      title: 'My grips',
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            count == 0
-                ? 'Create your own grips, active or passive and in any '
-                      'position and with any fingers, and set the max of each hand for your custom '
-                      'workouts.'
-                : '$count grip${count == 1 ? '' : 's'} for your custom '
-                      'workouts, with the max of each hand.',
-          ),
-          const SizedBox(height: 12),
-          OutlinedButton.icon(
-            onPressed: () => openGrips(context),
-            icon: const Icon(Icons.back_hand_outlined),
-            label: const Text('Open My Grips'),
-          ),
-        ],
-      ),
-    );
-  }
+  Widget build(BuildContext context) =>
+      const DetailPage(title: 'My grips', children: [GripsList()]);
 }
 
-class _GripsPage extends ConsumerWidget {
-  const _GripsPage();
+/// The user's grips with the max of each hand, to open, add or restore.
+class GripsList extends ConsumerWidget {
+  const GripsList({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final training = watchCustomTraining(ref);
     final grips = training.grips.where((grip) => !grip.archived);
     final archived = training.grips.where((grip) => grip.archived);
-    return DetailPage(
-      title: 'My grips',
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (grips.isEmpty)
           const Padding(
@@ -97,7 +72,7 @@ class _GripsPage extends ConsumerWidget {
           const SizedBox(height: 8),
         ],
         const SizedBox(height: 4),
-        FilledButton.icon(
+        OutlinedButton.icon(
           onPressed: () async {
             final grip = await openGripEditor(context);
             // Its maxes are the next step.
@@ -107,7 +82,9 @@ class _GripsPage extends ConsumerWidget {
           },
           icon: const Icon(Icons.add),
           label: const Text('New Grip'),
-          style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+          style: OutlinedButton.styleFrom(
+            minimumSize: const Size.fromHeight(48),
+          ),
         ),
         if (archived.isNotEmpty) ...[
           const SizedBox(height: 16),
@@ -140,6 +117,17 @@ class _GripsPage extends ConsumerWidget {
     );
   }
 }
+
+/// "Latest peak", or "Entered max" when the user typed it in: what sets the
+/// targets of custom workouts.
+String maxLabel(GripMax max) => switch (max.source) {
+  MaxSource.measured => 'Latest peak',
+  MaxSource.entered => 'Entered max',
+};
+
+/// "Latest peak, right hand".
+String maxOfHandLabel(GripMax max) =>
+    '${maxLabel(max)}, ${max.hand.label.toLowerCase()} hand';
 
 String _formatMax(GripMax? max) => max == null ? '—' : formatKg(max.kg);
 
@@ -310,7 +298,7 @@ class _CurrentMax extends StatelessWidget {
         Text(
           max == null
               ? 'No max yet'
-              : '${max.source.label} · ${formatDay(max.date)}',
+              : '${maxLabel(max)} · ${formatDay(max.date)}',
           style: textTheme.bodySmall,
         ),
       ],
@@ -603,11 +591,8 @@ class MaxButtons extends ConsumerWidget {
       children: [
         Expanded(
           child: OutlinedButton.icon(
-            onPressed: () {
-              // Without the pull of an earlier test.
-              ref.read(gripMaxRecorderProvider.notifier).clear();
-              _open<void>(context, _MaxTestPage(grip: grip, hand: hand));
-            },
+            onPressed: () =>
+                openPeakForce(context, ref, load: (grip: grip, hand: hand)),
             icon: const Icon(Icons.speed),
             label: const Text('Measure'),
           ),
@@ -727,21 +712,40 @@ class _EnterMaxDialogState extends ConsumerState<_EnterMaxDialog> {
   }
 }
 
-/// Measures the highest force of one hand on a grip, saved once confirmed.
-class _MaxTestPage extends ConsumerStatefulWidget {
-  const _MaxTestPage({required this.grip, required this.hand});
-
-  final Grip grip;
-  final Hand hand;
-
-  @override
-  ConsumerState<_MaxTestPage> createState() => _MaxTestPageState();
+/// Measures the peak force of [load], or of the grip and hand the user
+/// chooses.
+void openPeakForce(
+  BuildContext context,
+  WidgetRef ref, {
+  ({Grip grip, Hand hand})? load,
+}) {
+  // Without the pull of an earlier test.
+  ref.read(gripMaxRecorderProvider.notifier).clear();
+  _open<void>(context, _PeakForcePage(load: load));
 }
 
-class _MaxTestPageState extends ConsumerState<_MaxTestPage> {
-  // The recording starts after the measurement does: leaving meanwhile would
-  // record out of sight.
+/// Measures the highest force of a pull, saved once confirmed as the max of a
+/// hand on a grip.
+class _PeakForcePage extends ConsumerStatefulWidget {
+  const _PeakForcePage({required this.load});
+
+  /// The grip and hand measured. Null lets the user choose them, before or
+  /// after the pull, or measure without any.
+  final ({Grip grip, Hand hand})? load;
+
+  @override
+  ConsumerState<_PeakForcePage> createState() => _PeakForcePageState();
+}
+
+class _PeakForcePageState extends ConsumerState<_PeakForcePage> {
+  // The recording starts after the measurement does.
   bool _starting = false;
+  // A second tap meanwhile would save it twice.
+  bool _saving = false;
+
+  // Chosen by the user. Null follows the latest max.
+  String? _gripId;
+  Hand? _hand;
 
   Future<void> _start() async {
     final recorder = ref.read(gripMaxRecorderProvider.notifier)..clear();
@@ -753,17 +757,67 @@ class _MaxTestPageState extends ConsumerState<_MaxTestPage> {
     }
   }
 
-  Future<void> _use(double kg) {
+  Future<void> _use(Grip grip, Hand hand, double kg) async {
+    if (_saving) return;
     final messenger = ScaffoldMessenger.of(context);
     final training = ref.read(customTrainingProvider.notifier);
-    // Closed first, so a second tap does not save it twice.
-    Navigator.pop(context);
-    return tryStore(
+    Future<bool> store() => tryStore(
       messenger,
-      () => training.addMax(
-        _newMax(widget.grip, widget.hand, kg, MaxSource.measured),
-      ),
+      () => training.addMax(_newMax(grip, hand, kg, MaxSource.measured)),
       action: 'save the max of ${formatKg(kg)}',
+    );
+    if (widget.load != null) {
+      // Closed first, so a second tap does not save it twice.
+      Navigator.pop(context);
+      await store();
+      return;
+    }
+    setState(() => _saving = true);
+    final stored = await store();
+    if (!mounted) return;
+    setState(() {
+      _saving = false;
+      // On to the other hand of the same grip.
+      if (stored) _gripId = _hand = null;
+    });
+    if (!stored) return;
+    ref.read(gripMaxRecorderProvider.notifier).clear();
+    messenger
+      ..removeCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            'Saved: ${grip.name}, ${hand.label.toLowerCase()} hand '
+            '${formatKg(kg)}.',
+          ),
+        ),
+      );
+  }
+
+  /// The grip and hand to save the pull as, null until known: those chosen,
+  /// else the grip of the latest max, or the only one, and its other hand.
+  ({Grip? grip, Hand? hand}) _loadOf(CustomTraining training) {
+    if (widget.load case final load?) return (grip: load.grip, hand: load.hand);
+    final grips = {
+      for (final grip in training.grips)
+        if (!grip.archived) grip.id: grip,
+    };
+    final latest = training.maxes
+        .where(
+          (max) => _gripId == null
+              ? grips.containsKey(max.gripId)
+              : max.gripId == _gripId,
+        )
+        .lastOrNull;
+    return (
+      grip:
+          grips[_gripId ?? latest?.gripId] ??
+          (grips.length == 1 ? grips.values.single : null),
+      hand:
+          _hand ??
+          (latest == null
+              ? null
+              : Hand.values.firstWhere((hand) => hand != latest.hand)),
     );
   }
 
@@ -782,54 +836,85 @@ class _MaxTestPageState extends ConsumerState<_MaxTestPage> {
     );
     final isConnected = watchConnected(ref);
     final thresholdKg = watchHoldThreshold(ref);
-    final current = currentMax(
-      watchCustomTraining(ref).maxes,
-      widget.grip.id,
-      widget.hand,
-    );
+    final training = watchCustomTraining(ref);
+    final grips = [
+      for (final grip in training.grips)
+        if (!grip.archived) grip,
+    ];
+    final fixed = widget.load != null;
+    final (:grip, :hand) = _loadOf(training);
+    final current = grip == null || hand == null
+        ? null
+        : currentMax(training.maxes, grip.id, hand);
     final peakKg = recording.bestKg;
     final pulled = peakKg != null && peakKg > thresholdKg;
     final finished = !recording.recording && recording.elapsedSeconds > 0;
     final start = isConnected && !_starting ? _start : null;
     const tall = Size.fromHeight(48);
 
-    return PopScope(
-      canPop: !recording.recording && !_starting,
-      onPopInvokedWithResult: (didPop, _) async {
-        if (didPop || _starting) return;
-        final route = ModalRoute.of(context);
-        await recorder.stop();
-        // Unless a second back gesture closed it meanwhile.
-        if (context.mounted && (route?.isCurrent ?? false)) {
-          Navigator.pop(context);
-        }
-      },
+    return StopOnLeave(
+      recorder: gripMaxRecorderProvider,
+      starting: _starting,
       child: DetailPage(
-        title: 'Max test',
+        title: 'Peak force',
         children: [
           if (!isConnected) ...[
             const ConnectCard(),
             const SizedBox(height: 16),
           ],
           TitledCard(
-            title: '${widget.grip.name} · ${widget.hand.label} hand',
+            title: fixed
+                ? '${grip!.name} · ${hand!.label} hand'
+                : 'Your hardest pull',
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(widget.grip.details, style: theme.textTheme.bodySmall),
-                const SizedBox(height: 8),
-                const Text(
+                if (fixed) ...[
+                  Text(grip!.details, style: theme.textTheme.bodySmall),
+                  const SizedBox(height: 8),
+                ],
+                Text(
                   'Tare the Crimpdeq unloaded, start, then pull as hard as '
-                  'you can. The highest reading until you stop is the max.',
+                  'you can. The highest reading until you stop is the '
+                  '${fixed ? 'max' : 'peak'}.',
                 ),
                 const SizedBox(height: 16),
+                if (!fixed && grips.isNotEmpty) ...[
+                  DropdownButtonFormField<String>(
+                    // Follows the default after a save.
+                    key: ValueKey(grip?.id),
+                    isExpanded: true,
+                    initialValue: grip?.id,
+                    decoration: const InputDecoration(labelText: 'Grip'),
+                    items: [
+                      for (final grip in grips)
+                        DropdownMenuItem(
+                          value: grip.id,
+                          child: Text(
+                            grip.name,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                    ],
+                    onChanged: (id) => setState(() => _gripId = id),
+                  ),
+                  const SizedBox(height: 12),
+                  ChoiceSegments<Hand>(
+                    options: Hand.values,
+                    label: (hand) => hand.label,
+                    selected: hand,
+                    onSelected: (hand) => setState(() => _hand = hand),
+                  ),
+                  const SizedBox(height: 16),
+                ],
                 StatRow([
                   StatTile(
-                    label: 'Highest',
+                    label: 'Peak',
                     value: peakKg == null ? '—' : formatKg(peakKg),
                     color: pulled ? theme.colorScheme.primary : null,
                   ),
-                  StatTile(label: 'Current max', value: _formatMax(current)),
+                  if (fixed || grips.isNotEmpty)
+                    StatTile(label: 'Current max', value: _formatMax(current)),
                 ]),
                 const SizedBox(height: 16),
                 if (finished && !pulled) ...[
@@ -865,12 +950,40 @@ class _MaxTestPageState extends ConsumerState<_MaxTestPage> {
                 ),
                 if (finished && pulled) ...[
                   const SizedBox(height: 8),
-                  FilledButton.icon(
-                    onPressed: () => _use(peakKg),
-                    icon: const Icon(Icons.check),
-                    label: Text('Use ${formatKg(peakKg)}'),
-                    style: FilledButton.styleFrom(minimumSize: tall),
-                  ),
+                  if (!fixed && grips.isEmpty) ...[
+                    Text(
+                      'Create a grip to keep it as the max of a hand, for '
+                      'custom workouts.',
+                      style: theme.textTheme.bodyMedium,
+                    ),
+                    const SizedBox(height: 8),
+                    OutlinedButton.icon(
+                      onPressed: () => openGripEditor(context),
+                      icon: const Icon(Icons.add),
+                      label: const Text('New Grip'),
+                      style: OutlinedButton.styleFrom(minimumSize: tall),
+                    ),
+                  ] else ...[
+                    if (!fixed) ...[
+                      Text(
+                        grip == null || hand == null
+                            ? 'Choose the grip and hand to save.'
+                            : 'Sets the targets of ${grip.name}, '
+                                  '${hand.label.toLowerCase()} hand, in custom '
+                                  'workouts.',
+                        style: theme.textTheme.bodyMedium,
+                      ),
+                      const SizedBox(height: 8),
+                    ],
+                    FilledButton.icon(
+                      onPressed: grip == null || hand == null || _saving
+                          ? null
+                          : () => _use(grip, hand, peakKg),
+                      icon: const Icon(Icons.check),
+                      label: Text('Use ${formatKg(peakKg)}'),
+                      style: FilledButton.styleFrom(minimumSize: tall),
+                    ),
+                  ],
                 ],
                 const SizedBox(height: 16),
                 LiveForceGraph(
@@ -880,11 +993,13 @@ class _MaxTestPageState extends ConsumerState<_MaxTestPage> {
                       ? measurement.currentKg
                       : null,
                 ),
-                const SizedBox(height: 8),
-                TextButton(
-                  onPressed: () => Navigator.maybePop(context),
-                  child: const Text('Cancel'),
-                ),
+                if (fixed) ...[
+                  const SizedBox(height: 8),
+                  TextButton(
+                    onPressed: () => Navigator.maybePop(context),
+                    child: const Text('Cancel'),
+                  ),
+                ],
               ],
             ),
           ),
