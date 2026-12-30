@@ -850,6 +850,7 @@ class _PeakForcePageState extends ConsumerState<_PeakForcePage> {
         : currentMax(training.maxes, grip.id, hand);
     final peakKg = recording.bestKg;
     final pulled = peakKg != null && peakKg > thresholdKg;
+    final missedRange = recording.missedRange;
     final finished = !recording.recording && recording.elapsedSeconds > 0;
     // Not while it saves either, which clears the pull once stored.
     final start = isConnected && !_starting && !_saving ? _start : null;
@@ -953,6 +954,10 @@ class _PeakForcePageState extends ConsumerState<_PeakForcePage> {
                 ),
                 if (finished && pulled) ...[
                   const SizedBox(height: 8),
+                  if (missedRange != null) ...[
+                    OutsideRangeWarning(range: missedRange),
+                    const SizedBox(height: 8),
+                  ],
                   if (!fixed && grips.isEmpty) ...[
                     Text(
                       'Create a grip to keep it as the max of a hand, for '

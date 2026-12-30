@@ -26,6 +26,7 @@ A Flutter app for calibrating, testing and communicating with [Crimpdeq](https:/
   cannot share files. Finished recordings are kept on the device, to open, export or delete
   later; the web keeps only the latest, until the page closes, and asks before a new one
   replaces it unless it was exported
+- A warning on a live recording, peak or benchmark outside the calibrated range the device reports
 - Training, following [OpenGrips](https://opengrips.xyz) with the Crimpdeq as the weight, on the
   navigation bar:
   - Warm-up: before climbing (Spark, then Photon) or before gripper training (a ramp on one

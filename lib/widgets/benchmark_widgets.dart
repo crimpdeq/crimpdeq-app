@@ -291,6 +291,7 @@ class _AddBenchmarkState extends ConsumerState<_AddBenchmark> {
     final bestKg = recording.bestKg;
     final minBenchmarkKg = _minBenchmarkKg(watchHoldThreshold(ref));
     final pulled = bestKg != null && bestKg > minBenchmarkKg;
+    final missedRange = recording.missedRange;
     final isConnected = watchConnected(ref);
     final windowSeconds =
         FiveSecondMax.windowUs / Duration.microsecondsPerSecond;
@@ -381,6 +382,10 @@ class _AddBenchmarkState extends ConsumerState<_AddBenchmark> {
               ),
             if (!recording.recording && pulled) ...[
               const SizedBox(height: 8),
+              if (missedRange != null) ...[
+                OutsideRangeWarning(range: missedRange),
+                const SizedBox(height: 8),
+              ],
               if (tool == null || hand == null)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 8),

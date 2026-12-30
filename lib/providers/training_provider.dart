@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../analysis/calibration_curve.dart';
 import '../analysis/force_trace.dart';
 import '../analysis/hold_tracker.dart';
 import '../analysis/opengrips_curve.dart';
@@ -446,6 +447,9 @@ typedef BenchmarkRecording = ({
   /// The best 5 s, or the highest reading of a max test.
   double? bestKg,
 
+  /// The calibrated range in kg, when [bestKg] is outside it.
+  ({double min, double max})? missedRange,
+
   /// The latest force of the pull.
   List<FlSpot> trace,
 });
@@ -454,6 +458,7 @@ const BenchmarkRecording _noRecording = (
   recording: false,
   elapsedSeconds: 0,
   bestKg: null,
+  missedRange: null,
   trace: [],
 );
 
@@ -547,12 +552,14 @@ class BenchmarkRecorder extends Notifier<BenchmarkRecording> {
           _startedMeasurement = started;
           double? highestKg;
           final fiveSecondMax = FiveSecondMax();
+          final range = RangeCheck();
           final trace = ForceTrace();
           final pull = HoldTracker(thresholdKg: thresholdKg);
           state = (
             recording: true,
             elapsedSeconds: 0,
             bestKg: null,
+            missedRange: null,
             trace: const [],
           );
           _samples = ref.read(progressorProvider.notifier).sampleBatches.listen(
@@ -565,6 +572,15 @@ class BenchmarkRecorder extends Notifier<BenchmarkRecording> {
                 highestKg = max(highestKg ?? sample.weightKg, sample.weightKg);
               }
               trace.addAll(samples);
+              final bestKg = maxTest
+                  ? highestKg
+                  : pull.heldUs >= FiveSecondMax.windowUs
+                  ? fiveSecondMax.bestKg
+                  : null;
+              range.add(
+                bestKg,
+                ref.read(progressorProvider).calibration.details,
+              );
               // Publish at the displayed resolution, a tenth of a second.
               final next = (
                 recording: true,
@@ -572,11 +588,8 @@ class BenchmarkRecorder extends Notifier<BenchmarkRecording> {
                     ((maxTest ? fiveSecondMax.elapsedUs : pull.heldUs) ~/
                         100000) /
                     10,
-                bestKg: maxTest
-                    ? highestKg
-                    : pull.heldUs >= FiveSecondMax.windowUs
-                    ? fiveSecondMax.bestKg
-                    : null,
+                bestKg: bestKg,
+                missedRange: range.missedRange,
                 trace: trace.points,
               );
               if (next != state) state = next;
@@ -598,6 +611,7 @@ class BenchmarkRecorder extends Notifier<BenchmarkRecording> {
       recording: false,
       elapsedSeconds: state.elapsedSeconds,
       bestKg: state.bestKg,
+      missedRange: state.missedRange,
       trace: state.trace,
     );
     if (_startedMeasurement) {

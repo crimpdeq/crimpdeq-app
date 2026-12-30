@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crimpdeq/analysis/calibration_curve.dart';
 import 'package:crimpdeq/analysis/opengrips_curve.dart';
 import 'package:crimpdeq/analysis/warmup.dart';
 import 'package:crimpdeq/models/live_models.dart';
@@ -23,6 +24,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../support/calibration_details.dart';
 import '../support/declining_store.dart';
 import '../support/fake_notifications.dart';
 import '../support/suspension.dart';
@@ -58,6 +60,9 @@ class _MeasuringProgressor extends ProgressorNotifier {
 
   void setMeasuring(bool isMeasuring) =>
       state = state.copyWith.measurement(isMeasuring: isMeasuring);
+
+  void setCalibration(CalibrationDetails? details) =>
+      state = state.copyWith.calibration(details: details);
 
   void link() => state = state.copyWith.connection(
     lost: false,
@@ -990,6 +995,7 @@ void main() {
     expect(finished.attempts, hasLength(2));
     // Not saved without a place to keep it, as on the web.
     expect(finished.id, isNull);
+    expect(live().missedRange, isNull);
     expect(live().saveError, isNull);
     expect(feedback.events, ['screen true', 'screen false']);
 
@@ -1002,6 +1008,62 @@ void main() {
     expect(live().recording, isFalse);
     expect(current().samples, hasLength(5));
     expect(current().peak, const FlSpot(0, 15));
+
+    // A peak beyond the heaviest calibration point is flagged, until the next,
+    // also when the device disconnects, which forgets the calibration.
+    device
+      ..link()
+      ..setCalibration(heavyCalibration());
+    await recorder.start();
+    device.samples.add(_pull(90, 0.5, 0));
+    await tester.pump();
+    device
+      ..setCalibration(null)
+      ..drop();
+    await tester.pump();
+    expect(live().recording, isFalse);
+    expect(live().missedRange, (min: 0.0, max: 82.0));
+    device
+      ..link()
+      ..setCalibration(heavyCalibration());
+    await recorder.start();
+    expect(live().missedRange, isNull);
+
+    // Resetting the maximum drops the warning with it.
+    device.samples.add(_pull(90, 0.5, 0));
+    await tester.pump();
+    recorder.resetPeak();
+    await recorder.finish();
+    expect(live().missedRange, isNull);
+  });
+
+  testWidgets('checks a peak against the calibration it was pulled with', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final container = ProviderContainer(
+      overrides: [progressorProvider.overrideWith(_MeasuringProgressor.new)],
+    );
+    addTearDown(container.dispose);
+    final device =
+        container.read(progressorProvider.notifier) as _MeasuringProgressor
+          ..setCalibration(heavyCalibration());
+    final recorder = container.read(gripMaxRecorderProvider.notifier);
+    BenchmarkRecording peak() => container.read(gripMaxRecorderProvider);
+
+    await recorder.start();
+    device.samples.add(_pull(80, 0.5, 0));
+    await tester.pump();
+    expect(peak().missedRange, isNull);
+    device.samples.add(_pull(90, 0.5, 500));
+    await tester.pump();
+    await recorder.stop();
+    expect(peak().missedRange, (min: 0.0, max: 82.0));
+    // Such as after another tare.
+    device.setCalibration(null);
+    expect(peak().missedRange, (min: 0.0, max: 82.0));
+    recorder.clear();
+    expect(peak().missedRange, isNull);
   });
 
   testWidgets('shows a peak at the very end of a live recording', (

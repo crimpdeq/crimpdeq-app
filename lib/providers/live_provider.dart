@@ -4,6 +4,7 @@ import 'dart:collection';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../analysis/calibration_curve.dart';
 import '../analysis/force_recording.dart';
 import '../models/live_models.dart';
 import '../models/progressor_models.dart';
@@ -27,6 +28,7 @@ class LiveRecorder extends Notifier<LiveState> {
   // The trace last published: the state's lists are copies, which compare
   // element by element.
   List<FlSpot> _publishedTrace = const [];
+  RangeCheck _range = RangeCheck();
   bool _startedMeasurement = false;
   // The id of the saved recording to open, while its file is read.
   String? _opening;
@@ -103,6 +105,7 @@ class LiveRecorder extends Notifier<LiveState> {
         begin: (started) {
           _startedMeasurement = started;
           _recording = ForceRecording(thresholdKg: thresholdKg);
+          _range = RangeCheck();
           state = LiveState(
             recording: true,
             current: LiveRecording(
@@ -125,6 +128,10 @@ class LiveRecorder extends Notifier<LiveState> {
   void _add(List<WeightMeasurement> batch) {
     final recording = _recording!;
     recording.addAll(batch);
+    _range.add(
+      recording.peak?.y,
+      ref.read(progressorProvider).calibration.details,
+    );
     // With each point of the trace, ten times a second.
     if (!identical(recording.trace.points, _publishedTrace)) _publish();
   }
@@ -146,6 +153,7 @@ class LiveRecorder extends Notifier<LiveState> {
   void resetPeak() {
     if (!state.recording) return;
     _recording!.resetPeak();
+    _range = RangeCheck();
     _publish();
   }
 
@@ -158,6 +166,7 @@ class LiveRecorder extends Notifier<LiveState> {
     _recording = null;
     // Not recording first, so stopping the measurement does not restart it.
     state = LiveState(
+      missedRange: _range.missedRange,
       current: state.current!.copyWith(
         trace: recording.trace.points,
         peak: recording.peak,

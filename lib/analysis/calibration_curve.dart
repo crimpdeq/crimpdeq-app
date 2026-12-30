@@ -153,6 +153,24 @@ class CalibrationDetails {
   }
 }
 
+/// Checks the best reading of a pull against the calibrated range as it is
+/// measured: a later tare or disconnection changes what the device reports.
+class RangeCheck {
+  double? _checkedKg;
+
+  /// The range in kg, when the best reading is outside it.
+  ({double min, double max})? missedRange;
+
+  /// Checks [bestKg], once for each new one and once [details] can tell.
+  void add(double? bestKg, CalibrationDetails? details) {
+    if (bestKg == null || bestKg == _checkedKg) return;
+    final outside = details?.isOutsideRange(bestKg);
+    if (outside == null) return;
+    _checkedKg = bestKg;
+    missedRange = outside ? details!.loadRangeKg : null;
+  }
+}
+
 /// Collects the calibration detail notifications into [CalibrationDetails].
 class CalibrationDetailsReader {
   CalibrationInfo? _info;
