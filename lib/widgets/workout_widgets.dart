@@ -822,7 +822,13 @@ class _WorkoutTimer extends ConsumerWidget {
           : '+${formatClock((-remaining).floor())}';
       progress = (workout.heldSeconds / target).clamp(0, 1);
       instruction = pulling
-          ? _ForceVsTarget(targetKg: view.targetKg)
+          ? workout.measured
+                ? _ForceVsTarget(targetKg: view.targetKg)
+                : Text(
+                    'Hold',
+                    style: textTheme.titleMedium,
+                    textAlign: TextAlign.center,
+                  )
           : Text(
               workout.waitingForRelease
                   ? 'Release the Crimpdeq, then pull to start'
@@ -843,26 +849,28 @@ class _WorkoutTimer extends ConsumerWidget {
       );
       // A reading above the threshold through the rest is taken for a load
       // left on, which the next hold waits to drop.
-      warning = Consumer(
-        builder: (context, ref, _) {
-          final currentKg = _watchCurrentKg(ref) ?? 0;
-          return currentKg > thresholdKg
-              ? Text(
-                  'Over ${formatKg(thresholdKg)} at rest: the next hold waits '
-                  'for a release, or tare it unloaded.',
-                  style: textTheme.bodyMedium?.copyWith(
-                    color: colorScheme.error,
-                  ),
-                )
-              : currentKg.abs() > _unloadedToleranceKg
-              ? Text(
-                  'It reads ${formatKg(currentKg)} unloaded: tare it, so the '
-                  'forces start from zero.',
-                  style: textTheme.bodySmall,
-                )
-              : const SizedBox.shrink();
-        },
-      );
+      warning = !workout.measured
+          ? null
+          : Consumer(
+              builder: (context, ref, _) {
+                final currentKg = _watchCurrentKg(ref) ?? 0;
+                return currentKg > thresholdKg
+                    ? Text(
+                        'Over ${formatKg(thresholdKg)} at rest: the next hold waits '
+                        'for a release, or tare it unloaded.',
+                        style: textTheme.bodyMedium?.copyWith(
+                          color: colorScheme.error,
+                        ),
+                      )
+                    : currentKg.abs() > _unloadedToleranceKg
+                    ? Text(
+                        'It reads ${formatKg(currentKg)} unloaded: tare it, so the '
+                        'forces start from zero.',
+                        style: textTheme.bodySmall,
+                      )
+                    : const SizedBox.shrink();
+              },
+            );
     }
     final redo = switch (view.redo) {
       final redo? when !holdPhase => Tooltip(
@@ -906,7 +914,11 @@ class _WorkoutTimer extends ConsumerWidget {
             Row(
               children: [
                 PhasePill(
-                  label: timerLabel(workout.phase, pulling: pulling),
+                  label: timerLabel(
+                    workout.phase,
+                    pulling: pulling,
+                    first: workout.actualSeconds.isEmpty,
+                  ),
                   color: phaseColor,
                 ),
                 const SizedBox(width: 12),
@@ -958,7 +970,18 @@ class _WorkoutTimer extends ConsumerWidget {
             const SizedBox(height: 16),
             instruction,
             const SizedBox(height: 12),
-            Expanded(child: isConnected ? graph : const LostConnection()),
+            Expanded(
+              child: !workout.measured
+                  ? Center(
+                      child: Text(
+                        'Timer only: the force is not measured.',
+                        style: textTheme.bodySmall,
+                      ),
+                    )
+                  : isConnected
+                  ? graph
+                  : const LostConnection(),
+            ),
             ?warning,
             const SizedBox(height: 16),
             RepBars(

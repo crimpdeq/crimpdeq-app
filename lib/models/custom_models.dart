@@ -393,6 +393,7 @@ class CustomRun {
     required this.templateId,
     required this.name,
     required this.blocks,
+    this.measured = true,
   });
 
   CustomRun.fromJson(Map<String, Object?> json)
@@ -402,7 +403,8 @@ class CustomRun {
       blocks = [
         for (final block in json['blocks']! as List)
           RunBlock.fromJson(block as Map<String, Object?>),
-      ];
+      ],
+      measured = json['measured'] as bool? ?? true;
 
   /// Of the session it saves, so its results save once.
   final String id;
@@ -412,9 +414,34 @@ class CustomRun {
   /// At least one.
   final List<RunBlock> blocks;
 
-  late final List<CustomHold> schedule = customSchedule([
-    for (final block in blocks) block.block,
-  ]);
+  /// Whether the Crimpdeq times the holds, instead of the clock alone.
+  final bool measured;
+
+  /// Time to reach the grip before the first hold on the clock.
+  static const readySeconds = 10;
+
+  /// Shortest countdown before each other hold on the clock, which does not
+  /// wait for the pull.
+  static const countdownSeconds = 3;
+
+  late final List<CustomHold> schedule = [
+    for (final hold in customSchedule([
+      for (final block in blocks) block.block,
+    ]))
+      if (measured)
+        hold
+      else
+        (
+          block: hold.block,
+          set: hold.set,
+          rep: hold.rep,
+          rest: hold.rest,
+          restSeconds: max(
+            hold.restSeconds,
+            hold.rest == null ? readySeconds : countdownSeconds,
+          ),
+        ),
+  ];
 
   RunBlock blockOf(CustomHold hold) => blocks[hold.block];
 
@@ -423,6 +450,7 @@ class CustomRun {
     'templateId': templateId,
     'name': name,
     'blocks': blocks,
+    if (!measured) 'measured': false,
   };
 }
 
@@ -569,7 +597,15 @@ const CustomTraining noCustomTraining = (
 );
 
 /// Why a block keeps a custom workout from starting.
-enum BlockIssue { gripMissing, gripArchived, maxMissing, targetTooLight }
+enum BlockIssue {
+  gripMissing,
+  gripArchived,
+  maxMissing,
+  targetTooLight;
+
+  /// Whether it matters without the Crimpdeq, whose targets need a max.
+  bool get blocksTimer => this == gripMissing || this == gripArchived;
+}
 
 /// A block of a custom workout with the grip and max it would start with now.
 typedef ResolvedBlock = ({
@@ -612,19 +648,30 @@ ResolvedBlock resolveBlock(
 }
 
 /// [template] ready to run with its resolved [blocks], null while one has an
-/// issue.
-CustomRun? customRun(WorkoutTemplate template, List<ResolvedBlock> blocks) {
-  if (blocks.isEmpty || blocks.any((block) => block.issue != null)) return null;
+/// issue. Not [measured], it runs on the clock, without targets.
+CustomRun? customRun(
+  WorkoutTemplate template,
+  List<ResolvedBlock> blocks, {
+  bool measured = true,
+}) {
+  if (blocks.isEmpty ||
+      blocks.any(
+        (block) =>
+            measured ? block.issue != null : block.issue?.blocksTimer ?? false,
+      )) {
+    return null;
+  }
   return CustomRun(
     id: newId(),
     templateId: template.id,
     name: template.name,
+    measured: measured,
     blocks: [
       for (final (:block, :grip, :maxKg, targetKg: _, issue: _) in blocks)
         RunBlock(
           block: block,
           grip: grip!,
-          maxKg: block.percent == null ? null : maxKg,
+          maxKg: block.percent == null || !measured ? null : maxKg,
         ),
     ],
   );

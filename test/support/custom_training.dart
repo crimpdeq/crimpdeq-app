@@ -66,10 +66,12 @@ CustomRun runOf(
   List<WorkoutBlock> blocks, {
   CustomTraining? from,
   double thresholdKg = 2,
+  bool measured = true,
 }) => customRun(
   WorkoutTemplate(id: 'template', name: 'Edge and pockets', blocks: blocks),
   [
     for (final block in blocks)
       resolveBlock(block, from ?? training, thresholdKg: thresholdKg),
   ],
+  measured: measured,
 )!;

@@ -433,6 +433,93 @@ void main() {
     expect(state().actualSeconds, hasLength(1));
   });
 
+  testWidgets('runs on the clock alone, saved as not measured', (tester) async {
+    final feedback = _Feedback();
+    final container = _container(feedback);
+    addTearDown(container.dispose);
+    final workout = container.read(workoutProvider.notifier);
+    WorkoutState state() => container.read(workoutProvider);
+    final progressor =
+        container.read(progressorProvider.notifier) as _Progressor;
+    // Neither a device nor a max.
+    progressor.drop();
+    final run = runOf(
+      [_block(reps: 3, rest: 0)],
+      from: (
+        grips: training.grips,
+        maxes: const [],
+        templates: const [],
+        sessions: const [],
+      ),
+      measured: false,
+    );
+    expect(run.blocks.single.targetKg, isNull);
+    await workout.startCustom(run);
+    expect(state().phase, WorkoutPhase.rest);
+    expect(state().restRemainingSeconds, 10);
+    expect(container.read(progressorProvider).measurement.isMeasuring, isFalse);
+    await tester.pump(const Duration(seconds: 10));
+    expect(state().phase, WorkoutPhase.hold);
+    expect(feedback.cues, [
+      WorkoutCue.restWarning,
+      WorkoutCue.countdown,
+      WorkoutCue.countdown,
+      WorkoutCue.go,
+    ]);
+    await tester.pump(const Duration(seconds: 2));
+    expect(state().actualSeconds, [2]);
+
+    // A device that comes and goes changes nothing.
+    await progressor.startMeasurement();
+    progressor.drop();
+    await tester.pump();
+    // Without a rest, still a countdown.
+    expect(state().phase, WorkoutPhase.rest);
+    expect(state().restRemainingSeconds, 3);
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pump(const Duration(seconds: 1));
+    workout.finishRep();
+    expect(state().actualSeconds, [2, 1]);
+
+    // A rep ended by accident holds again after a countdown.
+    workout.redoRep();
+    expect(state().actualSeconds, [2]);
+    expect(state().restRemainingSeconds, 3);
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pump(const Duration(seconds: 1));
+    await workout.stopKeepingReps();
+    expect(state().actualSeconds, [2, 1]);
+    expect(state().repForcesKg, [null, null]);
+
+    await workout.save(perceivedExertion: 5, notes: '');
+    final saved = (await container.read(customTrainingProvider.future))
+        .sessions
+        .single;
+    final session = CustomSession.fromJson(
+      jsonDecode(jsonEncode(saved)) as Map<String, Object?>,
+    );
+    expect(session.run.measured, isFalse);
+    expect(session.isValid, isTrue);
+  });
+
+  testWidgets('cuts a rest on the clock to its countdown', (tester) async {
+    final container = _container();
+    addTearDown(container.dispose);
+    final workout = container.read(workoutProvider.notifier);
+    WorkoutState state() => container.read(workoutProvider);
+    await workout.startCustom(runOf([_block(rest: 60)], measured: false));
+    workout
+      ..togglePause()
+      ..skip();
+    expect(state().paused, isFalse);
+    expect(state().restRemainingSeconds, 3);
+    workout.skip();
+    expect(state().phase, WorkoutPhase.hold);
+    await tester.pump(const Duration(seconds: 2));
+    expect(state().restRemainingSeconds, 60);
+    await workout.stop();
+  });
+
   testWidgets('cues the start and end of each hold once', (tester) async {
     final feedback = _Feedback();
     final container = _container(feedback);

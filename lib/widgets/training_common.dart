@@ -1083,10 +1083,14 @@ class PhasePill extends StatelessWidget {
 }
 
 /// What a workout or warm-up waits for, as its [PhasePill] says: the pull, its
-/// end, or the end of the rest.
-String timerLabel(WorkoutPhase phase, {required bool pulling}) =>
-    phase != WorkoutPhase.hold
-    ? 'Rest'
+/// end, or the end of the rest, which is the time to get ready for the [first]
+/// hold.
+String timerLabel(
+  WorkoutPhase phase, {
+  required bool pulling,
+  bool first = false,
+}) => phase != WorkoutPhase.hold
+    ? (first ? 'Ready' : 'Rest')
     : pulling
     ? 'Pull'
     : 'Ready';
