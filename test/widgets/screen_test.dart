@@ -1785,22 +1785,22 @@ void main() {
     expect(find.text('Photon · #1 in Oct'), findsOne);
     expect(find.text('Photon · #2 in Oct'), findsOne);
     expect(find.text('Right hand'), findsNWidgets(2));
-    // The mean hold against the mean target, and the reps held.
+    // The mean hold against the mean target. The totals are in the details.
     expect(find.text('Avg hold'), findsNWidgets(3));
-    expect(find.text('Reps held'), findsNWidgets(3));
     expect(find.text('Left hand'), findsOne);
-    expect(find.text('12:34'), findsOne);
-    expect(find.text('2:48'), findsOne);
-    expect(find.text('1680 kg·s'), findsOne);
-    // Without a stored duration.
-    expect(find.text('—'), findsOne);
-    expect(find.text('826 kg·s'), findsOne);
+    expect(find.text('Workload'), findsNothing);
+    // The latest workout comes first, and the curves behind a tap.
+    expect(
+      tester.getTopLeft(find.text('Photon · #2 in Oct')).dy,
+      lessThan(tester.getTopLeft(find.text('Photon · #1 in Oct')).dy),
+    );
+    expect(find.byType(ForceCurveGraph), findsNothing);
     // Mean deltas of -8 s and -2 s for the right hand, 0 s for the left.
     expect(find.text('-8.0 s'), findsOne);
     expect(find.text('-2.0 s'), findsOne);
     expect(find.text('0.0 s'), findsOne);
     // Only the latest right hand has a previous workout to compare with.
-    expect(find.text('+6.0 s vs previous'), findsOne);
+    expect(find.text('+0.3 kg, holds +6.0 s vs previous'), findsOne);
 
     final latest = find.text('Tue 27 Oct · 10:00');
     await tester.ensureVisible(latest);
@@ -1809,13 +1809,17 @@ void main() {
     expect(find.text('Strength · Photon'), findsOne);
     expect(find.text('Tue 27 Oct · 10:00 · Photon · #2 in Oct'), findsOne);
     expect(find.text('Felt good'), findsOne);
+    expect(find.text('12:34'), findsOne);
+    expect(find.text('2:48'), findsOne);
+    expect(find.text('1680 kg·s'), findsOne);
+    expect(find.text('Reps held'), findsNWidgets(2));
     expect(
       find.text('20% BW · 20 s rest · under load 1:22 · 992 kg·s'),
       findsOne,
     );
     expect(
       find.text(
-        'vs Mon 26 Oct · 10:00: force +0.3 kg, Avg Δ +6.0 s, '
+        'vs Mon 26 Oct · 10:00: force +0.3 kg, holds +6.0 s, '
         'workload +166 kg·s',
       ),
       findsOne,
@@ -1868,8 +1872,8 @@ void main() {
     // 50 and 36 s held of 50 and 36 s planned; of 56 and 36 s expected.
     expect(find.text('0.0 s'), findsOne);
     expect(find.text('-3.0 s'), findsOne);
-    // Their deltas are against different targets.
-    expect(find.textContaining('vs previous'), findsNothing);
+    // Their deltas are against different targets, so only the force compares.
+    expect(find.text('0.0 kg vs previous'), findsOne);
 
     await tester.tap(find.text('Tue 27 Oct · 10:00'));
     await tester.pumpAndSettle();
@@ -1909,6 +1913,8 @@ void main() {
       deviceTools: false,
     );
     await _openPage(tester, 'History');
+    await tester.tap(find.text('Force curves'));
+    await tester.pumpAndSettle();
 
     expect(find.text('Photon force curve'), findsOne);
     expect(find.text('Spark force curve'), findsOne);
@@ -1917,7 +1923,11 @@ void main() {
       findsOne,
     );
 
+    await tester.pageBack();
+    await tester.pumpAndSettle();
     await _select(tester, 'Photon');
+    await tester.tap(find.text('Force curve'));
+    await tester.pumpAndSettle();
     expect(find.text('Photon force curve'), findsOne);
     expect(find.text('Spark force curve'), findsNothing);
   });
@@ -1962,7 +1972,7 @@ void main() {
       await tester.pumpAndSettle();
     }
     expect(find.text('Day 0'), findsOne);
-    expect(find.text('+10.0 s vs previous'), findsOne);
+    expect(find.text('0.0 kg, holds +10.0 s vs previous'), findsOne);
     expect(find.byType(StripedCard).evaluate().length, lessThan(12));
   });
 
@@ -3115,7 +3125,10 @@ void main() {
     await tester.tap(find.text('View History'));
     await tester.pumpAndSettle();
     // Saved at the end of its last rep, in October.
-    expect(find.text('Photon · #1 in Oct'), findsOne);
+    final saved = find.text('Photon · #1 in Oct');
+    expect(saved, findsOne);
+    await tester.tap(saved);
+    await tester.pumpAndSettle();
     expect(find.text('6:40'), findsOne);
   });
 
