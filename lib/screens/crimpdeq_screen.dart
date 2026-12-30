@@ -305,7 +305,7 @@ class _CrimpdeqAppBar extends ConsumerWidget implements PreferredSizeWidget {
               child: ListTile(
                 leading: Icon(Icons.settings_outlined),
                 title: Text('Settings'),
-                subtitle: Text('Theme, hold threshold and your data'),
+                subtitle: Text('Theme, hold threshold, sounds and your data'),
               ),
             ),
             const PopupMenuItem(
