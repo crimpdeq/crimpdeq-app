@@ -883,6 +883,28 @@ void main() {
     expect(current().peak, const FlSpot(0, 15));
   });
 
+  testWidgets('shows a peak at the very end of a live recording', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final container = _measuring();
+    addTearDown(container.dispose);
+    final device =
+        container.read(progressorProvider.notifier) as _MeasuringProgressor;
+    device.link();
+    final recorder = container.read(liveRecorderProvider.notifier);
+    await recorder.start();
+    device.samples.add([
+      ..._pull(5, 1.1, 0),
+      const WeightMeasurement(weightKg: 30, timestampUs: 1050000),
+    ]);
+    await tester.pump();
+    await recorder.finish();
+    final finished = container.read(liveRecorderProvider).current!;
+    expect(finished.peak, const FlSpot(1.05, 30));
+    expect(finished.trace.last, finished.peak);
+  });
+
   testWidgets('publishes a live recording with each point, not each batch', (
     tester,
   ) async {

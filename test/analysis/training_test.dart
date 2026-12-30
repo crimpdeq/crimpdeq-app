@@ -471,6 +471,35 @@ void main() {
       expect(window[1].x, greaterThan(fromX));
     });
 
+    test('ends a recording at its last sample', () {
+      final trace = ForceTrace.recording()
+        ..addAll([
+          for (final (ms, kg) in [
+            (0, 5.0),
+            (100, 6.0),
+            // Under 0.1 s since the last point.
+            (120, 30.0),
+            (140, 4.0),
+            (160, 9.0),
+          ])
+            WeightMeasurement(weightKg: kg, timestampUs: ms * 1000),
+        ]);
+      expect(trace.points.last, const FlSpot(0.1, 6));
+      trace.end();
+      const ended = [
+        FlSpot(0, 5),
+        FlSpot(0.1, 6),
+        FlSpot(0.12, 30),
+        FlSpot(0.14, 4),
+        FlSpot(0.16, 9),
+      ];
+      expect(trace.points, ended);
+      // Once, and nothing without samples.
+      trace.end();
+      expect(trace.points, ended);
+      expect((ForceTrace.recording()..end()).points, isEmpty);
+    });
+
     test('continues after the timeline restarts', () {
       final trace = ForceTrace();
       _samples(_repeat(10, 2)).forEach((sample) => trace.addAll([sample]));
