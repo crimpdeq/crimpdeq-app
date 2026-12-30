@@ -336,7 +336,8 @@ mixin _$LiveState {
  bool get starting; bool get recording;/// The running recording, or the finished one shown: the latest, or a
 /// saved one opened.
  LiveRecording? get current;/// Why the latest recording could not be saved.
- String? get saveError;
+ String? get saveError;/// Whether [current] was exported since it finished.
+ bool get exported;
 /// Create a copy of LiveState
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -348,20 +349,20 @@ $LiveStateCopyWith<LiveState> get copyWith => _$LiveStateCopyWithImpl<LiveState>
 @override
 bool operator ==(Object other) {
   final _this = this as LiveState;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is LiveState&&(identical(other.starting, _this.starting) || other.starting == _this.starting)&&(identical(other.recording, _this.recording) || other.recording == _this.recording)&&(identical(other.current, _this.current) || other.current == _this.current)&&(identical(other.saveError, _this.saveError) || other.saveError == _this.saveError));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is LiveState&&(identical(other.starting, _this.starting) || other.starting == _this.starting)&&(identical(other.recording, _this.recording) || other.recording == _this.recording)&&(identical(other.current, _this.current) || other.current == _this.current)&&(identical(other.saveError, _this.saveError) || other.saveError == _this.saveError)&&(identical(other.exported, _this.exported) || other.exported == _this.exported));
 }
 
 
 @override
 int get hashCode {
   final _this = this as LiveState;
-  return Object.hash(runtimeType,_this.starting,_this.recording,_this.current,_this.saveError);
+  return Object.hash(runtimeType,_this.starting,_this.recording,_this.current,_this.saveError,_this.exported);
 }
 
 @override
 String toString() {
   final _this = this as LiveState;
-  return 'LiveState(starting: ${_this.starting}, recording: ${_this.recording}, current: ${_this.current}, saveError: ${_this.saveError})';
+  return 'LiveState(starting: ${_this.starting}, recording: ${_this.recording}, current: ${_this.current}, saveError: ${_this.saveError}, exported: ${_this.exported})';
 }
 
 
@@ -372,7 +373,7 @@ abstract mixin class $LiveStateCopyWith<$Res>  {
   factory $LiveStateCopyWith(LiveState value, $Res Function(LiveState) _then) = _$LiveStateCopyWithImpl;
 @useResult
 $Res call({
- bool starting, bool recording, LiveRecording? current, String? saveError
+ bool starting, bool recording, LiveRecording? current, String? saveError, bool exported
 });
 
 
@@ -389,13 +390,14 @@ class _$LiveStateCopyWithImpl<$Res>
 
 /// Create a copy of LiveState
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? starting = null,Object? recording = null,Object? current = freezed,Object? saveError = freezed,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? starting = null,Object? recording = null,Object? current = freezed,Object? saveError = freezed,Object? exported = null,}) {
   return _then(LiveState(
 starting: null == starting ? _self.starting : starting // ignore: cast_nullable_to_non_nullable
 as bool,recording: null == recording ? _self.recording : recording // ignore: cast_nullable_to_non_nullable
 as bool,current: freezed == current ? _self.current : current // ignore: cast_nullable_to_non_nullable
 as LiveRecording?,saveError: freezed == saveError ? _self.saveError : saveError // ignore: cast_nullable_to_non_nullable
-as String?,
+as String?,exported: null == exported ? _self.exported : exported // ignore: cast_nullable_to_non_nullable
+as bool,
   ));
 }
 /// Create a copy of LiveState
@@ -489,10 +491,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( bool starting,  bool recording,  LiveRecording? current,  String? saveError)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( bool starting,  bool recording,  LiveRecording? current,  String? saveError,  bool exported)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _LiveState() when $default != null:
-return $default(_that.starting,_that.recording,_that.current,_that.saveError);case _:
+return $default(_that.starting,_that.recording,_that.current,_that.saveError,_that.exported);case _:
   return orElse();
 
 }
@@ -510,10 +512,10 @@ return $default(_that.starting,_that.recording,_that.current,_that.saveError);ca
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( bool starting,  bool recording,  LiveRecording? current,  String? saveError)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( bool starting,  bool recording,  LiveRecording? current,  String? saveError,  bool exported)  $default,) {final _that = this;
 switch (_that) {
 case _LiveState():
-return $default(_that.starting,_that.recording,_that.current,_that.saveError);}
+return $default(_that.starting,_that.recording,_that.current,_that.saveError,_that.exported);}
 }
 /// A variant of `when` that fallback to returning `null`
 ///
@@ -527,10 +529,10 @@ return $default(_that.starting,_that.recording,_that.current,_that.saveError);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( bool starting,  bool recording,  LiveRecording? current,  String? saveError)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( bool starting,  bool recording,  LiveRecording? current,  String? saveError,  bool exported)?  $default,) {final _that = this;
 switch (_that) {
 case _LiveState() when $default != null:
-return $default(_that.starting,_that.recording,_that.current,_that.saveError);case _:
+return $default(_that.starting,_that.recording,_that.current,_that.saveError,_that.exported);case _:
   return null;
 
 }
@@ -542,7 +544,7 @@ return $default(_that.starting,_that.recording,_that.current,_that.saveError);ca
 
 
 class _LiveState implements LiveState {
-  const _LiveState({this.starting = false, this.recording = false, this.current, this.saveError});
+  const _LiveState({this.starting = false, this.recording = false, this.current, this.saveError, this.exported = false});
   
 
 /// Waiting for the device to measure, before recording.
@@ -553,6 +555,8 @@ class _LiveState implements LiveState {
 @override final  LiveRecording? current;
 /// Why the latest recording could not be saved.
 @override final  String? saveError;
+/// Whether [current] was exported since it finished.
+@override@JsonKey() final  bool exported;
 
 /// Create a copy of LiveState
 /// with the given fields replaced by the non-null parameter values.
@@ -564,18 +568,18 @@ _$LiveStateCopyWith<_LiveState> get copyWith => __$LiveStateCopyWithImpl<_LiveSt
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _LiveState&&(identical(other.starting, starting) || other.starting == starting)&&(identical(other.recording, recording) || other.recording == recording)&&(identical(other.current, current) || other.current == current)&&(identical(other.saveError, saveError) || other.saveError == saveError));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _LiveState&&(identical(other.starting, starting) || other.starting == starting)&&(identical(other.recording, recording) || other.recording == recording)&&(identical(other.current, current) || other.current == current)&&(identical(other.saveError, saveError) || other.saveError == saveError)&&(identical(other.exported, exported) || other.exported == exported));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,starting,recording,current,saveError);
+    return Object.hash(runtimeType,starting,recording,current,saveError,exported);
 }
 
 @override
 String toString() {
-    return 'LiveState(starting: $starting, recording: $recording, current: $current, saveError: $saveError)';
+    return 'LiveState(starting: $starting, recording: $recording, current: $current, saveError: $saveError, exported: $exported)';
 }
 
 
@@ -586,7 +590,7 @@ abstract mixin class _$LiveStateCopyWith<$Res> implements $LiveStateCopyWith<$Re
   factory _$LiveStateCopyWith(_LiveState value, $Res Function(_LiveState) _then) = __$LiveStateCopyWithImpl;
 @override @useResult
 $Res call({
- bool starting, bool recording, LiveRecording? current, String? saveError
+ bool starting, bool recording, LiveRecording? current, String? saveError, bool exported
 });
 
 
@@ -603,13 +607,14 @@ class __$LiveStateCopyWithImpl<$Res>
 
 /// Create a copy of LiveState
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? starting = null,Object? recording = null,Object? current = freezed,Object? saveError = freezed,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? starting = null,Object? recording = null,Object? current = freezed,Object? saveError = freezed,Object? exported = null,}) {
   return _then(_LiveState(
 starting: null == starting ? _self.starting : starting // ignore: cast_nullable_to_non_nullable
 as bool,recording: null == recording ? _self.recording : recording // ignore: cast_nullable_to_non_nullable
 as bool,current: freezed == current ? _self.current : current // ignore: cast_nullable_to_non_nullable
 as LiveRecording?,saveError: freezed == saveError ? _self.saveError : saveError // ignore: cast_nullable_to_non_nullable
-as String?,
+as String?,exported: null == exported ? _self.exported : exported // ignore: cast_nullable_to_non_nullable
+as bool,
   ));
 }
 

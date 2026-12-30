@@ -48,6 +48,9 @@ sealed class LiveState with _$LiveState {
 
     /// Why the latest recording could not be saved.
     String? saveError,
+
+    /// Whether [current] was exported since it finished.
+    @Default(false) bool exported,
   }) = _LiveState;
 }
 
