@@ -684,8 +684,9 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
       hold.add(sample);
       if (endsAtTarget && (hold.failed || hold.heldSeconds >= target)) {
         finishRep();
-        // The rest of the batch can have the release the next hold waits for.
-        _track(samples.sublist(index + 1));
+        // The next hold waits for a release: the sample that ended a released
+        // hold shows it, or the rest of the batch can have it.
+        _track(samples.sublist(hold.failed ? index : index + 1));
         return;
       }
     }

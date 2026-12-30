@@ -221,6 +221,23 @@ void main() {
       workout.addSamples(samples(28, 10));
       expect(state().holding, isTrue, reason: '$rest s rest');
       await workout.stop();
+
+      // Released early: the rep ends with the last sample of the batch, a
+      // second below the threshold.
+      await workout.startCustom(runOf([_block(rest: rest)]));
+      workout.addSamples([
+        ...samples(0, 1),
+        ...samples(28, 11),
+        ...samples(0, 10),
+      ]);
+      expect(state().actualSeconds.single, closeTo(1, 1e-9));
+      if (rest > 0) {
+        workout.addSamples(samples(28, 1));
+        await tester.pump(Duration(seconds: rest));
+      }
+      workout.addSamples(samples(28, 10));
+      expect(state().holding, isTrue, reason: 'early, $rest s rest');
+      await workout.stop();
     }
   });
 
