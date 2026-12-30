@@ -12,6 +12,9 @@ WorkoutBlock _block({
   int repRest = 3,
   int changeover = 30,
   int? percent = 70,
+  int? percentTo,
+  double? kg,
+  double? kgTo,
 }) => WorkoutBlock(
   gripId: 'edge',
   hand: Hand.left,
@@ -22,6 +25,9 @@ WorkoutBlock _block({
   setRestSeconds: 60,
   changeoverSeconds: changeover,
   percent: percent,
+  percentTo: percentTo,
+  kg: kg,
+  kgTo: kgTo,
 );
 
 void main() {
@@ -86,10 +92,10 @@ void main() {
       sessions: const [],
     ), thresholdKg: thresholdKg);
 
-    expect(resolve(edgeBlock).targetKg, closeTo(28, 1e-9));
-    expect(resolve(pocketBlock).targetKg, closeTo(15, 1e-9));
+    expect(resolve(edgeBlock).target!.kg, closeTo(28, 1e-9));
+    expect(resolve(pocketBlock).target!.kg, closeTo(15, 1e-9));
     expect(
-      resolve(edgeBlock, maxes: [gripMax('edge', Hand.left, 42)]).targetKg,
+      resolve(edgeBlock, maxes: [gripMax('edge', Hand.left, 42)]).target!.kg,
       closeTo(29.4, 1e-9),
     );
     expect(
@@ -114,6 +120,58 @@ void main() {
       ]),
       isNull,
     );
+  });
+
+  test('takes a target in % or kg, as one value or a range', () {
+    final single = _block().target(40)!;
+    expect(single.kg, closeTo(28, 1e-9));
+    expect(single.contains(26.7), isTrue);
+    expect(single.contains(29.5), isFalse);
+    expect(_block().target(null), isNull);
+
+    final range = _block(percent: 60, percentTo: 70).target(40)!;
+    expect((range.kg, range.minKg, range.maxKg), (null, 24, 28));
+    expect(range.contains(24), isTrue);
+    expect(range.contains(23.9), isFalse);
+
+    // Without a max.
+    final kg = _block(percent: null, kg: 12.5);
+    expect(kg.target(null)!.kg, 12.5);
+    final kgRange = _block(percent: null, kg: 10, kgTo: 12);
+    expect(kgRange.target(null)!.maxKg, 12);
+    ResolvedBlock resolve(WorkoutBlock block, double thresholdKg) =>
+        resolveBlock(block, (
+          grips: const [edge],
+          maxes: const [],
+          templates: const [],
+          sessions: const [],
+        ), thresholdKg: thresholdKg);
+    expect(resolve(kgRange, 2).issue, isNull);
+    // The light end of the range would not count.
+    expect(resolve(kgRange, 10).issue, BlockIssue.targetTooLight);
+
+    for (final block in [_block(percentTo: 80), kg, kgRange]) {
+      expect(block.isValid, isTrue);
+      final json = jsonDecode(jsonEncode(block)) as Map<String, Object?>;
+      expect(jsonEncode(WorkoutBlock.fromJson(json)), jsonEncode(block));
+      expect(jsonEncode(block.withGrip('edge')), jsonEncode(block));
+      expect(block.withoutTarget().target(40), isNull);
+    }
+    // A single percentage stores as it did.
+    expect(_block().toJson().keys.last, 'percent');
+    for (final block in [
+      _block(percentTo: 70),
+      _block(percentTo: 101),
+      _block(percent: null, percentTo: 80),
+      _block(kg: 10),
+      _block(percent: null, kg: 0),
+      _block(percent: null, kg: double.nan),
+      _block(percent: null, kg: 501),
+      _block(percent: null, kg: 10, kgTo: 10),
+      _block(percent: null, kgTo: 10),
+    ]) {
+      expect(block.isValid, isFalse);
+    }
   });
 
   test('checks the counts and times of a block', () {

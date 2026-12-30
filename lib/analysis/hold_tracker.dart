@@ -1,6 +1,7 @@
 import 'dart:collection';
 
 import '../models/progressor_models.dart';
+import 'force_target.dart';
 
 /// The longest time between two samples that still measured the force: the
 /// device samples at least every 50 ms, so more are missing in a longer one.
@@ -22,12 +23,19 @@ int? _measuredUs(int? lastUs, int timestampUs) {
 /// for a second, once released. With [waitForRelease], a load already there
 /// must drop first.
 class HoldTracker {
-  HoldTracker({required this.thresholdKg, this.waitForRelease = false});
+  HoldTracker({
+    required this.thresholdKg,
+    this.waitForRelease = false,
+    this.target,
+  });
 
   static const defaultThresholdKg = 2.0;
   static const failureUs = 1000000;
 
   final double thresholdKg;
+
+  /// What [inRangeSeconds] counts. The hold counts whether or not it is on it.
+  final ForceTarget? target;
 
   /// A load that stays on, such as an offset or a resting grip, would start
   /// the hold before the pull: it starts after the force drops to the
@@ -37,6 +45,7 @@ class HoldTracker {
   int? _lastUs;
   int _heldUs = 0;
   double _heldKgUs = 0;
+  int _inRangeUs = 0;
   int _belowUs = 0;
 
   bool started = false;
@@ -45,6 +54,10 @@ class HoldTracker {
   int get heldUs => _heldUs;
 
   double get heldSeconds => _heldUs / Duration.microsecondsPerSecond;
+
+  /// The time held on the [target], null without one.
+  double? get inRangeSeconds =>
+      target == null ? null : _inRangeUs / Duration.microsecondsPerSecond;
 
   /// Mean force over the time held, null before the hang starts.
   double? get meanKg => _heldUs == 0 ? null : _heldKgUs / _heldUs;
@@ -65,6 +78,7 @@ class HoldTracker {
     if (pulling) {
       _heldUs += dtUs;
       _heldKgUs += sample.weightKg * dtUs;
+      if (target?.contains(sample.weightKg) ?? false) _inRangeUs += dtUs;
       _belowUs = 0;
     } else {
       _belowUs += dtUs;

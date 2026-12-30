@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../analysis/force_target.dart';
 import '../analysis/hold_tracker.dart';
 import '../analysis/opengrips_curve.dart';
 import '../models/training_models.dart';
@@ -20,6 +21,11 @@ String formatKg(double kg) {
   // A reading just below zero, such as after a tare, would show as "-0.0".
   return '${text == '-0.0' ? '0.0' : text} kg';
 }
+
+/// "13.3 kg", or "10.0–12.0 kg" for a range.
+String formatTarget(ForceTarget target) => target.kg == null
+    ? '${target.minKg.toStringAsFixed(1)}–${formatKg(target.maxKg)}'
+    : formatKg(target.kg!);
 
 /// [forceKg] as a share of [bodyKg]: "64% BW".
 String formatBodyWeightShare(double forceKg, double bodyKg) =>
@@ -815,8 +821,11 @@ typedef TimerView = ({
   /// The rep just done, short of its target, to hold again.
   ({int rep, String message})? redo,
 
+  /// The time held on the target in the set just done, null without one.
+  String? inRange,
+
   /// Null without a target.
-  double? targetKg,
+  ForceTarget? target,
   CurveSection section,
 
   /// Of the reps shown together: their targets, and the times of those done.

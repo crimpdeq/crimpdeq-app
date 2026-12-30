@@ -236,8 +236,8 @@ void main() {
     expect(stored.templates, isEmpty);
     expect(stored.maxes.last.kg, 42);
     final session = stored.sessions.single;
-    expect(session.run.blocks.first.targetKg, closeTo(28, 1e-9));
-    expect(session.run.blocks.last.targetKg, closeTo(15, 1e-9));
+    expect(session.run.blocks.first.target!.kg, closeTo(28, 1e-9));
+    expect(session.run.blocks.last.target!.kg, closeTo(15, 1e-9));
     expect(session.reps, hasLength(10));
     // It stays out of the OpenGrips log.
     final log = await reloaded.read(trainingLogProvider.future);
@@ -465,7 +465,7 @@ void main() {
       ),
       measured: false,
     );
-    expect(run.blocks.single.targetKg, isNull);
+    expect(run.blocks.single.target, isNull);
     await workout.startCustom(run);
     expect(state().phase, WorkoutPhase.rest);
     expect(state().restRemainingSeconds, 10);
@@ -512,6 +512,51 @@ void main() {
     );
     expect(session.run.measured, isFalse);
     expect(session.isValid, isTrue);
+  });
+
+  testWidgets('counts the time in range, apart from the hold', (tester) async {
+    final container = _container();
+    addTearDown(container.dispose);
+    final workout = container.read(workoutProvider.notifier);
+    WorkoutState state() => container.read(workoutProvider);
+    final device = _Device(workout);
+    await workout.startCustom(
+      runOf([
+        const WorkoutBlock(
+          gripId: 'edge',
+          hand: Hand.left,
+          sets: 1,
+          reps: 3,
+          holdSeconds: 2,
+          repRestSeconds: 0,
+          setRestSeconds: 0,
+          changeoverSeconds: 0,
+          percent: null,
+          kg: 10,
+          kgTo: 12,
+        ),
+      ]),
+    );
+    device
+      ..pull(0, 0.2)
+      ..pull(11, 1.1)
+      ..pull(15, 1);
+    expect(state().actualSeconds, [closeTo(2, 1e-9)]);
+    expect(state().repInRangeSeconds, [closeTo(1, 1e-9)]);
+    // A rep held again counts again.
+    device.rep(11, 2);
+    workout.redoRep();
+    expect(state().repInRangeSeconds, hasLength(state().actualSeconds.length));
+    await workout.stopKeepingReps();
+    await workout.save(perceivedExertion: 5, notes: '');
+    final saved = (await container.read(customTrainingProvider.future))
+        .sessions
+        .single;
+    final session = CustomSession.fromJson(
+      jsonDecode(jsonEncode(saved)) as Map<String, Object?>,
+    );
+    expect(session.isValid, isTrue);
+    expect(inRangeSecondsOf(session.reps), greaterThan(0.9));
   });
 
   testWidgets('cuts a rest on the clock to its countdown', (tester) async {

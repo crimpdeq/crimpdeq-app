@@ -1,5 +1,6 @@
 import 'dart:math';
 
+import 'package:crimpdeq/analysis/force_target.dart';
 import 'package:crimpdeq/analysis/opengrips_curve.dart';
 import 'package:crimpdeq/models/progressor_models.dart';
 import 'package:crimpdeq/models/training_models.dart';
@@ -95,7 +96,11 @@ void main() {
               body: LiveForceGraph(
                 trace: const [],
                 currentKg: currentKg,
-                target: (kg: 20, thresholdKg: 2, section: CurveSection.power),
+                target: (
+                  force: const ForceTarget(20),
+                  thresholdKg: 2,
+                  section: CurveSection.power,
+                ),
               ),
             ),
           ),
