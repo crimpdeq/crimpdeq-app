@@ -1,3 +1,4 @@
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
@@ -146,16 +147,25 @@ const maxPageWidth = 760.0;
 
 /// Builds a training page once the log is loaded.
 class TrainingLogView extends ConsumerWidget {
-  const TrainingLogView({super.key, required this.builder});
+  const TrainingLogView({
+    super.key,
+    this.buildsPage = false,
+    required this.builder,
+  });
+
+  /// Whether [builder] returns the whole page, such as one with an action,
+  /// instead of the content of one that scrolls.
+  final bool buildsPage;
 
   final Widget Function(BuildContext context, TrainingLog log) builder;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     return switch (ref.watch(trainingLogProvider)) {
-      AsyncData(value: final log) => ScrollingPage(
-        child: builder(context, log),
-      ),
+      AsyncData(value: final log) =>
+        buildsPage
+            ? builder(context, log)
+            : ScrollingPage(child: builder(context, log)),
       AsyncError(:final error) => Center(
         child: Text('Could not load the training log: $error'),
       ),
@@ -164,25 +174,145 @@ class TrainingLogView extends ConsumerWidget {
   }
 }
 
-/// A page that scrolls, centered up to [maxPageWidth].
+/// A page that scrolls, centered up to [maxPageWidth], above its [action],
+/// which stays in sight.
 class ScrollingPage extends StatelessWidget {
-  const ScrollingPage({super.key, required this.child});
+  const ScrollingPage({super.key, this.action, required this.child});
 
+  final Widget? action;
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
-    // The top padding keeps the floating label of a leading field visible.
-    return SingleChildScrollView(
-      padding: const EdgeInsets.only(top: 4, bottom: 16),
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: maxPageWidth),
-          child: child,
+    final action = this.action;
+    return Column(
+      children: [
+        Expanded(
+          // The top padding keeps the floating label of a leading field
+          // visible.
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.only(top: 4, bottom: 16),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: maxPageWidth),
+                child: child,
+              ),
+            ),
+          ),
         ),
-      ),
+        if (action != null)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: maxPageWidth),
+              child: action,
+            ),
+          ),
+      ],
     );
   }
+}
+
+/// Tares and starts a workout or warm-up, under the reason it cannot start
+/// yet when [blocked].
+class StartBar extends StatelessWidget {
+  const StartBar({
+    super.key,
+    required this.label,
+    required this.blocked,
+    required this.onStart,
+  });
+
+  final String label;
+  final String? blocked;
+  final VoidCallback onStart;
+
+  @override
+  Widget build(BuildContext context) {
+    final blocked = this.blocked;
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (blocked != null) ...[
+          Text(
+            blocked,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: theme.colorScheme.primary,
+            ),
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 8),
+        ],
+        TareAnd(
+          FilledButton.icon(
+            onPressed: blocked == null ? onStart : null,
+            icon: const Icon(Icons.play_arrow),
+            label: ButtonLabel(label),
+            style: FilledButton.styleFrom(minimumSize: const Size(0, 48)),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// The tare button beside the [button] that starts, since a pull is tared
+/// first.
+class TareAnd extends StatelessWidget {
+  const TareAnd(this.button, {super.key});
+
+  final Widget button;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    children: [
+      const TareButton(),
+      const SizedBox(width: 8),
+      Expanded(child: button),
+    ],
+  );
+}
+
+/// A button's label on one line, smaller when the text size makes it wider
+/// than the button.
+class ButtonLabel extends StatelessWidget {
+  const ButtonLabel(this.label, {super.key});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) =>
+      FittedBox(fit: BoxFit.scaleDown, child: Text(label));
+}
+
+/// A card that opens a page, with a stripe of [color] on its left.
+class StripedCard extends StatelessWidget {
+  const StripedCard({
+    super.key,
+    required this.color,
+    required this.onTap,
+    required this.child,
+  });
+
+  final Color color;
+  final VoidCallback onTap;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Card(
+    clipBehavior: Clip.antiAlias,
+    child: InkWell(
+      onTap: onTap,
+      child: Container(
+        decoration: BoxDecoration(
+          border: Border(left: BorderSide(color: color, width: 5)),
+        ),
+        padding: const EdgeInsets.fromLTRB(14, 12, 8, 14),
+        child: child,
+      ),
+    ),
+  );
 }
 
 /// A page opened over the training pages, which scrolls.
@@ -343,19 +473,76 @@ class StatTile extends StatelessWidget {
   }
 }
 
-/// Stat tiles sharing a row evenly.
+/// The width of [label] on one line, by default at the text size set on the
+/// device.
+double labelWidth(
+  BuildContext context,
+  String label,
+  TextStyle? style, {
+  TextScaler? textScaler,
+}) {
+  final painter = TextPainter(
+    text: TextSpan(
+      text: label,
+      style: DefaultTextStyle.of(context).style
+          .merge(style)
+          .copyWith(
+            fontWeight: MediaQuery.boldTextOf(context) ? FontWeight.bold : null,
+          ),
+    ),
+    textDirection: Directionality.of(context),
+    textScaler: textScaler ?? MediaQuery.textScalerOf(context),
+  )..layout();
+  final width = painter.width;
+  painter.dispose();
+  return width;
+}
+
+/// Stat tiles sharing a row evenly, or more rows of fewer when a label would
+/// wrap.
 class StatRow extends StatelessWidget {
   const StatRow(this.tiles, {super.key});
 
   final List<StatTile> tiles;
 
+  static const _spacing = 8.0;
+
   @override
   Widget build(BuildContext context) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [for (final tile in tiles) Expanded(child: tile)],
+    // Two always fit. A timer's row also lays out without a width, which a
+    // layout builder cannot.
+    if (tiles.length <= 2) return _rows(tiles.length);
+    final style = Theme.of(context).textTheme.bodySmall;
+    final widest = tiles
+        .map((tile) => labelWidth(context, tile.label, style))
+        .reduce(max);
+    return LayoutBuilder(
+      builder: (context, constraints) => _rows(
+        [tiles.length, (tiles.length / 2).ceil()].firstWhere(
+          (columns) =>
+              widest <=
+              (constraints.maxWidth - _spacing * (columns - 1)) / columns,
+          orElse: () => 2,
+        ),
+      ),
     );
   }
+
+  Widget _rows(int columns) => Column(
+    spacing: _spacing,
+    children: [
+      for (var first = 0; first < tiles.length; first += columns)
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: _spacing,
+          children: [
+            // The last row keeps the columns.
+            for (var i = first; i < first + columns; i++)
+              Expanded(child: tiles.elementAtOrNull(i) ?? const SizedBox()),
+          ],
+        ),
+    ],
+  );
 }
 
 /// One bar per rep target, filled by the share of it held: in [color], green
@@ -409,7 +596,94 @@ class RepBars extends StatelessWidget {
   }
 }
 
-/// Tool and hand selection, without the hand when [onHandChanged] is null.
+/// One of [options], side by side, or stacked when a word of a label would
+/// break. A null [selected] is an option only when [options] has it.
+class ChoiceSegments<T> extends StatelessWidget {
+  const ChoiceSegments({
+    super.key,
+    required this.options,
+    required this.label,
+    required this.selected,
+    required this.onSelected,
+    this.enabled,
+    this.tooltip,
+  });
+
+  final List<T> options;
+  final String Function(T option) label;
+  final T? selected;
+
+  /// Null while the choice cannot change.
+  final ValueChanged<T>? onSelected;
+
+  /// Every option without it.
+  final bool Function(T option)? enabled;
+  final String Function(T option)? tooltip;
+
+  /// Beside a segment's label, at most.
+  static const _padding = 24;
+
+  /// Whether every word of [labels] fits a segment of [width].
+  static bool fits(
+    BuildContext context,
+    Iterable<String> labels,
+    double width,
+  ) {
+    final style = Theme.of(context).textTheme.labelLarge;
+    return labels
+        .expand((label) => label.split(' '))
+        .every((word) => labelWidth(context, word, style) + _padding <= width);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final onSelected = this.onSelected;
+    final selected = {
+      for (final option in options)
+        if (option == this.selected) option,
+    };
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final sideBySide = fits(
+          context,
+          options.map(label),
+          constraints.maxWidth / options.length,
+        );
+        return SegmentedButton<T>(
+          segments: [
+            for (final option in options)
+              ButtonSegment(
+                value: option,
+                label: Text(label(option), textAlign: TextAlign.center),
+                enabled: enabled?.call(option) ?? true,
+                tooltip: tooltip?.call(option),
+              ),
+          ],
+          selected: selected,
+          emptySelectionAllowed: selected.isEmpty,
+          showSelectedIcon: false,
+          direction: sideBySide ? Axis.horizontal : Axis.vertical,
+          // The default, a stadium, would round a stack into an oval.
+          style: sideBySide
+              ? null
+              : SegmentedButton.styleFrom(
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                ),
+          onSelectionChanged: onSelected == null
+              ? null
+              : (selection) {
+                  if (selection.isNotEmpty) onSelected(selection.single);
+                },
+        );
+      },
+    );
+  }
+}
+
+/// Tool and hand selection, without the hand when [onHandChanged] is null,
+/// and the hand under the tool when their labels do not fit side by side.
 /// A null tool stands for every tool, and nothing is selected before a
 /// first choice.
 class ToolAndHand extends StatelessWidget {
@@ -428,49 +702,51 @@ class ToolAndHand extends StatelessWidget {
   final Hand? hand;
   final ValueChanged<Hand>? onHandChanged;
 
+  static const _spacing = 12.0;
+
+  static String _toolLabel(String? tool) => tool ?? 'All';
+
   @override
   Widget build(BuildContext context) {
     final onHandChanged = this.onHandChanged;
-    final tool = this.tool;
-    final hand = this.hand;
-    // Nothing selected before a first choice, except "All tools".
-    final toolSelected = tool != null || tools.contains(null);
-    return Row(
-      children: [
-        Expanded(
-          flex: tools.length,
-          child: SegmentedButton<String?>(
-            segments: [
-              for (final tool in tools)
-                ButtonSegment(value: tool, label: Text(tool ?? 'All')),
-            ],
-            selected: {if (toolSelected) tool},
-            emptySelectionAllowed: !toolSelected,
-            showSelectedIcon: false,
-            onSelectionChanged: (selection) {
-              if (selection.isNotEmpty) onToolChanged(selection.single);
-            },
-          ),
-        ),
-        if (onHandChanged != null) ...[
-          const SizedBox(width: 12),
-          Expanded(
-            flex: Hand.values.length,
-            child: SegmentedButton<Hand>(
-              segments: [
-                for (final hand in Hand.values)
-                  ButtonSegment(value: hand, label: Text(hand.label)),
-              ],
-              selected: {?hand},
-              emptySelectionAllowed: hand == null,
-              showSelectedIcon: false,
-              onSelectionChanged: (selection) {
-                if (selection.isNotEmpty) onHandChanged(selection.single);
-              },
-            ),
-          ),
-        ],
-      ],
+    final toolSegments = ChoiceSegments<String?>(
+      options: tools,
+      label: _toolLabel,
+      selected: tool,
+      onSelected: onToolChanged,
+    );
+    if (onHandChanged == null) return toolSegments;
+    final handSegments = ChoiceSegments<Hand>(
+      options: Hand.values,
+      label: (hand) => hand.label,
+      selected: hand,
+      onSelected: onHandChanged,
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final sideBySide = ChoiceSegments.fits(
+          context,
+          [
+            ...tools.map(_toolLabel),
+            for (final hand in Hand.values) hand.label,
+          ],
+          (constraints.maxWidth - _spacing) /
+              (tools.length + Hand.values.length),
+        );
+        return sideBySide
+            ? Row(
+                spacing: _spacing,
+                children: [
+                  Expanded(flex: tools.length, child: toolSegments),
+                  Expanded(flex: Hand.values.length, child: handSegments),
+                ],
+              )
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: _spacing,
+                children: [toolSegments, handSegments],
+              );
+      },
     );
   }
 }

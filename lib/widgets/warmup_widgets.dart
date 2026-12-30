@@ -21,31 +21,14 @@ class WarmupTab extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final phase = ref.watch(warmupProvider.select((state) => state.phase));
-    final isConnected = watchConnected(ref);
     if (phase == WorkoutPhase.hold || phase == WorkoutPhase.rest) {
       return const TimerLayout(child: _WarmupTimer());
     }
     return TrainingLogView(
-      builder: (context, log) => Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (!isConnected && phase == WorkoutPhase.idle) ...[
-            const ConnectCard(),
-            const SizedBox(height: 16),
-          ],
-          if (phase == WorkoutPhase.idle)
-            _WarmupSetup(log: log)
-          else
-            _WarmupResults(log: log),
-          if (phase == WorkoutPhase.idle) ...[
-            const SizedBox(height: 16),
-            _ReadinessHistory(
-              checks: log.readiness,
-              benchmarks: log.benchmarks,
-            ),
-          ],
-        ],
-      ),
+      buildsPage: true,
+      builder: (context, log) => phase == WorkoutPhase.idle
+          ? _WarmupSetup(log: log)
+          : ScrollingPage(child: _WarmupResults(log: log)),
     );
   }
 }
@@ -115,9 +98,11 @@ class _WarmupSetupState extends ConsumerState<_WarmupSetup> {
         ?.map((step) => step.forceKg!)
         .reduce((a, b) => a < b ? a : b);
     final holdsCount = lightestKg != null && lightestKg > thresholdKg;
-    final blocked = watchStartBlocked(ref);
+    final blocked =
+        watchStartBlocked(ref) ??
+        (holdsCount ? null : 'The lightest hold is too light to start.');
 
-    return TitledCard(
+    final card = TitledCard(
       title: 'Warm-up',
       trailing: const InfoButton(
         title: 'How warm-ups work',
@@ -126,15 +111,11 @@ class _WarmupSetupState extends ConsumerState<_WarmupSetup> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          SegmentedButton<WarmupKind>(
-            segments: [
-              for (final kind in [WarmupKind.climbing, WarmupKind.training])
-                ButtonSegment(value: kind, label: Text(kind.label)),
-            ],
-            selected: {_kind},
-            showSelectedIcon: false,
-            onSelectionChanged: (selection) =>
-                setState(() => _kind = selection.single),
+          ChoiceSegments<WarmupKind>(
+            options: const [WarmupKind.climbing, WarmupKind.training],
+            label: (kind) => kind.label,
+            selected: _kind,
+            onSelected: (kind) => setState(() => _kind = kind),
           ),
           if (_kind == WarmupKind.training) ...[
             const SizedBox(height: 12),
@@ -170,8 +151,8 @@ class _WarmupSetupState extends ConsumerState<_WarmupSetup> {
                 value: formatClock(warmupSeconds(steps)),
               ),
             ]),
-            const SizedBox(height: 8),
-            _StepTable(steps: steps),
+            const SizedBox(height: 12),
+            _Steps(steps: steps),
             if (!holdsCount) ...[
               const SizedBox(height: 8),
               Text(
@@ -183,74 +164,80 @@ class _WarmupSetupState extends ConsumerState<_WarmupSetup> {
                 ),
               ),
             ],
-            const SizedBox(height: 16),
-            Row(
-              children: [
-                const TareButton(),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: FilledButton.icon(
-                    onPressed: blocked != null || !holdsCount
-                        ? null
-                        : () => ref
-                              .read(warmupProvider.notifier)
-                              .start(_kind, steps),
-                    icon: const Icon(Icons.play_arrow),
-                    label: const Text('Start Warm-up'),
-                    style: FilledButton.styleFrom(
-                      minimumSize: const Size.fromHeight(48),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 12),
             Text(
-              blocked ??
-                  'Tare it unloaded first. Each hold starts when you pull '
-                      'more than ${formatKg(thresholdKg)} and ends at its '
-                      'target.',
-              style: blocked == null
-                  ? textTheme.bodySmall
-                  : textTheme.bodyMedium?.copyWith(
-                      color: theme.colorScheme.primary,
-                    ),
+              'Tare it unloaded first. Each hold starts when you pull more '
+              'than ${formatKg(thresholdKg)} and ends at its target.',
+              style: textTheme.bodySmall,
               textAlign: TextAlign.center,
             ),
           ],
         ],
       ),
     );
+    return ScrollingPage(
+      action: steps == null
+          ? null
+          : StartBar(
+              label: 'Start Warm-up',
+              blocked: blocked,
+              onStart: () =>
+                  ref.read(warmupProvider.notifier).start(_kind, steps),
+            ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (!watchConnected(ref)) ...[
+            const ConnectCard(),
+            const SizedBox(height: 16),
+          ],
+          card,
+          const SizedBox(height: 16),
+          _ReadinessHistory(
+            checks: widget.log.readiness,
+            benchmarks: benchmarks,
+          ),
+        ],
+      ),
+    );
   }
 }
 
-/// The holds by level: each level holds the left hand, then the right one.
-class _StepTable extends StatelessWidget {
-  const _StepTable({required this.steps});
+/// The holds by level, each in two lines: its tool, time and share of the
+/// benchmark, then the force of the left hand and the right one, in the order
+/// they hold.
+class _Steps extends StatelessWidget {
+  const _Steps({required this.steps});
 
   final List<WarmupStep> steps;
 
   @override
   Widget build(BuildContext context) {
-    final small = Theme.of(context).textTheme.bodySmall;
-    return Table(
+    final textTheme = Theme.of(context).textTheme;
+    return Column(
+      spacing: 8,
       children: [
-        TableRow(
-          children: [
-            for (final label in ['Tool', 'Force', 'Hold', 'Left', 'Right'])
-              Text(label, style: small),
-          ],
-        ),
         for (var i = 0; i + 1 < steps.length; i += 2)
-          TableRow(
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(steps[i].tool),
               Text(
+                '${steps[i].tool} · ${steps[i].seconds} s at '
                 '${(steps[i].forceKg! / steps[i].benchmarkKg * 100).round()}%',
+                style: textTheme.titleSmall,
               ),
-              Text('${steps[i].seconds} s'),
-              Text(formatKg(steps[i].forceKg!)),
-              Text(formatKg(steps[i + 1].forceKg!)),
+              Row(
+                spacing: 8,
+                children: [
+                  for (final step in [steps[i], steps[i + 1]])
+                    Expanded(
+                      child: Text(
+                        '${step.hand.label} ${formatKg(step.forceKg!)}',
+                        style: textTheme.bodyMedium,
+                      ),
+                    ),
+                ],
+              ),
             ],
           ),
       ],

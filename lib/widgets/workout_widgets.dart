@@ -25,42 +25,50 @@ class WorkoutTab extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final phase = ref.watch(workoutProvider.select((state) => state.phase));
     final mode = ref.watch(workoutModeProvider);
-    final isConnected = watchConnected(ref);
     if (phase == WorkoutPhase.hold || phase == WorkoutPhase.rest) {
       return const TimerLayout(child: _WorkoutTimer());
     }
     return TrainingLogView(
-      builder: (context, log) => Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (!isConnected && phase == WorkoutPhase.idle) ...[
-            const ConnectCard(),
-            const SizedBox(height: 16),
-          ],
-          if (phase == WorkoutPhase.idle) ...[
-            SegmentedButton<WorkoutMode>(
-              segments: [
-                for (final mode in WorkoutMode.values)
-                  ButtonSegment(value: mode, label: Text(mode.label)),
-              ],
-              selected: {mode},
-              showSelectedIcon: false,
-              onSelectionChanged: (selection) => ref
-                  .read(workoutModeProvider.notifier)
-                  .select(selection.single),
-            ),
-            const SizedBox(height: 16),
-            const WarmupRestCard(),
-            switch (mode) {
+      buildsPage: true,
+      builder: (context, log) => phase != WorkoutPhase.idle
+          ? const ScrollingPage(child: _WorkoutResults())
+          : switch (mode) {
               WorkoutMode.openGrips => _WorkoutSetup(log: log),
-              WorkoutMode.custom => const CustomWorkouts(),
+              WorkoutMode.custom => const _SetupPage(child: CustomWorkouts()),
             },
-          ] else
-            const _WorkoutResults(),
-        ],
-      ),
     );
   }
+}
+
+/// The setup of a workout under the choice of its mode, above its [start].
+class _SetupPage extends ConsumerWidget {
+  const _SetupPage({this.start, required this.child});
+
+  final StartBar? start;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => ScrollingPage(
+    action: start,
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (!watchConnected(ref)) ...[
+          const ConnectCard(),
+          const SizedBox(height: 16),
+        ],
+        ChoiceSegments<WorkoutMode>(
+          options: WorkoutMode.values,
+          label: (mode) => mode.label,
+          selected: ref.watch(workoutModeProvider),
+          onSelected: ref.read(workoutModeProvider.notifier).select,
+        ),
+        const SizedBox(height: 16),
+        const WarmupRestCard(),
+        child,
+      ],
+    ),
+  );
 }
 
 String _howWorkoutsWork(double thresholdKg) =>
@@ -97,12 +105,14 @@ class _WorkoutSetup extends ConsumerWidget {
         if (log.benchmarks.any((benchmark) => benchmark.tool == tool)) tool,
     ];
     if (tools.isEmpty) {
-      return const TitledCard(
-        title: 'Record your first benchmark',
-        child: RecordBenchmark(
-          message:
-              'Workout targets are fractions of your strongest 5-second '
-              'pull. Record one with each tool and hand you train.',
+      return const _SetupPage(
+        child: TitledCard(
+          title: 'Record your first benchmark',
+          child: RecordBenchmark(
+            message:
+                'Workout targets are fractions of your strongest 5-second '
+                'pull. Record one with each tool and hand you train.',
+          ),
         ),
       );
     }
@@ -126,20 +136,22 @@ class _WorkoutSetup extends ConsumerWidget {
       content: _howWorkoutsWork(thresholdKg),
     );
     if (benchmark == null) {
-      return TitledCard(
-        title: 'Next workout',
-        trailing: info,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            toolAndHand,
-            const SizedBox(height: 16),
-            RecordBenchmark(
-              message:
-                  'Record a benchmark for $tool with the ${hand.label} hand '
-                  'to unlock its workouts.',
-            ),
-          ],
+      return _SetupPage(
+        child: TitledCard(
+          title: 'Next workout',
+          trailing: info,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              toolAndHand,
+              const SizedBox(height: 16),
+              RecordBenchmark(
+                message:
+                    'Record a benchmark for $tool with the ${hand.label} '
+                    'hand to unlock its workouts.',
+              ),
+            ],
+          ),
         ),
       );
     }
@@ -200,219 +212,201 @@ class _WorkoutSetup extends ConsumerWidget {
         .map((plan) => plan.targetForceKg)
         .reduce((a, b) => a < b ? a : b);
     final holdsCount = lightestKg > thresholdKg;
-    final blocked = watchStartBlocked(ref);
+    final blocked =
+        watchStartBlocked(ref) ??
+        (missingOtherHand
+            ? 'Record the ${otherHand.label} benchmark to start.'
+            : alternateBlocked
+            ? 'Alternate needs a longer rest to start.'
+            : !holdsCount
+            ? 'The target is too light to start.'
+            : null);
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        GripperRestCard(workouts: log.workouts, tool: tool),
-        TitledCard(
-          title: 'Next workout',
-          trailing: info,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              toolAndHand,
-              const SizedBox(height: 12),
-              SegmentedButton<WorkoutHands>(
-                segments: [
-                  for (final hands in WorkoutHands.values)
-                    ButtonSegment(
-                      value: hands,
-                      label: Text(hands.label),
-                      enabled:
-                          hands != WorkoutHands.alternating || canAlternate,
-                    ),
-                ],
-                selected: {setup.hands},
-                showSelectedIcon: false,
-                onSelectionChanged: (selection) =>
-                    setupNotifier.selectHands(selection.single),
-              ),
-              if (bothHands) ...[
-                const SizedBox(height: 4),
-                Text(
-                  alternating
-                      ? 'Each rep with the ${hand.label} hand, then the '
-                            '${otherHand.label}: the other hand holds during '
-                            'each rest.'
-                      : 'Every rep with the ${hand.label} hand, then with '
-                            'the ${otherHand.label}.',
-                  style: textTheme.bodySmall,
+    return _SetupPage(
+      start: StartBar(
+        label: 'Start Workout',
+        blocked: blocked,
+        onStart: () => ref
+            .read(workoutProvider.notifier)
+            .start(plans, alternating: alternating),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          GripperRestCard(workouts: log.workouts, tool: tool),
+          TitledCard(
+            title: 'Next workout',
+            trailing: info,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                toolAndHand,
+                const SizedBox(height: 12),
+                ChoiceSegments<WorkoutHands>(
+                  options: WorkoutHands.values,
+                  label: (hands) => hands.label,
+                  enabled: (hands) =>
+                      hands != WorkoutHands.alternating || canAlternate,
+                  selected: setup.hands,
+                  onSelected: setupNotifier.selectHands,
                 ),
-                if (!canAlternate) ...[
+                if (bothHands) ...[
                   const SizedBox(height: 4),
                   Text(
-                    'Alternate needs at least $alternateRest s of rest '
-                    'between reps: the other hand\'s longest hold, '
-                    '${formatDuration(alternateRest - alternateMarginSeconds)}, '
-                    'and ${alternateMarginSeconds ~/ 2} s to change hands '
-                    'each way. Raise the rest or shorten the first hold in '
-                    'Customize.',
-                    style: alternateBlocked
-                        ? textTheme.bodyMedium?.copyWith(
-                            color: Theme.of(context).colorScheme.error,
-                          )
-                        : textTheme.bodySmall,
+                    alternating
+                        ? 'Each rep with the ${hand.label} hand, then the '
+                              '${otherHand.label}: the other hand holds during '
+                              'each rest.'
+                        : 'Every rep with the ${hand.label} hand, then with '
+                              'the ${otherHand.label}.',
+                    style: textTheme.bodySmall,
                   ),
+                  if (!canAlternate) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      'Alternate needs at least $alternateRest s of rest '
+                      'between reps: the other hand\'s longest hold, '
+                      '${formatDuration(alternateRest - alternateMarginSeconds)}, '
+                      'and ${alternateMarginSeconds ~/ 2} s to change hands '
+                      'each way. Raise the rest or shorten the first hold in '
+                      'Customize.',
+                      style: alternateBlocked
+                          ? textTheme.bodyMedium?.copyWith(
+                              color: Theme.of(context).colorScheme.error,
+                            )
+                          : textTheme.bodySmall,
+                    ),
+                  ],
                 ],
-              ],
-              const SizedBox(height: 16),
-              _SectionChips(
-                section: section,
-                suggested: suggested,
-                onSelected: setupNotifier.selectSection,
-              ),
-              const SizedBox(height: 20),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      section.label,
-                      style: textTheme.titleLarge?.copyWith(
-                        color: sectionTextColor(context, section),
+                const SizedBox(height: 16),
+                _SectionChips(
+                  section: section,
+                  suggested: suggested,
+                  onSelected: setupNotifier.selectSection,
+                ),
+                const SizedBox(height: 20),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        section.label,
+                        style: textTheme.titleLarge?.copyWith(
+                          color: sectionTextColor(context, section),
+                        ),
                       ),
                     ),
-                  ),
-                  if (section == suggested)
-                    Text('Suggested', style: textTheme.bodySmall),
-                ],
-              ),
-              const SizedBox(height: 8),
-              StatRow([
-                for (final plan in plans)
-                  StatTile(
-                    label: plans.length > 1
-                        ? '${plan.hand.label} force'
-                        : 'Force',
-                    value: formatKg(plan.targetForceKg),
-                  ),
-                StatTile(
-                  label: 'First hold',
-                  value: formatDuration(plan.firstHangSeconds),
+                    if (section == suggested)
+                      Text('Suggested', style: textTheme.bodySmall),
+                  ],
                 ),
-                StatTile(
-                  label: 'Reps',
-                  value: plans.length > 1 ? '2 × ${plan.reps}' : '${plan.reps}',
-                ),
-                StatTile(
-                  label: 'Total',
-                  value: formatClock(
-                    workoutSeconds(plans, alternating: alternating),
-                  ),
-                ),
-              ]),
-              const SizedBox(height: 4),
-              Text(
-                '${(plan.targetForceKg / benchmark.forceKg * 100).round()}% '
-                'of your $benchmarks.',
-                style: textTheme.bodySmall,
-              ),
-              if (missingOtherHand) ...[
-                const SizedBox(height: 12),
-                RecordBenchmark(
-                  message:
-                      'Record a benchmark for $tool with the '
-                      '${otherHand.label} hand to train both hands.',
-                ),
-              ],
-              if (!holdsCount) ...[
                 const SizedBox(height: 8),
-                Text(
-                  'The ${formatKg(lightestKg)} target is too light to '
-                  'start a hold above ${formatKg(thresholdKg)}. Choose a '
-                  'heavier workout type or a lower threshold.',
-                  style: textTheme.bodyMedium?.copyWith(
-                    color: Theme.of(context).colorScheme.error,
+                StatRow([
+                  for (final plan in plans)
+                    StatTile(
+                      label: plans.length > 1
+                          ? '${plan.hand.label} force'
+                          : 'Force',
+                      value: formatKg(plan.targetForceKg),
+                    ),
+                  StatTile(
+                    label: 'First hold',
+                    value: formatDuration(plan.firstHangSeconds),
                   ),
-                ),
-              ],
-              const SizedBox(height: 16),
-              Row(
-                children: [
-                  const TareButton(),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: FilledButton.icon(
-                      onPressed:
-                          blocked != null ||
-                              !holdsCount ||
-                              missingOtherHand ||
-                              alternateBlocked
-                          ? null
-                          : () => ref
-                                .read(workoutProvider.notifier)
-                                .start(plans, alternating: alternating),
-                      icon: const Icon(Icons.play_arrow),
-                      label: const Text('Start Workout'),
-                      style: FilledButton.styleFrom(
-                        minimumSize: const Size.fromHeight(48),
-                      ),
+                  StatTile(
+                    label: 'Reps',
+                    value: plans.length > 1
+                        ? '2 × ${plan.reps}'
+                        : '${plan.reps}',
+                  ),
+                  StatTile(
+                    label: 'Total',
+                    value: formatClock(
+                      workoutSeconds(plans, alternating: alternating),
                     ),
                   ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Text(
-                blocked ??
-                    'Tare it unloaded first. Each hold starts when you pull '
-                        'more than ${formatKg(thresholdKg)}.',
-                style: blocked == null
-                    ? textTheme.bodySmall
-                    : textTheme.bodyMedium?.copyWith(
-                        color: Theme.of(context).colorScheme.primary,
-                      ),
-                textAlign: TextAlign.center,
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 16),
-        TitledCard(
-          title: 'Rep targets',
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              TargetWorkoutGraph(targets: plan.targets(), section: section),
-              _PlanSettings(
-                plan: plan,
-                section: section,
-                edited: plan != defaults,
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 16),
-        TitledCard(
-          title: 'Force curve',
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              ForceCurveGraph(
-                benchmarkKg: benchmark.forceKg,
-                section: section,
-                targetForceKg: plan.targetForceKg,
-                workouts: [for (final (_, point) in workouts) point],
-              ),
-              const SizedBox(height: 12),
-              Text(
-                sessions.isEmpty
-                    ? 'No ${section.label} workouts yet.'
-                    : 'Latest ${section.label} workouts',
-                style: textTheme.titleSmall,
-              ),
-              for (final workout in sessions.take(3))
+                ]),
+                const SizedBox(height: 4),
                 Text(
-                  '${formatDate(workout.date)} · '
-                  '${formatKg(workout.forceKg!)} · '
-                  '${formatDuration(workout.meanHangSeconds.round())} '
-                  'average hold',
+                  '${(plan.targetForceKg / benchmark.forceKg * 100).round()}% '
+                  'of your $benchmarks.',
                   style: textTheme.bodySmall,
                 ),
-            ],
+                if (missingOtherHand) ...[
+                  const SizedBox(height: 12),
+                  RecordBenchmark(
+                    message:
+                        'Record a benchmark for $tool with the '
+                        '${otherHand.label} hand to train both hands.',
+                  ),
+                ],
+                if (!holdsCount) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    'The ${formatKg(lightestKg)} target is too light to '
+                    'start a hold above ${formatKg(thresholdKg)}. Choose a '
+                    'heavier workout type or a lower threshold.',
+                    style: textTheme.bodyMedium?.copyWith(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 12),
+                Text(
+                  'Tare it unloaded first. Each hold starts when you pull more '
+                  'than ${formatKg(thresholdKg)}.',
+                  style: textTheme.bodySmall,
+                  textAlign: TextAlign.center,
+                ),
+              ],
+            ),
           ),
-        ),
-      ],
+          const SizedBox(height: 16),
+          TitledCard(
+            title: 'Rep targets',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TargetWorkoutGraph(targets: plan.targets(), section: section),
+                _PlanSettings(
+                  plan: plan,
+                  section: section,
+                  edited: plan != defaults,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+          TitledCard(
+            title: 'Force curve',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                ForceCurveGraph(
+                  benchmarkKg: benchmark.forceKg,
+                  section: section,
+                  targetForceKg: plan.targetForceKg,
+                  workouts: [for (final (_, point) in workouts) point],
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  sessions.isEmpty
+                      ? 'No ${section.label} workouts yet.'
+                      : 'Latest ${section.label} workouts',
+                  style: textTheme.titleSmall,
+                ),
+                for (final workout in sessions.take(3))
+                  Text(
+                    '${formatDate(workout.date)} · '
+                    '${formatKg(workout.forceKg!)} · '
+                    '${formatDuration(workout.meanHangSeconds.round())} '
+                    'average hold',
+                    style: textTheme.bodySmall,
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
