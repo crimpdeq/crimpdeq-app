@@ -38,6 +38,8 @@ class LiveRecorder extends Notifier<LiveState> {
   // The attempts ignored in the recordings still being saved, by their start,
   // which have no id to store them with yet and can be replaced meanwhile.
   final _savingIgnored = <DateTime, Set<int>>{};
+  // How many changes to the ignored attempts are being stored.
+  int _storingIgnored = 0;
 
   @override
   LiveState build() {
@@ -218,7 +220,8 @@ class LiveRecorder extends Notifier<LiveState> {
   }
 
   /// Leaves the attempt at [index] of the finished recording out of its best
-  /// and average, or counts it again. Its samples stay.
+  /// and average, or counts it again. Its samples stay. Throws when it is not
+  /// stored, and the attempt stays as it was.
   Future<void> ignoreAttempt(int index, {required bool ignored}) async {
     final current = state.current;
     if (state.recording || current == null) return;
@@ -238,11 +241,23 @@ class LiveRecorder extends Notifier<LiveState> {
   }
 
   Future<void> _storeIgnored(String id, Set<int> ignored) async {
+    _storingIgnored++;
     try {
       await ref.read(savedRecordingsProvider.notifier).setIgnored(id, ignored);
-    } catch (error) {
-      // The recording and its samples stay as they were.
-      debugPrint('Could not keep the ignored attempts: $error');
+    } finally {
+      _storingIgnored--;
+      final stored = ref
+          .read(savedRecordingsProvider)
+          .value
+          ?.where((saved) => saved.id == id)
+          .firstOrNull;
+      final current = state.current;
+      // After the last change: an earlier one can fail before a later one.
+      if (_storingIgnored == 0 && stored != null && current?.id == id) {
+        state = state.copyWith(
+          current: current!.copyWith(ignored: stored.ignored),
+        );
+      }
     }
   }
 

@@ -1230,6 +1230,16 @@ void main() {
 
     expect(await stored(), {1});
 
+    // One that is not stored goes back: a folder is where its file goes.
+    final blocked = Directory('${directory.path}/${listed.id}.json.tmp')
+      ..createSync();
+    await expectLater(
+      reopened.ignoreAttempt(0, ignored: true),
+      throwsA(isA<FileSystemException>()),
+    );
+    expect(reloaded.read(liveRecorderProvider).current!.ignored, {1});
+    blocked.deleteSync();
+
     // An opening that ends after a start leaves the recording.
     final opening = reopened.open(listed);
     await reopened.start();

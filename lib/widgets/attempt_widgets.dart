@@ -149,9 +149,12 @@ class _AttemptSheetState extends ConsumerState<_AttemptSheet> {
             const SizedBox(height: 8),
             TextButton.icon(
               onPressed: () {
-                ref
-                    .read(liveRecorderProvider.notifier)
-                    .ignoreAttempt(widget.index, ignored: !ignored);
+                final recorder = ref.read(liveRecorderProvider.notifier);
+                tryStore(
+                  ScaffoldMessenger.of(context),
+                  () => recorder.ignoreAttempt(widget.index, ignored: !ignored),
+                  action: ignored ? 'count the attempt' : 'ignore the attempt',
+                );
                 Navigator.pop(context);
               },
               icon: Icon(ignored ? Icons.undo : Icons.block),
