@@ -17,7 +17,8 @@ mixin _$LiveRecording {
 
 /// Null until saved, and on the web, which does not save.
  String? get id; DateTime get startedAt;/// The force an attempt starts above.
- double get thresholdKg;/// Every 0.1 s since the start, as its lowest and highest force.
+ double get thresholdKg;/// Every 0.1 s as its lowest and highest force: the latest seconds while
+/// recording, and since the start once finished.
  List<FlSpot> get trace;/// The highest force since the start or the last reset, and when.
  FlSpot? get peak;/// The ended attempts, in order.
  List<Attempt> get attempts;/// The attempt still pulling, while recording.
@@ -228,9 +229,11 @@ class _LiveRecording implements LiveRecording {
 @override final  DateTime startedAt;
 /// The force an attempt starts above.
 @override final  double thresholdKg;
-/// Every 0.1 s since the start, as its lowest and highest force.
+/// Every 0.1 s as its lowest and highest force: the latest seconds while
+/// recording, and since the start once finished.
  final  List<FlSpot> _trace;
-/// Every 0.1 s since the start, as its lowest and highest force.
+/// Every 0.1 s as its lowest and highest force: the latest seconds while
+/// recording, and since the start once finished.
 @override@JsonKey() List<FlSpot> get trace {
   if (_trace is EqualUnmodifiableListView) return _trace;
   // ignore: implicit_dynamic_type

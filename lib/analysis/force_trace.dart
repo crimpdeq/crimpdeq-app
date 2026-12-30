@@ -3,9 +3,8 @@ import 'package:fl_chart/fl_chart.dart';
 import '../models/progressor_models.dart';
 
 /// The force the force graphs show, over the seconds since the first sample:
-/// for the live graphs, the mean of every 0.1 s over the latest
-/// [windowSeconds]; for a [ForceTrace.recording], every 0.1 s as its lowest
-/// and highest force, in time order, so its peaks stay where they were.
+/// the mean of every 0.1 s, or for a [ForceTrace.recording] its lowest and
+/// highest force, in time order, so its peaks stay where they were.
 class ForceTrace {
   ForceTrace() : _recording = false;
 
@@ -29,8 +28,12 @@ class ForceTrace {
   // The latest sample, timed since the first one.
   WeightMeasurement? _last;
 
-  /// Replaced, not changed, when points are added, so a state holding it
-  /// changes only then.
+  // Every point of a recording, for its end: copied once, not at each point.
+  final _recorded = <FlSpot>[];
+
+  /// The points of the latest [windowSeconds], and every one once a recording
+  /// ends. Replaced, not changed, when points are added, so a state holding
+  /// it changes only then.
   List<FlSpot> points = const [];
 
   /// Adds [samples], and returns them timed since the first sample.
@@ -66,23 +69,26 @@ class ForceTrace {
       }
     }
     if (added.isNotEmpty) {
-      final all = [...points, ...added];
-      points = _recording ? all : latestWindow(all);
+      if (_recording) _recorded.addAll(added);
+      points = _latestWindow([...points, ...added]);
     }
     return timed;
   }
 
-  /// Adds the samples since the last point of a finished recording, up to its
-  /// last one: a peak in the last tenth of a second would be off its trace.
+  /// Ends a recording, whose [points] are then all of it, up to its last
+  /// sample: a peak in the last tenth of a second would be off its trace.
   void end() {
+    if (!_recording) return;
     final last = _last;
-    if (!_recording || last == null || _samples == 0) return;
-    points = [
-      ...points,
-      ..._extremes(),
-      if (!identical(last, _lowest) && !identical(last, _highest)) _spot(last),
-    ];
-    _startInterval(last.timestampUs);
+    if (last != null && _samples > 0) {
+      _recorded.addAll([
+        ..._extremes(),
+        if (!identical(last, _lowest) && !identical(last, _highest))
+          _spot(last),
+      ]);
+      _startInterval(last.timestampUs);
+    }
+    points = List.unmodifiable(_recorded);
   }
 
   void _startInterval(int atUs) {
@@ -111,7 +117,7 @@ class ForceTrace {
 
   /// The points of the latest [windowSeconds], from the last one before it,
   /// so the line reaches the window's edge.
-  static List<FlSpot> latestWindow(List<FlSpot> points) {
+  static List<FlSpot> _latestWindow(List<FlSpot> points) {
     if (points.isEmpty) return points;
     final fromX = points.last.x - windowSeconds;
     final before = points.lastIndexWhere((point) => point.x <= fromX);

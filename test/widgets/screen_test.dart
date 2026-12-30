@@ -1598,6 +1598,9 @@ void main() {
           '${workout(tuesday, 'left', 8, [50, 36], details: '"repForcesKg":[8.1,7.9],"durationSeconds":754,')}]',
       'training.bodyWeights': '[{"day":"2026-10-27T00:00:00.000","kg":60.5}]',
     });
+    // As tall as both cards, since only those in sight are built.
+    tester.view.physicalSize = const Size(2400, 4200);
+    addTearDown(tester.view.reset);
     await _pumpScreen(
       tester,
       ProgressorState(connection: _connected),
@@ -1698,6 +1701,50 @@ void main() {
     await _select(tester, 'Photon');
     expect(find.text('Photon force curve'), findsOne);
     expect(find.text('Spark force curve'), findsNothing);
+  });
+
+  testWidgets('builds only the workouts in sight of a long history', (
+    tester,
+  ) async {
+    const count = 500;
+    final start = DateTime(2024, 1, 1, 10);
+    SharedPreferences.setMockInitialValues({
+      'training.benchmarks': '[$_benchmark]',
+      'training.workouts': [
+        for (var day = 0; day < count; day++)
+          '{"date":"${start.add(Duration(days: day)).toIso8601String()}",'
+              '"tool":"Photon","hand":"right","section":"strength",'
+              '"targetForceKg":12,"forceKg":12,"restSeconds":20,'
+              '"targetSeconds":[50],"actualSeconds":[${day == 0 ? 40 : 50}],'
+              '"perceivedExertion":7,"notes":"Day $day"}',
+      ].toString(),
+    });
+    await _pumpScreen(
+      tester,
+      ProgressorState(connection: _connected),
+      deviceTools: false,
+    );
+    await _openPage(tester, 'History');
+    // Newest first.
+    await tester.scrollUntilVisible(
+      find.text('Day ${count - 1}'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.byType(StripedCard).evaluate().length, lessThan(12));
+
+    // Down to the first one, against which the second compares.
+    final position = tester
+        .state<ScrollableState>(find.byType(Scrollable).first)
+        .position;
+    // The extent is an estimate until the end is laid out.
+    while (position.pixels != position.maxScrollExtent) {
+      position.jumpTo(position.maxScrollExtent);
+      await tester.pumpAndSettle();
+    }
+    expect(find.text('Day 0'), findsOne);
+    expect(find.text('+10.0 s vs previous'), findsOne);
+    expect(find.byType(StripedCard).evaluate().length, lessThan(12));
   });
 
   testWidgets('counts the rest down before the other gripper', (tester) async {
@@ -2270,8 +2317,8 @@ void main() {
         current: LiveRecording(
           startedAt: DateTime(2026, 10, 27, 7, 20),
           thresholdKg: 2,
-          // 72.3 s in, at 30 kg after a 32.5 kg peak.
-          trace: [for (var i = 0; i <= 723; i++) FlSpot(i / 10, 30)],
+          // The latest 15 s, 72.3 s in, at 30 kg after a 32.5 kg peak.
+          trace: [for (var i = 573; i <= 723; i++) FlSpot(i / 10, 30)],
           peak: const FlSpot(40, 32.5),
           attempts: const [(startSeconds: 35, seconds: 9.2, peakKg: 32.5)],
           attempt: const (startSeconds: 60, seconds: 12.3, peakKg: 30.4),
@@ -2286,10 +2333,8 @@ void main() {
     // The attempt still pulling, the second.
     expect(find.text('Attempt 2'), findsOne);
     expect(find.text('30.4 kg · 12.3 s'), findsOne);
-    // The latest 15 s, with the peak marked though it is before them.
+    // The peak is marked though it is before the latest 15 s.
     final graph = tester.widget<LiveForceGraph>(find.byType(LiveForceGraph));
-    expect(graph.trace.first.x, lessThanOrEqualTo(72.3 - 15));
-    expect(graph.trace.length, lessThan(160));
     expect(graph.peak, const FlSpot(40, 32.5));
 
     await tester.tap(find.text('Reset Max'));

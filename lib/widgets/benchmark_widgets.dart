@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -419,6 +421,7 @@ class _ToolBenchmarks extends ConsumerWidget {
     final spansDays =
         benchmarks.last.date.difference(benchmarks.first.date) >=
         const Duration(days: 1);
+    final comparisons = _compare(benchmarks);
     return TitledCard(
       title: tool,
       trailing: Text(
@@ -465,11 +468,12 @@ class _ToolBenchmarks extends ConsumerWidget {
             childrenPadding: EdgeInsets.zero,
             shape: const Border(),
             children: [
-              for (final benchmark in benchmarks.reversed)
+              for (final (index, benchmark)
+                  in benchmarks.indexed.toList().reversed)
                 _Entry(
                   benchmark: benchmark,
                   bodyKg: bodyWeightOn(bodyWeights, benchmark.date),
-                  comparison: _compare(benchmark, benchmarks),
+                  comparison: comparisons[index],
                   onDelete: () async {
                     final messenger = ScaffoldMessenger.of(context);
                     final log = ref.read(trainingLogProvider.notifier);
@@ -497,24 +501,24 @@ class _ToolBenchmarks extends ConsumerWidget {
     );
   }
 
-  /// Change against the previous benchmark of the tool with the same hand,
-  /// and whether it is the best of them.
-  static ({double? vsPrevious, bool isBest}) _compare(
-    Benchmark benchmark,
+  /// For each of [benchmarks], its change against the previous one with the
+  /// same hand, and whether it is the best of them.
+  static List<({double? vsPrevious, bool isBest})> _compare(
     List<Benchmark> benchmarks,
   ) {
-    final comparable = [
-      for (final other in benchmarks)
-        if (other.hand == benchmark.hand) other,
+    final latestKg = <Hand, double>{};
+    final bestKg = <Hand, double>{};
+    final vsPrevious = <double?>[];
+    for (final Benchmark(:hand, :forceKg) in benchmarks) {
+      final previousKg = latestKg[hand];
+      vsPrevious.add(previousKg == null ? null : forceKg - previousKg);
+      latestKg[hand] = forceKg;
+      bestKg[hand] = max(bestKg[hand] ?? forceKg, forceKg);
+    }
+    return [
+      for (final (index, Benchmark(:hand, :forceKg)) in benchmarks.indexed)
+        (vsPrevious: vsPrevious[index], isBest: forceKg == bestKg[hand]),
     ];
-    final index = comparable.indexOf(benchmark);
-    final previous = index > 0 ? comparable[index - 1] : null;
-    return (
-      vsPrevious: previous == null
-          ? null
-          : benchmark.forceKg - previous.forceKg,
-      isBest: comparable.every((other) => other.forceKg <= benchmark.forceKg),
-    );
   }
 }
 

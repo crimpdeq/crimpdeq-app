@@ -213,6 +213,49 @@ class ScrollingPage extends StatelessWidget {
   }
 }
 
+/// A page like [ScrollingPage] with a [header] and a list under it, of which
+/// only the items in sight are built, since a log grows without end.
+class ScrollingListPage extends StatelessWidget {
+  const ScrollingListPage({
+    super.key,
+    required this.header,
+    required this.itemCount,
+    required this.itemBuilder,
+  });
+
+  final List<Widget> header;
+  final int itemCount;
+  final IndexedWidgetBuilder itemBuilder;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final side = max(0.0, (constraints.maxWidth - maxPageWidth) / 2);
+      return CustomScrollView(
+        slivers: [
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(side, 4, side, 0),
+            sliver: SliverToBoxAdapter(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: header,
+              ),
+            ),
+          ),
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(side, 0, side, 28),
+            sliver: SliverList.separated(
+              itemCount: itemCount,
+              itemBuilder: itemBuilder,
+              separatorBuilder: (_, _) => const SizedBox(height: 12),
+            ),
+          ),
+        ],
+      );
+    },
+  );
+}
+
 /// Tares and starts a workout or warm-up, under the reason it cannot start
 /// yet when [blocked].
 class StartBar extends StatelessWidget {

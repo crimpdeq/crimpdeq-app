@@ -49,19 +49,22 @@ class _HistoryTabState extends ConsumerState<HistoryTab> {
   @override
   Widget build(BuildContext context) {
     return TrainingLogView(
+      buildsPage: true,
       builder: (context, log) {
         final customSessions = watchCustomTraining(ref).sessions;
         final unreadable = ref.read(trainingLogProvider.notifier).unreadable;
         if (log.workouts.isEmpty && customSessions.isEmpty) {
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (unreadable > 0) _Unreadable(count: unreadable),
-              const TitledCard(
-                title: 'No workouts yet',
-                child: _StartWorkout(),
-              ),
-            ],
+          return ScrollingPage(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (unreadable > 0) _Unreadable(count: unreadable),
+                const TitledCard(
+                  title: 'No workouts yet',
+                  child: _StartWorkout(),
+                ),
+              ],
+            ),
           );
         }
         // Without its filter once the last custom workout is deleted.
@@ -70,6 +73,8 @@ class _HistoryTabState extends ConsumerState<HistoryTab> {
             : _selected;
         final sessions = workoutSessions(log.workouts);
         final monthNumbers = _monthNumbers(sessions);
+        // Of every workout, also those the filter hides.
+        final previous = previousWorkouts(log.workouts);
         // Newest first.
         final shown = [
           for (final (index, session) in sessions.indexed.toList().reversed)
@@ -83,7 +88,7 @@ class _HistoryTabState extends ConsumerState<HistoryTab> {
               card: _SessionCard(
                 session: session,
                 monthNumber: monthNumber,
-                workouts: log.workouts,
+                previous: previous,
               ),
             ),
           if (tool == null || tool == _custom)
@@ -99,9 +104,8 @@ class _HistoryTabState extends ConsumerState<HistoryTab> {
             if (shown.any((entry) => entry.session.first.tool == tool)) tool,
         ];
 
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
+        return ScrollingListPage(
+          header: [
             if (unreadable > 0) _Unreadable(count: unreadable),
             ToolAndHand(
               tools: [
@@ -126,14 +130,10 @@ class _HistoryTabState extends ConsumerState<HistoryTab> {
             const SizedBox(height: 16),
             Text('Workouts', style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 8),
-            if (entries.isEmpty)
-              Text('No workouts with $tool yet.')
-            else
-              for (final (date: _, :card) in entries) ...[
-                card,
-                const SizedBox(height: 12),
-              ],
+            if (entries.isEmpty) Text('No workouts with $tool yet.'),
           ],
+          itemCount: entries.length,
+          itemBuilder: (context, index) => entries[index].card,
         );
       },
     );
@@ -227,14 +227,14 @@ class _SessionCard extends StatelessWidget {
   const _SessionCard({
     required this.session,
     required this.monthNumber,
-    required this.workouts,
+    required this.previous,
   });
 
   final List<WorkoutRecord> session;
   final int monthNumber;
 
-  /// Every workout, for each hand's previous one.
-  final List<WorkoutRecord> workouts;
+  /// The one before each workout, for its trend.
+  final Map<WorkoutRecord, WorkoutRecord> previous;
 
   @override
   Widget build(BuildContext context) {
@@ -249,7 +249,7 @@ class _SessionCard extends StatelessWidget {
           builder: (context) => _SessionDetails(
             session: session,
             monthNumber: monthNumber,
-            workouts: workouts,
+            previous: previous,
           ),
         ),
       ),
@@ -279,10 +279,7 @@ class _SessionCard extends StatelessWidget {
           _SessionStats(session: session),
           for (final workout in session) ...[
             const SizedBox(height: 14),
-            _HandSummary(
-              workout: workout,
-              previous: previousWorkout(workouts, workout),
-            ),
+            _HandSummary(workout: workout, previous: previous[workout]),
           ],
           if (first.notes.isNotEmpty) ...[
             const SizedBox(height: 8),
@@ -432,15 +429,15 @@ class _SessionDetails extends ConsumerWidget {
   const _SessionDetails({
     required this.session,
     required this.monthNumber,
-    required this.workouts,
+    required this.previous,
   });
 
   final List<WorkoutRecord> session;
   final int monthNumber;
 
-  /// Every workout when the page opened, for each hand's previous one: the
-  /// page closes before a deletion changes them.
-  final List<WorkoutRecord> workouts;
+  /// The one before each workout, when the page opened: it closes before a
+  /// deletion changes them.
+  final Map<WorkoutRecord, WorkoutRecord> previous;
 
   Future<void> _delete(BuildContext context, WidgetRef ref) async {
     final navigator = Navigator.of(context);
@@ -515,7 +512,7 @@ class _SessionDetails extends ConsumerWidget {
                     title: '${workout.hand.label} hand',
                     child: _HandDetails(
                       workout: workout,
-                      previous: previousWorkout(workouts, workout),
+                      previous: previous[workout],
                       bodyKg: bodyKg,
                     ),
                   ),
