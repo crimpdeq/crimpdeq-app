@@ -184,7 +184,7 @@ void main() {
     await _tap(tester, find.text('Passive'));
     await _tap(tester, find.text('Half crimp'));
     await _tap(tester, find.text('Open hand'));
-    await _tap(tester, find.text('Middle two'));
+    await _tap(tester, find.text('Back two'));
     await _tap(tester, _button('Save Grip'));
     const details = 'Passive · open hand · middle, ring';
     expect(training().grips.single.details, details);

@@ -43,9 +43,9 @@ const fingerPresets = {
     Finger.ring,
     Finger.little,
   },
-  'Front three': {Finger.indexFinger, Finger.middle, Finger.ring},
-  'Back three': {Finger.middle, Finger.ring, Finger.little},
-  'Middle two': {Finger.middle, Finger.ring},
+  'Three fingers': {Finger.indexFinger, Finger.middle, Finger.ring},
+  'Middle two': {Finger.indexFinger, Finger.middle},
+  'Back two': {Finger.middle, Finger.ring},
 };
 
 /// An ID for a grip, max, workout or session, which keeps it apart from those
