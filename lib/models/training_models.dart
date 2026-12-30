@@ -4,6 +4,7 @@ import 'package:fl_chart/fl_chart.dart';
 import 'package:freezed_annotation/freezed_annotation.dart';
 
 import '../analysis/opengrips_curve.dart';
+import 'custom_models.dart';
 
 part 'training_models.freezed.dart';
 
@@ -614,6 +615,10 @@ sealed class WorkoutState with _$WorkoutState {
 
     /// The hands take turns rep by rep, instead of plan by plan.
     @Default(false) bool alternating,
+
+    /// Set for a custom workout, which runs its own schedule instead of the
+    /// [plans].
+    CustomRun? custom,
     @Default(WorkoutPhase.idle) WorkoutPhase phase,
 
     /// The rest the current rep's hand still needs.
@@ -630,7 +635,8 @@ sealed class WorkoutState with _$WorkoutState {
     /// The latest force of the workout, through the holds and rests.
     @Default([]) List<FlSpot> forceTrace,
 
-    /// Time held in each rep done, in the [schedule] order.
+    /// Time held in each rep done, in the [schedule] order, or the one of the
+    /// [custom] workout.
     @Default([]) List<double> actualSeconds,
 
     /// Mean force of each rep done, null for a rep not held.
@@ -655,6 +661,12 @@ sealed class WorkoutState with _$WorkoutState {
   List<WorkoutRep> get schedule =>
       workoutSchedule(plans, alternating: alternating);
 
+  /// Reps of the whole workout.
+  int get totalReps => custom?.schedule.length ?? schedule.length;
+
+  /// The hold after those done of a [custom] workout, like [current].
+  CustomHold get customHold => custom!.schedule[actualSeconds.length];
+
   /// The rep after those done: the current one, or the next one during a
   /// rest.
   WorkoutRep get current => schedule[actualSeconds.length];
@@ -664,7 +676,16 @@ sealed class WorkoutState with _$WorkoutState {
   int get rep => current.rep;
 
   /// The current rep's target.
-  int get target => targetsOf(current.plan)[rep - 1];
+  int get target => switch (custom) {
+    final run? => run.blockOf(customHold).block.holdSeconds,
+    null => targetsOf(current.plan)[rep - 1],
+  };
+
+  /// The rest before the current rep.
+  int get restBefore => switch (custom) {
+    _? => customHold.restSeconds,
+    null => plan.restBefore(rep),
+  };
 
   /// Indexes of the reps done with plan [plan].
   Iterable<int> _repsDoneOf(int plan) => [

@@ -76,6 +76,9 @@ class RestLoad {
   int? _loadedSinceUs;
   int? _lastUs;
 
+  /// Whether the force was at or below the threshold during the rest.
+  bool released = false;
+
   bool get leftOn {
     final loadedSinceUs = _loadedSinceUs;
     return loadedSinceUs != null && _lastUs! - loadedSinceUs >= leftOnUs;
@@ -86,9 +89,9 @@ class RestLoad {
     // A tare or restart moves the timeline back: the load starts over.
     if (lastUs != null && sample.timestampUs < lastUs) _loadedSinceUs = null;
     _lastUs = sample.timestampUs;
-    _loadedSinceUs = sample.weightKg > thresholdKg
-        ? _loadedSinceUs ?? sample.timestampUs
-        : null;
+    final loaded = sample.weightKg > thresholdKg;
+    _loadedSinceUs = loaded ? _loadedSinceUs ?? sample.timestampUs : null;
+    if (!loaded) released = true;
   }
 }
 

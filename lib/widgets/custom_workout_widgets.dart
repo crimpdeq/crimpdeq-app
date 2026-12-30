@@ -1,0 +1,1228 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../analysis/opengrips_curve.dart';
+import '../models/custom_models.dart';
+import '../models/training_models.dart';
+import '../providers/custom_provider.dart';
+import '../providers/training_provider.dart';
+import 'connection_widgets.dart';
+import 'grip_widgets.dart';
+import 'training_common.dart';
+
+String _plural(int count, String noun) =>
+    '$count $noun${count == 1 ? '' : 's'}';
+
+/// "2 × 3 reps · 7 s hold · 3 s rest · 1:00 between sets", without the rests
+/// the block does not have.
+String _formatBlock(WorkoutBlock block) => [
+  '${block.sets} × ${_plural(block.reps, 'rep')}',
+  '${formatDuration(block.holdSeconds)} hold',
+  if (block.reps > 1) '${formatDuration(block.repRestSeconds)} rest',
+  if (block.sets > 1) '${formatDuration(block.setRestSeconds)} between sets',
+].join(' · ');
+
+String _formatTarget(int percent, double maxKg) =>
+    '$percent% of ${formatKg(maxKg)} = ${formatKg(maxKg * percent / 100)}';
+
+/// The saved custom workouts, to run, edit, duplicate or delete.
+class CustomWorkouts extends ConsumerWidget {
+  const CustomWorkouts({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final loaded = ref.watch(customTrainingProvider);
+    if (loaded.hasError) {
+      return Text('Could not load the custom workouts: ${loaded.error}');
+    }
+    final training = loaded.value;
+    if (training == null) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        TitledCard(
+          title: 'Custom workouts',
+          trailing: const InfoButton(
+            title: 'How custom workouts work',
+            content:
+                'A workout has one or more blocks, each with a grip, a hand, '
+                'its sets, reps, holds and rests, and a target as a '
+                'percentage of the max of that hand on that grip. The targets '
+                'follow a new max from the next workout on.\n\n'
+                'Each hold starts when you pull above the hold threshold and '
+                'ends at its time, or a second after you let go. Pull close '
+                'to the target: the time counts anywhere above the threshold. '
+                'Release before each new pull.',
+          ),
+          child: training.templates.isEmpty
+              ? const Text(
+                  'Build your own workout: choose the grips, holds, rests, '
+                  'reps and sets, at a percentage of your max.',
+                )
+              : Column(
+                  children: [
+                    for (final template in training.templates)
+                      _TemplateTile(template: template),
+                  ],
+                ),
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: () => openGrips(context),
+                icon: const Icon(Icons.back_hand_outlined),
+                label: const Text('My Grips'),
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size.fromHeight(48),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: FilledButton.icon(
+                onPressed: () => _openEditor(context),
+                icon: const Icon(Icons.add),
+                label: const Text('New Workout'),
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size.fromHeight(48),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+Future<void> _openEditor(BuildContext context, [WorkoutTemplate? template]) =>
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (context) => _WorkoutEditor(template: template),
+      ),
+    );
+
+enum _TemplateAction { edit, duplicate, delete }
+
+class _TemplateTile extends ConsumerWidget {
+  const _TemplateTile({required this.template});
+
+  final WorkoutTemplate template;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final totals = customTotals(template.blocks);
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      leading: const Icon(Icons.play_circle_outline),
+      title: Text(template.name),
+      subtitle: Text(
+        '${_plural(template.blocks.length, 'block')} · '
+        '${_plural(totals.holds, 'hold')} · '
+        '${formatDuration(totals.totalSeconds)}',
+      ),
+      onTap: () => Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (context) => _WorkoutPage(templateId: template.id),
+        ),
+      ),
+      trailing: PopupMenuButton<_TemplateAction>(
+        tooltip: 'Workout actions',
+        onSelected: (action) async {
+          final notifier = ref.read(customTrainingProvider.notifier);
+          switch (action) {
+            case _TemplateAction.edit:
+              await _openEditor(context, template);
+            case _TemplateAction.duplicate:
+              await notifier.saveTemplate(
+                WorkoutTemplate(
+                  id: newId(),
+                  name: '${template.name} copy',
+                  blocks: template.blocks,
+                ),
+              );
+            case _TemplateAction.delete:
+              if (await confirm(
+                context,
+                title: 'Delete ${template.name}?',
+                content: 'Its past results stay in the history.',
+                action: 'Delete',
+              )) {
+                await notifier.deleteTemplate(template);
+              }
+          }
+        },
+        itemBuilder: (context) => const [
+          PopupMenuItem(value: _TemplateAction.edit, child: Text('Edit')),
+          PopupMenuItem(
+            value: _TemplateAction.duplicate,
+            child: Text('Duplicate'),
+          ),
+          PopupMenuItem(value: _TemplateAction.delete, child: Text('Delete')),
+        ],
+      ),
+    );
+  }
+}
+
+/// A custom workout before it starts: its blocks with their targets now, and
+/// what keeps it from starting.
+class _WorkoutPage extends ConsumerWidget {
+  const _WorkoutPage({required this.templateId});
+
+  final String templateId;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final textTheme = Theme.of(context).textTheme;
+    final training = watchCustomTraining(ref);
+    final template = training.templates
+        .where((template) => template.id == templateId)
+        .firstOrNull;
+    if (template == null) {
+      return const DetailPage(title: 'Workout', children: []);
+    }
+    final thresholdKg = watchHoldThreshold(ref);
+    final blocks = [
+      for (final block in template.blocks)
+        resolveBlock(block, training, thresholdKg: thresholdKg),
+    ];
+    final issue = blocks.indexWhere((block) => block.issue != null);
+    final totals = customTotals(template.blocks);
+    final blocked = watchStartBlocked(ref);
+    final notice = issue >= 0
+        ? 'Block ${issue + 1} is not ready to start.'
+        : blocked;
+
+    return DetailPage(
+      title: template.name,
+      actions: [
+        IconButton(
+          tooltip: 'Edit workout',
+          icon: const Icon(Icons.edit_outlined),
+          onPressed: () => _openEditor(context, template),
+        ),
+      ],
+      children: [
+        if (!watchConnected(ref)) ...[
+          const ConnectCard(),
+          const SizedBox(height: 12),
+        ],
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: _Totals(totals: totals),
+          ),
+        ),
+        for (final (index, block) in blocks.indexed) ...[
+          const SizedBox(height: 12),
+          _BlockPreview(
+            index: index,
+            resolved: block,
+            thresholdKg: thresholdKg,
+            onEdit: () => _openEditor(context, template),
+          ),
+          if (index < blocks.length - 1) ...[
+            const SizedBox(height: 12),
+            Text(
+              'Rest ${formatDuration(block.block.changeoverSeconds)}',
+              style: textTheme.bodySmall,
+              textAlign: TextAlign.center,
+            ),
+          ],
+        ],
+        const SizedBox(height: 16),
+        Row(
+          children: [
+            const TareButton(),
+            const SizedBox(width: 8),
+            Expanded(
+              child: FilledButton.icon(
+                onPressed: notice != null
+                    ? null
+                    : () => _start(context, ref, customRun(template, blocks)!),
+                icon: const Icon(Icons.play_arrow),
+                label: const Text('Start Workout'),
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size.fromHeight(48),
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Text(
+          notice ??
+              'Tare it unloaded first. Each hold starts when you pull more '
+                  'than ${formatKg(thresholdKg)}.',
+          style: textTheme.bodySmall,
+          textAlign: TextAlign.center,
+        ),
+      ],
+    );
+  }
+
+  Future<void> _start(
+    BuildContext context,
+    WidgetRef ref,
+    CustomRun run,
+  ) async {
+    await ref.read(workoutProvider.notifier).startCustom(run);
+    if (!context.mounted || !ref.read(workoutProvider).isRunning) return;
+    // The timer runs on the Workout page.
+    Navigator.of(context).popUntil((route) => route.isFirst);
+  }
+}
+
+class _Totals extends StatelessWidget {
+  const _Totals({required this.totals});
+
+  final ({int holds, int loadSeconds, int totalSeconds})? totals;
+
+  @override
+  Widget build(BuildContext context) {
+    final totals = this.totals;
+    return StatRow([
+      StatTile(label: 'Holds', value: totals == null ? '—' : '${totals.holds}'),
+      StatTile(
+        label: 'Under load',
+        value: totals == null ? '—' : formatDuration(totals.loadSeconds),
+      ),
+      StatTile(
+        label: 'Total',
+        value: totals == null ? '—' : formatDuration(totals.totalSeconds),
+      ),
+    ]);
+  }
+}
+
+class _BlockPreview extends StatelessWidget {
+  const _BlockPreview({
+    required this.index,
+    required this.resolved,
+    required this.thresholdKg,
+    required this.onEdit,
+  });
+
+  final int index;
+  final ResolvedBlock resolved;
+  final double thresholdKg;
+  final VoidCallback onEdit;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final textTheme = theme.textTheme;
+    final (:block, :grip, :maxKg, :targetKg, :issue) = resolved;
+    final percent = block.percent;
+    return TitledCard(
+      title: 'Block ${index + 1} · ${grip?.name ?? 'No grip'}',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (grip != null) Text(grip.details, style: textTheme.bodySmall),
+          Text('${block.hand.label} hand · ${_formatBlock(block)}'),
+          const SizedBox(height: 4),
+          Text(
+            percent == null
+                ? 'No force target'
+                : maxKg == null
+                ? '$percent% of max'
+                : _formatTarget(percent, maxKg),
+            style: textTheme.titleMedium,
+          ),
+          if (issue != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              'Block ${index + 1} · ${switch (issue) {
+                BlockIssue.gripMissing => 'its grip is not on this device. Choose another one.',
+                BlockIssue.gripArchived => 'its grip is archived. Choose another one, or restore it in My grips.',
+                BlockIssue.maxMissing => '${block.hand.label} hand max missing',
+                BlockIssue.targetTooLight => 'the ${formatKg(targetKg!)} target is too light to start a hold above ${formatKg(thresholdKg)}. Raise it, or lower the threshold in Settings.',
+              }}',
+              style: textTheme.bodyMedium?.copyWith(
+                color: theme.colorScheme.error,
+              ),
+            ),
+            const SizedBox(height: 8),
+            if (issue == BlockIssue.maxMissing)
+              MaxButtons(grip: grip!, hand: block.hand)
+            else
+              OutlinedButton.icon(
+                onPressed: onEdit,
+                icon: const Icon(Icons.edit_outlined),
+                label: const Text('Edit Workout'),
+              ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// A block as it is typed, which may not be one yet.
+class _DraftBlock {
+  _DraftBlock(WorkoutBlock block)
+    : gripId = block.gripId.isEmpty ? null : block.gripId,
+      hand = block.hand,
+      targeted = block.percent != null,
+      percent = TextEditingController(text: '${block.percent ?? 70}'),
+      sets = TextEditingController(text: '${block.sets}'),
+      reps = TextEditingController(text: '${block.reps}'),
+      holdSeconds = TextEditingController(text: '${block.holdSeconds}'),
+      repRestSeconds = TextEditingController(text: '${block.repRestSeconds}'),
+      setRestSeconds = TextEditingController(text: '${block.setRestSeconds}'),
+      changeoverSeconds = TextEditingController(
+        text: '${block.changeoverSeconds}',
+      );
+
+  /// Repeaters, a common first workout.
+  _DraftBlock.initial({String? gripId})
+    : this(
+        WorkoutBlock(
+          gripId: gripId ?? '',
+          hand: Hand.left,
+          sets: 3,
+          reps: 6,
+          holdSeconds: 7,
+          repRestSeconds: 3,
+          setRestSeconds: 120,
+          changeoverSeconds: 120,
+          percent: 70,
+        ),
+      );
+
+  String? gripId;
+  Hand hand;
+  bool targeted;
+  final TextEditingController percent;
+  final TextEditingController sets;
+  final TextEditingController reps;
+  final TextEditingController holdSeconds;
+  final TextEditingController repRestSeconds;
+  final TextEditingController setRestSeconds;
+  final TextEditingController changeoverSeconds;
+
+  /// Keeps the fields with their block when it moves.
+  final key = GlobalKey();
+
+  List<TextEditingController> get _fields => [
+    percent,
+    sets,
+    reps,
+    holdSeconds,
+    repRestSeconds,
+    setRestSeconds,
+    changeoverSeconds,
+  ];
+
+  /// A copy as it is typed, for [hand].
+  _DraftBlock copy({required Hand hand}) {
+    final copy = _DraftBlock.initial(gripId: gripId)
+      ..hand = hand
+      ..targeted = targeted;
+    for (final (index, field) in _fields.indexed) {
+      copy._fields[index].text = field.text;
+    }
+    return copy;
+  }
+
+  void dispose() {
+    for (final field in _fields) {
+      field.dispose();
+    }
+  }
+
+  /// What the block would save, to tell the changes.
+  List<Object?> get content => [
+    gripId,
+    hand,
+    targeted,
+    for (final field in _fields) field.text,
+  ];
+
+  static int? _parse(TextEditingController field) => int.tryParse(field.text);
+
+  bool get hasRepRest => (_parse(reps) ?? 0) > 1;
+  bool get hasSetRest => (_parse(sets) ?? 0) > 1;
+
+  /// The block, or null while a field shown is wrong. A rest that is not
+  /// shown keeps its value for later, or none when it is wrong.
+  WorkoutBlock? toBlock({required bool last}) {
+    int rest(TextEditingController field, {required bool shown}) {
+      final seconds = _parse(field);
+      if (seconds != null && seconds <= WorkoutBlock.maxSeconds) return seconds;
+      return shown ? -1 : 0;
+    }
+
+    final block = WorkoutBlock(
+      gripId: gripId ?? '',
+      hand: hand,
+      sets: _parse(sets) ?? 0,
+      reps: _parse(reps) ?? 0,
+      holdSeconds: _parse(holdSeconds) ?? 0,
+      repRestSeconds: rest(repRestSeconds, shown: hasRepRest),
+      setRestSeconds: rest(setRestSeconds, shown: hasSetRest),
+      changeoverSeconds: rest(changeoverSeconds, shown: !last),
+      percent: targeted ? _parse(percent) ?? 0 : null,
+    );
+    return block.isValid ? block : null;
+  }
+}
+
+/// Builds a custom workout, or edits [template].
+class _WorkoutEditor extends ConsumerStatefulWidget {
+  const _WorkoutEditor({this.template});
+
+  final WorkoutTemplate? template;
+
+  @override
+  ConsumerState<_WorkoutEditor> createState() => _WorkoutEditorState();
+}
+
+class _WorkoutEditorState extends ConsumerState<_WorkoutEditor> {
+  final _form = GlobalKey<FormState>();
+  late final _name = TextEditingController(text: widget.template?.name);
+  late final List<_DraftBlock> _blocks = switch (widget.template) {
+    final template? => [
+      for (final block in template.blocks) _DraftBlock(block),
+    ],
+    null => [_DraftBlock.initial()],
+  };
+  late final List<Object?> _initial = _content;
+  // A second tap meanwhile would save it twice.
+  bool _saving = false;
+
+  List<Object?> get _content => [
+    _name.text,
+    for (final block in _blocks) ...block.content,
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    _initial;
+  }
+
+  @override
+  void dispose() {
+    _name.dispose();
+    for (final block in _blocks) {
+      block.dispose();
+    }
+    super.dispose();
+  }
+
+  List<WorkoutBlock?> get _parsed => [
+    for (final (index, block) in _blocks.indexed)
+      block.toBlock(last: index == _blocks.length - 1),
+  ];
+
+  Future<void> _save() async {
+    final blocks = _parsed.nonNulls.toList();
+    if (!_form.currentState!.validate() || blocks.length != _blocks.length) {
+      ScaffoldMessenger.of(context)
+        ..removeCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(content: Text('Complete the marked fields to save.')),
+        );
+      return;
+    }
+    if (_saving) return;
+    _saving = true;
+    final navigator = Navigator.of(context);
+    try {
+      await ref
+          .read(customTrainingProvider.notifier)
+          .saveTemplate(
+            WorkoutTemplate(
+              id: widget.template?.id ?? newId(),
+              name: _name.text.trim(),
+              blocks: blocks,
+            ),
+          );
+      if (navigator.mounted) navigator.pop();
+    } finally {
+      _saving = false;
+    }
+  }
+
+  void _move(int from, int to) =>
+      setState(() => _blocks.insert(to, _blocks.removeAt(from)));
+
+  void _remove(int index) {
+    final block = _blocks[index];
+    setState(() => _blocks.removeAt(index));
+    // Its fields leave with this frame.
+    WidgetsBinding.instance.addPostFrameCallback((_) => block.dispose());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final blocks = _parsed.nonNulls.toList();
+    final last = _blocks.length - 1;
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) async {
+        if (didPop) return;
+        if (listEquals(_content, _initial) ||
+            await confirm(
+              context,
+              title: 'Discard the changes?',
+              content: 'The workout is not saved.',
+              action: 'Discard',
+            )) {
+          if (context.mounted) Navigator.pop(context);
+        }
+      },
+      child: DetailPage(
+        title: widget.template == null ? 'New workout' : 'Edit workout',
+        actions: [
+          TextButton(onPressed: _save, child: const Text('Save')),
+          const SizedBox(width: 8),
+        ],
+        children: [
+          Form(
+            key: _form,
+            // The rests shown and the totals follow what is typed.
+            onChanged: () => setState(() {}),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextFormField(
+                  controller: _name,
+                  textCapitalization: TextCapitalization.sentences,
+                  autovalidateMode: AutovalidateMode.onUserInteraction,
+                  decoration: const InputDecoration(labelText: 'Name'),
+                  validator: (text) =>
+                      text!.trim().isEmpty ? 'Enter a name' : null,
+                ),
+                const SizedBox(height: 12),
+                for (final (index, block) in _blocks.indexed)
+                  Padding(
+                    key: block.key,
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: _BlockEditor(
+                      index: index,
+                      last: index == last,
+                      block: block,
+                      onChanged: () => setState(() {}),
+                      actions: [
+                        if (index > 0)
+                          ('Move up', () => _move(index, index - 1)),
+                        if (index < last)
+                          ('Move down', () => _move(index, index + 1)),
+                        (
+                          'Duplicate',
+                          () => setState(
+                            () => _blocks.insert(
+                              index + 1,
+                              block.copy(hand: block.hand),
+                            ),
+                          ),
+                        ),
+                        (
+                          'Duplicate for other hand',
+                          () => setState(
+                            () => _blocks.insert(
+                              index + 1,
+                              block.copy(
+                                hand: Hand.values.firstWhere(
+                                  (hand) => hand != block.hand,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        if (last > 0) ('Remove', () => _remove(index)),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          OutlinedButton.icon(
+            onPressed: () => setState(() => _blocks.add(_DraftBlock.initial())),
+            icon: const Icon(Icons.add),
+            label: const Text('Add Block'),
+          ),
+          const SizedBox(height: 16),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: _Totals(
+                totals: blocks.length == _blocks.length
+                    ? customTotals(blocks)
+                    : null,
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          FilledButton(
+            onPressed: _save,
+            style: FilledButton.styleFrom(
+              minimumSize: const Size.fromHeight(48),
+            ),
+            child: const Text('Save Workout'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _BlockEditor extends ConsumerWidget {
+  const _BlockEditor({
+    required this.index,
+    required this.last,
+    required this.block,
+    required this.onChanged,
+    required this.actions,
+  });
+
+  final int index;
+  final bool last;
+  final _DraftBlock block;
+  final VoidCallback onChanged;
+  final List<(String, VoidCallback)> actions;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final textTheme = Theme.of(context).textTheme;
+    final training = watchCustomTraining(ref);
+    final grips = [
+      for (final grip in training.grips)
+        if (!grip.archived || grip.id == block.gripId) grip,
+    ];
+    final grip = grips.where((grip) => grip.id == block.gripId).firstOrNull;
+    final percent = int.tryParse(block.percent.text);
+    final max = grip == null
+        ? null
+        : currentMax(training.maxes, grip.id, block.hand);
+
+    return TitledCard(
+      title: 'Block ${index + 1}',
+      trailing: PopupMenuButton<VoidCallback>(
+        tooltip: 'Block actions',
+        onSelected: (action) => action(),
+        itemBuilder: (context) => [
+          for (final (label, action) in actions)
+            PopupMenuItem(value: action, child: Text(label)),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: DropdownButtonFormField<String>(
+                  // Rebuilt for a grip chosen elsewhere, such as a new one.
+                  key: ValueKey((grip?.id, grips.length)),
+                  isExpanded: true,
+                  initialValue: grip?.id,
+                  decoration: const InputDecoration(labelText: 'Grip'),
+                  items: [
+                    for (final grip in grips)
+                      DropdownMenuItem(
+                        value: grip.id,
+                        child: Text(
+                          '${grip.name}${grip.archived ? ' (archived)' : ''}',
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                  ],
+                  validator: (id) => id == null ? 'Choose a grip' : null,
+                  onChanged: (id) {
+                    block.gripId = id;
+                    onChanged();
+                  },
+                ),
+              ),
+              const SizedBox(width: 8),
+              IconButton.outlined(
+                tooltip: 'New grip',
+                icon: const Icon(Icons.add),
+                onPressed: () async {
+                  final created = await openGripEditor(context);
+                  if (created == null || !context.mounted) return;
+                  block.gripId = created.id;
+                  onChanged();
+                },
+              ),
+            ],
+          ),
+          if (grip != null) ...[
+            const SizedBox(height: 4),
+            Text(grip.details, style: textTheme.bodySmall),
+          ],
+          const SizedBox(height: 12),
+          SegmentedButton<Hand>(
+            segments: [
+              for (final hand in Hand.values)
+                ButtonSegment(value: hand, label: Text('${hand.label} hand')),
+            ],
+            selected: {block.hand},
+            showSelectedIcon: false,
+            onSelectionChanged: (selection) {
+              block.hand = selection.single;
+              onChanged();
+            },
+          ),
+          const SizedBox(height: 16),
+          _FieldRow([
+            _NumberField('Sets', block.sets, max: WorkoutBlock.maxCount),
+            _NumberField('Reps', block.reps, max: WorkoutBlock.maxCount),
+            _NumberField('Hold (s)', block.holdSeconds),
+          ]),
+          if (block.hasRepRest || block.hasSetRest) ...[
+            const SizedBox(height: 12),
+            _FieldRow([
+              if (block.hasRepRest)
+                _NumberField('Rep rest (s)', block.repRestSeconds, min: 0),
+              if (block.hasSetRest)
+                _NumberField('Set rest (s)', block.setRestSeconds, min: 0),
+            ]),
+          ],
+          if (!last) ...[
+            const SizedBox(height: 12),
+            _NumberField(
+              'Rest before the next block (s)',
+              block.changeoverSeconds,
+              min: 0,
+            ),
+          ],
+          const SizedBox(height: 16),
+          SegmentedButton<bool>(
+            segments: const [
+              ButtonSegment(value: true, label: Text('% of max')),
+              ButtonSegment(value: false, label: Text('No force target')),
+            ],
+            selected: {block.targeted},
+            showSelectedIcon: false,
+            onSelectionChanged: (selection) {
+              block.targeted = selection.single;
+              onChanged();
+            },
+          ),
+          if (block.targeted) ...[
+            const SizedBox(height: 12),
+            _NumberField('Intensity (% of max)', block.percent, max: 100),
+            if (grip != null) ...[
+              const SizedBox(height: 8),
+              if (max == null) ...[
+                Text(
+                  'No ${block.hand.label.toLowerCase()} hand max yet. You can '
+                  'save the workout, and set it before you start.',
+                  style: textTheme.bodySmall,
+                ),
+                const SizedBox(height: 8),
+                MaxButtons(grip: grip, hand: block.hand),
+              ] else if (percent != null && percent >= 1 && percent <= 100)
+                Text(
+                  _formatTarget(percent, max.kg),
+                  style: textTheme.titleSmall,
+                ),
+            ],
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _FieldRow extends StatelessWidget {
+  const _FieldRow(this.fields);
+
+  final List<Widget> fields;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (final (index, field) in fields.indexed) ...[
+          if (index > 0) const SizedBox(width: 8),
+          Expanded(child: field),
+        ],
+      ],
+    );
+  }
+}
+
+/// A whole number from [min] to [max].
+class _NumberField extends StatelessWidget {
+  const _NumberField(
+    this.label,
+    this.controller, {
+    this.min = 1,
+    this.max = WorkoutBlock.maxSeconds,
+  });
+
+  final String label;
+  final TextEditingController controller;
+  final int min;
+  final int max;
+
+  @override
+  Widget build(BuildContext context) {
+    return TextFormField(
+      controller: controller,
+      keyboardType: TextInputType.number,
+      inputFormatters: [
+        FilteringTextInputFormatter.digitsOnly,
+        LengthLimitingTextInputFormatter(4),
+      ],
+      autovalidateMode: AutovalidateMode.onUserInteraction,
+      decoration: InputDecoration(labelText: label),
+      validator: (text) {
+        final value = int.tryParse(text!);
+        return value == null || value < min || value > max
+            ? '$min to $max'
+            : null;
+      },
+    );
+  }
+}
+
+/// The current rep of a custom workout for the timer, with the bars of its
+/// set.
+TimerView customTimerView(WorkoutState workout) {
+  final run = workout.custom!;
+  final hold = workout.customHold;
+  final current = run.blockOf(hold);
+  final block = current.block;
+  final targetKg = current.targetKg;
+  final resting = workout.phase == WorkoutPhase.rest;
+  final time =
+      '${formatClock(block.holdSeconds)}'
+      '${targetKg == null ? '' : ' at ${formatKg(targetKg)}'}';
+  final place = [
+    if (run.blocks.length > 1)
+      'Block ${hold.block + 1} of ${run.blocks.length}',
+    if (block.sets > 1) 'Set ${hold.set} of ${block.sets}',
+    'Rep ${hold.rep} of ${block.reps}',
+  ].join(' · ');
+  final reps = customReps(run, workout.actualSeconds, workout.repForcesKg);
+
+  ({int rep, String message})? redo;
+  if (reps.lastOrNull case final last?) {
+    final target = run.blockOf(last.hold).block.holdSeconds;
+    if (RepStatus.of(last.heldSeconds, target) != RepStatus.completed) {
+      redo = (
+        rep: last.hold.rep,
+        message:
+            'rep ${last.hold.rep} held ${formatHeld(last.heldSeconds)} of '
+            '$target s',
+      );
+    }
+  }
+  return (
+    position: resting ? hold.rest!.label : place,
+    grip: (
+      name:
+          '${resting ? 'Next: ' : ''}${block.hand.label} hand · '
+          '${current.grip.name}',
+      details: current.grip.details,
+    ),
+    puller: '${block.hand.label} hand',
+    holding: 'Hold $time',
+    next: '$place\n$time',
+    redo: redo,
+    targetKg: targetKg,
+    section: targetKg == null
+        ? CurveSection.strength
+        : CurveSection.of(targetKg, current.maxKg!),
+    targets: List.filled(block.reps, block.holdSeconds),
+    actual: [
+      for (final rep in reps)
+        if (rep.hold.block == hold.block && rep.hold.set == hold.set)
+          rep.heldSeconds,
+    ],
+  );
+}
+
+/// The reps done of [run], block by block, against its targets as it ran.
+class CustomResults extends StatelessWidget {
+  const CustomResults({super.key, required this.run, required this.reps});
+
+  final CustomRun run;
+  final List<CustomRep> reps;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final (index, block) in run.blocks.indexed) ...[
+          if (index > 0) const SizedBox(height: 20),
+          _BlockResults(
+            index: index,
+            block: block,
+            reps: [
+              for (final rep in reps)
+                if (rep.hold.block == index) rep,
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+int _completed(Iterable<CustomRep> reps, WorkoutBlock block) => reps
+    .where(
+      (rep) =>
+          RepStatus.of(rep.heldSeconds, block.holdSeconds) ==
+          RepStatus.completed,
+    )
+    .length;
+
+class _BlockResults extends StatelessWidget {
+  const _BlockResults({
+    required this.index,
+    required this.block,
+    required this.reps,
+  });
+
+  final int index;
+  final RunBlock block;
+
+  /// Those done, none when the workout ended before the block.
+  final List<CustomRep> reps;
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    final RunBlock(block: plan, :grip, :maxKg, :targetKg) = block;
+    final meanKg = meanRepForceKg(reps);
+    final heldSeconds = reps.fold(0.0, (sum, rep) => sum + rep.heldSeconds);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          'Block ${index + 1} · ${grip.name} · ${plan.hand.label} hand',
+          style: textTheme.titleSmall,
+        ),
+        Text(grip.details, style: textTheme.bodySmall),
+        Text(_formatBlock(plan), style: textTheme.bodySmall),
+        if (maxKg != null)
+          Text(_formatTarget(plan.percent!, maxKg), style: textTheme.bodySmall),
+        const SizedBox(height: 8),
+        if (reps.isEmpty)
+          const Text('Not reached.')
+        else ...[
+          StatRow([
+            StatTile(
+              label: 'Force',
+              value: meanKg == null ? '—' : formatKg(meanKg),
+            ),
+            StatTile(
+              label: 'Target',
+              value: targetKg == null ? '—' : formatKg(targetKg),
+            ),
+            StatTile(label: 'Under load', value: formatHeld(heldSeconds)),
+            StatTile(
+              label: 'Done',
+              value: '${_completed(reps, plan)}/${plan.sets * plan.reps}',
+            ),
+          ]),
+          const SizedBox(height: 8),
+          Table(
+            columnWidths: const {
+              0: FlexColumnWidth(0.7),
+              1: FlexColumnWidth(0.7),
+              4: FlexColumnWidth(1.3),
+            },
+            children: [
+              TableRow(
+                children: [
+                  for (final label in ['Set', 'Rep', 'Held', 'Force', 'Result'])
+                    Text(label, style: textTheme.bodySmall),
+                ],
+              ),
+              for (final (:hold, heldSeconds: held, :forceKg) in reps)
+                TableRow(
+                  children: [
+                    Text('${hold.set}'),
+                    Text('${hold.rep}'),
+                    Text(formatHeld(held)),
+                    Text(forceKg == null ? '—' : formatKg(forceKg)),
+                    Text(RepStatus.of(held, plan.holdSeconds).label),
+                  ],
+                ),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+/// The totals of a custom session, like those of an OpenGrips workout.
+class _SessionStats extends StatelessWidget {
+  const _SessionStats(this.session);
+
+  final CustomSession session;
+
+  @override
+  Widget build(BuildContext context) => StatRow([
+    StatTile(
+      label: 'Time',
+      value: formatDuration(
+        session.endedAt.difference(session.startedAt).inSeconds,
+      ),
+    ),
+    StatTile(
+      label: 'Under load',
+      value: formatDuration(session.loadSeconds.round()),
+    ),
+    StatTile(label: 'Effort', value: '${session.perceivedExertion}/10'),
+    StatTile(label: 'Workload', value: formatWorkload(session.workloadKgS)),
+  ]);
+}
+
+/// A custom session in the history, which opens its reps.
+class CustomSessionCard extends StatelessWidget {
+  const CustomSessionCard({super.key, required this.session});
+
+  final CustomSession session;
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    final color = Theme.of(context).colorScheme.primary;
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (context) => _SessionPage(session: session),
+          ),
+        ),
+        child: IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Container(width: 5, color: color),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 12, 8, 14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              session.run.name,
+                              style: textTheme.titleMedium,
+                            ),
+                          ),
+                          Text(
+                            formatDate(session.endedAt),
+                            style: textTheme.bodySmall,
+                          ),
+                          Icon(
+                            Icons.chevron_right,
+                            size: 20,
+                            color: textTheme.bodySmall?.color,
+                          ),
+                        ],
+                      ),
+                      Text(
+                        'Custom'
+                        '${session.endedEarly == null ? '' : ' · ended early'}',
+                        style: textTheme.bodySmall,
+                      ),
+                      const SizedBox(height: 12),
+                      _SessionStats(session),
+                      const SizedBox(height: 8),
+                      for (final (index, block) in session.run.blocks.indexed)
+                        Text(
+                          _summary(block, [
+                            for (final rep in session.reps)
+                              if (rep.hold.block == index) rep,
+                          ]),
+                          style: textTheme.bodySmall,
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// "20 mm edge · Left · 27.6 kg · 6/6 reps".
+  static String _summary(RunBlock block, List<CustomRep> reps) => [
+    block.grip.name,
+    block.block.hand.label,
+    if (meanRepForceKg(reps) case final kg?) formatKg(kg),
+    '${_completed(reps, block.block)}/'
+        '${block.block.sets * block.block.reps} reps',
+  ].join(' · ');
+}
+
+class _SessionPage extends ConsumerWidget {
+  const _SessionPage({required this.session});
+
+  final CustomSession session;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return DetailPage(
+      title: session.run.name,
+      actions: [
+        IconButton(
+          tooltip: 'Delete',
+          icon: const Icon(Icons.delete_outline),
+          onPressed: () async {
+            final notifier = ref.read(customTrainingProvider.notifier);
+            if (!await confirm(
+              context,
+              title: 'Delete the workout?',
+              content: 'Its results leave the history.',
+              action: 'Delete',
+            )) {
+              return;
+            }
+            if (context.mounted) Navigator.pop(context);
+            await notifier.deleteSession(session);
+          },
+        ),
+      ],
+      children: [
+        Text(formatDate(session.endedAt)),
+        const SizedBox(height: 12),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: _SessionStats(session),
+          ),
+        ),
+        const SizedBox(height: 16),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: CustomResults(run: session.run, reps: session.reps),
+          ),
+        ),
+        if (session.notes.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          TitledCard(title: 'Notes', child: Text(session.notes)),
+        ],
+      ],
+    );
+  }
+}

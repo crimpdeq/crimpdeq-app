@@ -1,43 +1,71 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../models/custom_models.dart';
 import '../models/training_models.dart';
 import '../providers/navigation_provider.dart';
 import '../providers/training_provider.dart';
+import 'custom_workout_widgets.dart';
+import 'grip_widgets.dart';
 import 'training_charts.dart';
 import 'training_common.dart';
 
 /// OpenGrips workout history: the workouts on the force curve, and each
 /// workout's hands and reps, like the Frez workout log.
-class HistoryTab extends StatefulWidget {
+class HistoryTab extends ConsumerStatefulWidget {
   const HistoryTab({super.key});
 
   @override
-  State<HistoryTab> createState() => _HistoryTabState();
+  ConsumerState<HistoryTab> createState() => _HistoryTabState();
 }
 
-class _HistoryTabState extends State<HistoryTab> {
+class _HistoryTabState extends ConsumerState<HistoryTab> {
+  // The filter of the custom workouts, beside the tools.
+  static const _custom = 'Custom';
+
   // Null shows every tool.
-  String? _tool;
+  String? _selected;
 
   @override
   Widget build(BuildContext context) {
     return TrainingLogView(
       builder: (context, log) {
-        if (log.workouts.isEmpty) {
+        final customSessions = watchCustomTraining(ref).sessions;
+        if (log.workouts.isEmpty && customSessions.isEmpty) {
           return const TitledCard(
             title: 'No workouts yet',
             child: _StartWorkout(),
           );
         }
+        // Without its filter once the last custom workout is deleted.
+        final tool = customSessions.isEmpty && _selected == _custom
+            ? null
+            : _selected;
         final sessions = workoutSessions(log.workouts);
         final monthNumbers = _monthNumbers(sessions);
         // Newest first.
         final shown = [
           for (final (index, session) in sessions.indexed.toList().reversed)
-            if (_tool == null || session.first.tool == _tool)
+            if (tool == null || session.first.tool == tool)
               (session: session, monthNumber: monthNumbers[index]),
         ];
+        final entries = <({DateTime date, Widget card})>[
+          for (final (:session, :monthNumber) in shown)
+            (
+              date: session.first.date,
+              card: _SessionCard(
+                session: session,
+                monthNumber: monthNumber,
+                workouts: log.workouts,
+              ),
+            ),
+          if (tool == null || tool == _custom)
+            for (final CustomSession session in customSessions)
+              (
+                date: session.endedAt,
+                card: CustomSessionCard(session: session),
+              ),
+        ]..sort((a, b) => b.date.compareTo(a.date));
         // A curve per tool, since each follows its own benchmark.
         final curveTools = [
           for (final tool in trainingTools)
@@ -48,9 +76,13 @@ class _HistoryTabState extends State<HistoryTab> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             ToolAndHand(
-              tools: const [null, ...trainingTools],
-              tool: _tool,
-              onToolChanged: (tool) => setState(() => _tool = tool),
+              tools: [
+                null,
+                ...trainingTools,
+                if (customSessions.isNotEmpty) _custom,
+              ],
+              tool: tool,
+              onToolChanged: (tool) => setState(() => _selected = tool),
             ),
             for (final tool in curveTools) ...[
               const SizedBox(height: 16),
@@ -66,15 +98,11 @@ class _HistoryTabState extends State<HistoryTab> {
             const SizedBox(height: 16),
             Text('Workouts', style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 8),
-            if (shown.isEmpty)
-              Text('No workouts with $_tool yet.')
+            if (entries.isEmpty)
+              Text('No workouts with $tool yet.')
             else
-              for (final (:session, :monthNumber) in shown) ...[
-                _SessionCard(
-                  session: session,
-                  monthNumber: monthNumber,
-                  workouts: log.workouts,
-                ),
+              for (final (date: _, :card) in entries) ...[
+                card,
                 const SizedBox(height: 12),
               ],
           ],

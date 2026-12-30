@@ -95,7 +95,8 @@ class LiveRecorder extends Notifier<LiveState> {
         otherRunning: () =>
             ref.read(workoutProvider).isRunning ||
             ref.read(warmupProvider).isRunning ||
-            ref.read(benchmarkRecorderProvider).recording,
+            ref.read(benchmarkRecorderProvider).recording ||
+            ref.read(gripMaxRecorderProvider).recording,
         begin: (started) {
           _startedMeasurement = started;
           _recording = ForceRecording(thresholdKg: thresholdKg);

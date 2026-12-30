@@ -49,6 +49,16 @@ A Flutter app for calibrating, testing and communicating with [Crimpdeq](https:/
     workout or warm-up: its rests go on, and its holds count again once the Crimpdeq
     reconnects. Stopping a workout saves or discards the reps done, if any was held, and
     results not saved yet are still there when the app reopens
+  - Custom workouts, beside the OpenGrips ones on the Workout page: ordered blocks, each with a
+    grip, a hand, its sets, reps, hold and rest times, and a target as a percentage of that
+    hand's max on that grip, or none. The targets follow a new max from the next workout on. The
+    same timer runs them, with fixed times: a hold ends at its time or a second after you let go,
+    and the next one waits for a release. Results keep the grips, maxes and targets the workout
+    ran with
+  - My grips, from the Benchmarks page or the custom workouts: a name, active or passive, open hand, half
+    crimp or full crimp if one fits, and any of the five fingers, with a max for each hand. A max
+    is the highest reading of a max test, or entered by hand; the latest one counts, and the
+    earlier ones stay in its history. These maxes are apart from the 5-second benchmarks
   - Benchmarks: 5-second-max pulls, with the same live graph, which stop once released, or held
     weights; each tool shows the personal best of each hand, their progress over time and the
     history
@@ -56,7 +66,8 @@ A Flutter app for calibrating, testing and communicating with [Crimpdeq](https:/
     hands together, its time, time under load, effort, workload (force × time held) and place in
     its month; each hand's force, holds and change since its previous workout of the same type;
     and in its details,
-    every rep's target, time held and force, stored on the device
+    every rep's target, time held and force, stored on the device. Custom workouts have their own
+    filter, and stay out of the force curves and the workout suggestions
 - Schedule, in the app bar menu: the rest between gripper workouts (1 h by default, as HoG
   Academy sets for the first 30 sessions on each gripper), which the Workout page counts down
   before a workout with the other gripper, optionally with a notification when it is over; and
@@ -66,7 +77,7 @@ A Flutter app for calibrating, testing and communicating with [Crimpdeq](https:/
   Benchmarks and workout details show their force as a share of the latest body weight on or
   before their day, such as 64% BW
 - Settings, in the app bar menu: the theme (system, light or dark), the hold threshold, and
-  your data: an export of the benchmarks, workouts, readiness checks and body weights as a
+  your data: an export of the benchmarks, grips, workouts, readiness checks and body weights as a
   JSON file, through the share sheet or as a download, and its import, which adds what the
   device does not have yet, such as on a new phone or in the web app
 - Device tools, in the app bar menu: calibration and measurements

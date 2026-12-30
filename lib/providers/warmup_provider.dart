@@ -102,6 +102,7 @@ class WarmupNotifier extends Notifier<WarmupState> {
         otherRunning: () =>
             ref.read(workoutProvider).isRunning ||
             ref.read(benchmarkRecorderProvider).recording ||
+            ref.read(gripMaxRecorderProvider).recording ||
             ref.read(liveRecorderProvider).recording,
         begin: (started) {
           _startedMeasurement = started;

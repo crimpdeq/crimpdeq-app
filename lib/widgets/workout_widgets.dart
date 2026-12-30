@@ -2,24 +2,29 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../analysis/opengrips_curve.dart';
+import '../models/custom_models.dart';
 import '../models/training_models.dart';
+import '../providers/custom_provider.dart';
 import '../providers/navigation_provider.dart';
 import '../providers/progressor_provider.dart';
 import '../providers/training_provider.dart';
 import '../theme.dart';
 import 'connection_widgets.dart';
+import 'custom_workout_widgets.dart';
 import 'schedule_widgets.dart';
 import 'training_charts.dart';
 import 'training_common.dart';
 import 'warmup_widgets.dart';
 
-/// The OpenGrips workout timer, with the Crimpdeq as the weight.
+/// The OpenGrips workouts and the custom ones, with the Crimpdeq as the
+/// weight, on the same timer.
 class WorkoutTab extends ConsumerWidget {
   const WorkoutTab({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final phase = ref.watch(workoutProvider.select((state) => state.phase));
+    final mode = ref.watch(workoutModeProvider);
     final isConnected = watchConnected(ref);
     if (phase == WorkoutPhase.hold || phase == WorkoutPhase.rest) {
       return const TimerLayout(child: _WorkoutTimer());
@@ -33,8 +38,23 @@ class WorkoutTab extends ConsumerWidget {
             const SizedBox(height: 16),
           ],
           if (phase == WorkoutPhase.idle) ...[
+            SegmentedButton<WorkoutMode>(
+              segments: [
+                for (final mode in WorkoutMode.values)
+                  ButtonSegment(value: mode, label: Text(mode.label)),
+              ],
+              selected: {mode},
+              showSelectedIcon: false,
+              onSelectionChanged: (selection) => ref
+                  .read(workoutModeProvider.notifier)
+                  .select(selection.single),
+            ),
+            const SizedBox(height: 16),
             const WarmupRestCard(),
-            _WorkoutSetup(log: log),
+            switch (mode) {
+              WorkoutMode.openGrips => _WorkoutSetup(log: log),
+              WorkoutMode.custom => const CustomWorkouts(),
+            },
           ] else
             const _WorkoutResults(),
         ],
@@ -679,6 +699,52 @@ class _SliderRow extends StatelessWidget {
 /// A reading further from zero, unloaded, offsets every force.
 const _unloadedToleranceKg = 0.5;
 
+TimerView _openGripsTimerView(WorkoutState workout) {
+  final plan = workout.plan;
+  final rep = workout.rep;
+  final target = workout.target;
+  final targetKg = formatKg(plan.targetForceKg);
+  final targets = workout.targetsOf(workout.current.plan);
+  final bothHands = workout.plans.length > 1;
+  final hand = bothHands ? '${plan.hand.label} hand' : null;
+  final planned = plan.targets()[rep - 1];
+
+  // A rep well short of its target may be a pull ended by accident, and a
+  // first one scales the later targets: it can hold again.
+  ({int rep, String message})? redo;
+  if (workout.actualSeconds.isNotEmpty) {
+    final (plan: lastPlan, rep: lastRep) =
+        workout.schedule[workout.actualSeconds.length - 1];
+    final lastHeld = workout.actualSeconds.last;
+    final lastTarget = workout.targetsOf(lastPlan)[lastRep - 1];
+    if (lastTarget - lastHeld > repToleranceSeconds) {
+      redo = (
+        rep: lastRep,
+        message:
+            '${bothHands ? '${workout.plans[lastPlan].hand.label} hand, ' : ''}'
+            'rep $lastRep held ${lastHeld.round()} s of $lastTarget s',
+      );
+    }
+  }
+  return (
+    position:
+        '${hand == null ? '' : '$hand · '}'
+        '${workout.phase == WorkoutPhase.hold ? 'Rep $rep of ${plan.reps}' : 'Rep ${rep - 1} of ${plan.reps} done'}',
+    grip: null,
+    puller: hand,
+    holding: 'Hold ${formatClock(target)} at $targetKg',
+    next:
+        'Next: ${hand == null ? '' : '$hand, '}'
+        'rep $rep, ${formatClock(target)} at $targetKg'
+        '${target == planned ? '' : ' (planned ${formatClock(planned)})'}',
+    redo: redo,
+    targetKg: plan.targetForceKg,
+    section: plan.section,
+    targets: targets,
+    actual: workout.actualSecondsOf(workout.current.plan),
+  );
+}
+
 /// Readable from the hangboard: the phase in its color, a large clock and
 /// the force, then the controls. Fills the height, the graph taking what is
 /// left.
@@ -697,39 +763,34 @@ class _WorkoutTimer extends ConsumerWidget {
     final thresholdKg = watchHoldThreshold(ref);
     final isConnected = watchConnected(ref);
     final notifier = ref.read(workoutProvider.notifier);
-    final plan = workout.plan;
-    final targets = workout.targetsOf(workout.current.plan);
-    final bothHands = workout.plans.length > 1;
-    final hand = bothHands ? '${plan.hand.label} hand · ' : '';
     final holdPhase = workout.phase == WorkoutPhase.hold;
     final phaseColor = holdPhase ? gainColor : colorScheme.primary;
+    final view = workout.custom == null
+        ? _openGripsTimerView(workout)
+        : customTimerView(workout);
 
-    final String phase;
-    final String reps;
     final String clock;
     final double progress;
     final Widget instruction;
     final Widget? warning;
-    Widget? redo;
     if (holdPhase) {
       final target = workout.target;
       final remaining = target - workout.heldSeconds;
-      phase = 'Hold';
-      reps = '${hand}Rep ${workout.rep} of ${plan.reps}';
       // Counts down from the target while pulling, then up past it.
       clock = remaining >= 0
           ? formatClock(remaining.ceil())
           : '+${formatClock((-remaining).floor())}';
       progress = (workout.heldSeconds / target).clamp(0, 1);
+      final pull = 'pull more than ${formatKg(thresholdKg)} to start the timer';
       instruction = Text(
         workout.holding
-            ? 'Hold ${formatClock(target)} at ${formatKg(plan.targetForceKg)}'
+            ? view.holding
             : workout.waitingForRelease
             ? 'Release the Crimpdeq, then pull to start the timer'
-            : bothHands
-            ? '${plan.hand.label} hand: pull more than '
-                  '${formatKg(thresholdKg)} to start the timer'
-            : 'Pull more than ${formatKg(thresholdKg)} to start the timer',
+            : switch (view.puller) {
+                final puller? => '$puller: $pull',
+                null => pull.replaceFirst('p', 'P'),
+              },
         style: workout.holding
             ? textTheme.bodyLarge
             : textTheme.titleMedium?.copyWith(color: colorScheme.primary),
@@ -737,40 +798,13 @@ class _WorkoutTimer extends ConsumerWidget {
       );
       warning = null;
     } else {
-      final upcoming = workout.rep;
-      final target = workout.target;
-      final planned = plan.targets()[upcoming - 1];
-      phase = 'Rest';
-      reps = '${hand}Rep ${upcoming - 1} of ${plan.reps} done';
       clock = formatClock(workout.restRemainingSeconds);
-      progress = 1 - workout.restRemainingSeconds / plan.restSeconds;
+      progress = 1 - workout.restRemainingSeconds / workout.restBefore;
       instruction = Text(
-        'Next: ${bothHands ? '${plan.hand.label} hand, ' : ''}'
-        'rep $upcoming, ${formatClock(target)} at '
-        '${formatKg(plan.targetForceKg)}'
-        '${target == planned ? '' : ' (planned ${formatClock(planned)})'}',
+        view.next,
         style: textTheme.bodyLarge,
         textAlign: TextAlign.center,
       );
-      // A rep well short of its target may be a pull ended by accident, and a
-      // first one scales the later targets: it can hold again.
-      final (plan: lastPlan, rep: lastRep) =
-          workout.schedule[workout.actualSeconds.length - 1];
-      final lastHeld = workout.actualSeconds.last;
-      final lastTarget = workout.targetsOf(lastPlan)[lastRep - 1];
-      if (lastTarget - lastHeld > repToleranceSeconds) {
-        redo = Tooltip(
-          message:
-              '${bothHands ? '${workout.plans[lastPlan].hand.label} hand, ' : ''}'
-              'rep $lastRep held ${lastHeld.round()} s of $lastTarget s',
-          child: OutlinedButton.icon(
-            onPressed: notifier.redoRep,
-            icon: const Icon(Icons.replay),
-            label: Text('Redo Rep $lastRep'),
-            style: OutlinedButton.styleFrom(minimumSize: const Size(0, 56)),
-          ),
-        );
-      }
       // A reading above the threshold through the rest is taken for a load
       // left on, which the next hold waits to drop.
       warning = (currentKg ?? 0) > thresholdKg
@@ -787,6 +821,18 @@ class _WorkoutTimer extends ConsumerWidget {
             )
           : null;
     }
+    final redo = switch (view.redo) {
+      final redo? when !holdPhase => Tooltip(
+        message: redo.message,
+        child: OutlinedButton.icon(
+          onPressed: notifier.redoRep,
+          icon: const Icon(Icons.replay),
+          label: Text('Redo Rep ${redo.rep}'),
+          style: OutlinedButton.styleFrom(minimumSize: const Size(0, 56)),
+        ),
+      ),
+      _ => null,
+    };
 
     final bigButton = FilledButton.styleFrom(
       minimumSize: const Size.fromHeight(56),
@@ -794,11 +840,10 @@ class _WorkoutTimer extends ConsumerWidget {
     final graph = LiveForceGraph(
       trace: workout.forceTrace,
       currentKg: currentKg,
-      target: (
-        kg: plan.targetForceKg,
-        thresholdKg: thresholdKg,
-        section: plan.section,
-      ),
+      target: switch (view.targetKg) {
+        final kg? => (kg: kg, thresholdKg: thresholdKg, section: view.section),
+        null => null,
+      },
       fill: true,
     );
     return Card(
@@ -809,12 +854,31 @@ class _WorkoutTimer extends ConsumerWidget {
           children: [
             Row(
               children: [
-                PhasePill(label: phase, color: phaseColor),
+                PhasePill(
+                  label: holdPhase ? 'Hold' : 'Rest',
+                  color: phaseColor,
+                ),
                 const SizedBox(width: 12),
-                Expanded(child: Text(reps, style: textTheme.titleSmall)),
+                Expanded(
+                  child: Text(view.position, style: textTheme.titleSmall),
+                ),
                 const MuteButton(),
               ],
             ),
+            if (view.grip case final grip?) ...[
+              Text(
+                grip.name,
+                style: textTheme.titleMedium,
+                textAlign: TextAlign.center,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              Text(
+                grip.details,
+                style: textTheme.bodySmall,
+                textAlign: TextAlign.center,
+              ),
+            ],
             // Large already, so the text scale would only push the
             // controls off the screen.
             FittedBox(
@@ -847,12 +911,9 @@ class _WorkoutTimer extends ConsumerWidget {
             ?warning,
             const SizedBox(height: 16),
             RepBars(
-              targets: targets,
-              actual: [
-                ...workout.actualSecondsOf(workout.current.plan),
-                if (holdPhase) workout.heldSeconds,
-              ],
-              color: sectionColors[plan.section]!,
+              targets: view.targets,
+              actual: [...view.actual, if (holdPhase) workout.heldSeconds],
+              color: sectionColors[view.section]!,
             ),
             const SizedBox(height: 16),
             // Before the pull, ending the rep is the same as skipping it. A
@@ -1030,7 +1091,7 @@ class _WorkoutResultsState extends ConsumerState<_WorkoutResults> {
                 WorkoutEnd.disconnected => 'You disconnected the Crimpdeq',
                 WorkoutEnd.measurementFailed => 'The Crimpdeq stopped measuring',
                 WorkoutEnd.stopped => 'You stopped',
-              }} after rep $reps of ${workout.schedule.length}.'
+              }} after rep $reps of ${workout.totalReps}.'
               '${held ? ' You can still save the reps done.' : ''}',
               style: end == WorkoutEnd.stopped
                   ? textTheme.bodyMedium
@@ -1050,6 +1111,11 @@ class _WorkoutResultsState extends ConsumerState<_WorkoutResults> {
                 meanForceKg: workout.meanForceKgOf(index),
               ),
             ],
+          if (workout.custom case final run?)
+            CustomResults(
+              run: run,
+              reps: customReps(run, workout.actualSeconds, workout.repForcesKg),
+            ),
           if (!held) ...[
             const SizedBox(height: 8),
             Text(
@@ -1090,7 +1156,12 @@ class _WorkoutResultsState extends ConsumerState<_WorkoutResults> {
               children: [
                 const Icon(Icons.check_circle, color: gainColor, size: 18),
                 const SizedBox(width: 8),
-                Text('Saved to your history.', style: textTheme.bodyMedium),
+                Expanded(
+                  child: Text(
+                    'Saved to your history.',
+                    style: textTheme.bodyMedium,
+                  ),
+                ),
               ],
             ),
             const SizedBox(height: 8),
