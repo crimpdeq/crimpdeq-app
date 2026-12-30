@@ -158,22 +158,27 @@ class CustomTrainingNotifier extends AsyncNotifier<CustomTraining> {
     List<T> merged<T>(
       List<T> entries,
       List<T> incoming,
-      String Function(T entry) id,
-    ) {
+      String Function(T entry) id, [
+      DateTime Function(T entry)? date,
+    ]) {
       final known = {for (final entry in entries) id(entry)};
       final fresh = [
         for (final entry in incoming)
           if (known.add(id(entry))) entry,
       ];
+      if (fresh.isEmpty) return entries;
       added += fresh.length;
-      return [...entries, ...fresh];
+      final all = [...entries, ...fresh];
+      return date == null ? all : inDateOrder(all, date);
     }
 
     await _update(
       (training) => (
         grips: merged(training.grips, imported.grips, (grip) => grip.id),
-        maxes: inDateOrder(
-          merged(training.maxes, imported.maxes, (max) => max.id),
+        maxes: merged(
+          training.maxes,
+          imported.maxes,
+          (max) => max.id,
           (max) => max.date,
         ),
         templates: merged(
@@ -181,8 +186,10 @@ class CustomTrainingNotifier extends AsyncNotifier<CustomTraining> {
           imported.templates,
           (template) => template.id,
         ),
-        sessions: inDateOrder(
-          merged(training.sessions, imported.sessions, (session) => session.id),
+        sessions: merged(
+          training.sessions,
+          imported.sessions,
+          (session) => session.id,
           (session) => session.endedAt,
         ),
       ),
@@ -218,19 +225,25 @@ class CustomTrainingNotifier extends AsyncNotifier<CustomTraining> {
   // The last update, so the next one reads the training after it is stored.
   Future<void> _updated = Future.value();
 
-  /// Applies [change] and stores it, after the pending updates, so
-  /// overlapping updates cannot drop each other. Throws when it is not
-  /// stored, and the training stays as it was.
+  /// Applies [change] and stores the lists it replaced, after the pending
+  /// updates, so overlapping updates cannot drop each other. A list [change]
+  /// returns as it was is not written again, so it must never edit one in
+  /// place. Throws when it is not stored, and the training stays as it was.
   Future<void> _update(
     CustomTraining Function(CustomTraining training) change,
   ) {
     final update = _updated.then((_) async {
-      final training = change(await future);
+      final previous = await future;
+      final training = change(previous);
       await storeStrings({
-        _gripsKey: jsonEncode(training.grips),
-        _maxesKey: jsonEncode(training.maxes),
-        _templatesKey: jsonEncode(training.templates),
-        _sessionsKey: jsonEncode(training.sessions),
+        if (!identical(training.grips, previous.grips))
+          _gripsKey: jsonEncode(training.grips),
+        if (!identical(training.maxes, previous.maxes))
+          _maxesKey: jsonEncode(training.maxes),
+        if (!identical(training.templates, previous.templates))
+          _templatesKey: jsonEncode(training.templates),
+        if (!identical(training.sessions, previous.sessions))
+          _sessionsKey: jsonEncode(training.sessions),
       });
       state = AsyncData(training);
     });

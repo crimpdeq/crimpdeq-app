@@ -122,6 +122,60 @@ void main() {
     expect(container.read(customTrainingProvider).value!.maxes, hasLength(1));
   });
 
+  test('stores only the lists that changed', () async {
+    final store = DecliningStore.install();
+    final container = _container();
+    addTearDown(container.dispose);
+    final notifier = container.read(customTrainingProvider.notifier);
+    final session = CustomSession(
+      run: runOf(template.blocks),
+      startedAt: DateTime(2026, 12, 29, 10),
+      endedAt: DateTime(2026, 12, 29, 10, 5),
+      endedEarly: null,
+      heldSeconds: const [7],
+      forcesKg: const [28],
+      perceivedExertion: 7,
+      notes: '',
+    );
+    final max = gripMax('edge', Hand.left, 42, day: 2);
+    Future<void> writes(Future<void> update, List<String> keys) async {
+      await update;
+      expect(store.written, keys);
+      store.written.clear();
+    }
+
+    await writes(notifier.merge(training), [
+      'custom.grips',
+      'custom.gripMaxes',
+      'custom.workouts',
+    ]);
+    await writes(notifier.merge(training), []);
+    await writes(notifier.saveGrip(edge.copyWith(name: 'My edge')), [
+      'custom.grips',
+    ]);
+    await writes(notifier.addMax(max), ['custom.gripMaxes']);
+    await writes(notifier.deleteMax(max), ['custom.gripMaxes']);
+    await writes(notifier.addSession(session), ['custom.sessions']);
+    await writes(notifier.deleteSession(session), ['custom.sessions']);
+    await writes(notifier.archiveGrip(edge), ['custom.grips']);
+    await writes(notifier.archiveGrip(edge, replacement: pocket), [
+      'custom.grips',
+      'custom.workouts',
+    ]);
+    await writes(notifier.deleteTemplate(template), ['custom.workouts']);
+    await writes(notifier.saveTemplate(template), ['custom.workouts']);
+
+    // What is stored is what the app has.
+    final reloaded = _container();
+    addTearDown(reloaded.dispose);
+    final stored = await reloaded.read(customTrainingProvider.future);
+    final kept = await container.read(customTrainingProvider.future);
+    expect(jsonEncode(stored.grips), jsonEncode(kept.grips));
+    expect(jsonEncode(stored.maxes), jsonEncode(kept.maxes));
+    expect(jsonEncode(stored.templates), jsonEncode(kept.templates));
+    expect(stored.sessions, isEmpty);
+  });
+
   testWidgets('runs the blocks in order at fixed times and saves once', (
     tester,
   ) async {

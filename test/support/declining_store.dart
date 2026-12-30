@@ -23,10 +23,20 @@ class DecliningStore extends InMemorySharedPreferencesStore {
 
   final declined = <String>{};
 
+  /// The keys written, in order, also when declined.
+  final written = <String>[];
+
+  /// What the writes wait for, such as to act before one is stored.
+  Future<void> ready = Future.value();
+
   @override
-  Future<bool> setValue(String valueType, String key, Object value) async =>
-      !declined.contains(key.substring('flutter.'.length)) &&
-      await super.setValue(valueType, key, value);
+  Future<bool> setValue(String valueType, String key, Object value) async {
+    final name = key.substring('flutter.'.length);
+    written.add(name);
+    await ready;
+    return !declined.contains(name) &&
+        await super.setValue(valueType, key, value);
+  }
 
   /// What is stored for [key], not what shared_preferences has cached.
   Future<Object?> stored(String key) async => (await getAll())['flutter.$key'];

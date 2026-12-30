@@ -18,6 +18,7 @@ import 'package:crimpdeq/widgets/training_charts.dart';
 import 'package:crimpdeq/widgets/training_common.dart';
 import 'package:fl_chart/fl_chart.dart';
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
@@ -1335,7 +1336,16 @@ void main() {
   }
 
   testWidgets('saves a benchmark once for a second tap', (tester) async {
-    SharedPreferences.setMockInitialValues({});
+    final store = DecliningStore.install();
+    // Both taps come before the first one is stored and shown.
+    Future<void> tapTwice(Finder button) async {
+      final stored = Completer<void>();
+      store.ready = stored.future;
+      await tester.tap(button);
+      await tester.tap(button);
+      stored.complete();
+    }
+
     await _pumpScreen(
       tester,
       ProgressorState(connection: _connected),
@@ -1353,9 +1363,7 @@ void main() {
 
     final pull = find.widgetWithText(FilledButton, 'Save Benchmark');
     await tester.ensureVisible(pull);
-    // Both before the first one is stored and shown.
-    await tester.tap(pull);
-    await tester.tap(pull);
+    await tapTwice(pull);
     await tester.pumpAndSettle(const Duration(seconds: 5));
     expect(await benchmarks(), hasLength(1));
 
@@ -1367,8 +1375,7 @@ void main() {
     final hold = find.widgetWithText(OutlinedButton, 'Save Hold');
     await tester.ensureVisible(hold);
     await tester.pumpAndSettle();
-    await tester.tap(hold);
-    await tester.tap(hold);
+    await tapTwice(hold);
     await tester.pumpAndSettle();
     expect(await benchmarks(), hasLength(2));
   });
