@@ -25,6 +25,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/declining_store.dart';
 import '../support/fake_notifications.dart';
+import '../support/suspension.dart';
 
 /// Measures without Bluetooth; the test feeds the samples to the workout.
 class _MeasuringProgressor extends ProgressorNotifier {
@@ -223,6 +224,53 @@ void main() {
     addTearDown(reloaded.dispose);
     final workouts = (await reloaded.read(trainingLogProvider.future)).workouts;
     expect(workouts.single.toJson(), saved.single.toJson());
+  });
+
+  testWidgets('counts the rest while the app is suspended', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final app = Suspension();
+    await app.run(() async {
+      final feedback = _Feedback();
+      final container = _measuring(feedback: feedback);
+      addTearDown(container.dispose);
+      final workout = container.read(workoutProvider.notifier);
+      WorkoutState state() => container.read(workoutProvider);
+
+      await workout.start([plan.copyWith(restSeconds: 20)]);
+      workout.addSamples([
+        ..._pull(0, 1, 0),
+        ..._pull(12, 10, 1000),
+        ..._pull(0, 1.1, 11000),
+      ]);
+      expect(state().restRemainingSeconds, 20);
+      feedback.events.clear();
+      await tester.pump(const Duration(seconds: 2));
+      expect(state().restRemainingSeconds, 18);
+
+      // Past the warning at 5 s: only the cues from now on.
+      app.suspend(const Duration(seconds: 14));
+      await tester.pump(const Duration(seconds: 1));
+      expect(state().restRemainingSeconds, 3);
+      expect(feedback.events, isEmpty);
+
+      // A pause does not count, suspended or not.
+      workout.togglePause();
+      app.suspend(const Duration(minutes: 1));
+      await tester.pump(const Duration(seconds: 3));
+      workout.togglePause();
+      expect(state().restRemainingSeconds, 3);
+      await tester.pump(const Duration(seconds: 1));
+      expect(state().restRemainingSeconds, 2);
+
+      // Over meanwhile: the next hold waits for its pull.
+      app.suspend(const Duration(minutes: 5));
+      await tester.pump(const Duration(seconds: 1));
+      expect(state().phase, WorkoutPhase.hold);
+      expect(state().rep, 2);
+      expect(state().holding, isFalse);
+      expect(feedback.events, ['countdown', 'go']);
+      await workout.stop();
+    });
   });
 
   testWidgets('redoes a rep ended by accident', (tester) async {
@@ -1637,6 +1685,38 @@ void main() {
     await warmup.stop();
   });
 
+  testWidgets('counts the warm-up rest while the app is suspended', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final app = Suspension();
+    await app.run(() async {
+      final container = _measuring();
+      addTearDown(container.dispose);
+      final warmup = container.read(warmupProvider.notifier);
+      WarmupState state() => container.read(warmupProvider);
+      await warmup.start(WarmupKind.training, const [
+        (
+          tool: 'Photon',
+          hand: Hand.left,
+          benchmarkKg: 20.0,
+          forceKg: 6.0,
+          seconds: 2,
+          restSeconds: 30,
+        ),
+      ]);
+      app.suspend(const Duration(seconds: 10));
+      await tester.pump(const Duration(seconds: 1));
+      expect(state().restRemainingSeconds, 19);
+      warmup.togglePause();
+      app.suspend(const Duration(minutes: 1));
+      warmup.togglePause();
+      await tester.pump(const Duration(seconds: 1));
+      expect(state().restRemainingSeconds, 18);
+      await warmup.stop();
+    });
+  });
+
   testWidgets('counts the rest down after a training warm-up', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final feedback = _Feedback();
@@ -1665,6 +1745,21 @@ void main() {
     await tester.pump(const Duration(seconds: 10));
     expect(state().restRemainingSeconds, 0);
     expect(feedback.events, ['restWarning', 'countdown', 'countdown', 'go']);
+
+    // A rest that ended while the app was suspended is over without a cue.
+    final app = Suspension();
+    await app.run(() async {
+      await warmup.start(WarmupKind.training, const [step]);
+      warmup.addSamples([..._pull(0, 0.5, 5000), ..._pull(6, 3, 5500)]);
+      feedback.events.clear();
+      app.suspend(const Duration(seconds: 30));
+      await tester.pump(const Duration(seconds: 1));
+      expect(state().restRemainingSeconds, workoutRestSeconds - 31);
+      app.suspend(const Duration(hours: 1));
+      await tester.pump(const Duration(seconds: 3));
+      expect(state().restRemainingSeconds, 0);
+      expect(feedback.events, isEmpty);
+    });
 
     // Leaving the results ends the countdown.
     await warmup.start(WarmupKind.training, const [step]);

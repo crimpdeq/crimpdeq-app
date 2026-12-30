@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../analysis/force_trace.dart';
 import '../analysis/hold_tracker.dart';
+import '../analysis/second_ticker.dart';
 import '../analysis/warmup.dart';
 import '../models/progressor_models.dart';
 import '../models/training_models.dart';
@@ -24,9 +26,9 @@ class WarmupNotifier extends Notifier<WarmupState> {
   late WorkoutFeedback _feedback;
   bool _screenKeptOn = false;
   // Counts each hand's rest through the warm-up.
-  Timer? _ticker;
+  late final _ticker = SecondTicker(_tick);
   // Counts the rest down after a training warm-up.
-  Timer? _restTimer;
+  late final _restTicker = SecondTicker(_tickRestBeforeWorkout);
   // Since each hand's previous hold, or the start.
   final _restedSeconds = {for (final hand in Hand.values) hand: 0};
   StreamSubscription<List<WeightMeasurement>>? _samples;
@@ -117,7 +119,7 @@ class WarmupNotifier extends Notifier<WarmupState> {
               .listen(addSamples);
           state = WarmupState(kind: kind, steps: steps);
           _restedSeconds.updateAll((_, _) => 0);
-          _ticker = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
+          _ticker.start();
           _next(0);
         },
       );
@@ -196,7 +198,11 @@ class WarmupNotifier extends Notifier<WarmupState> {
   }
 
   /// Pauses or resumes the rests. Holds follow the force.
-  void togglePause() => state = state.copyWith(paused: !state.paused);
+  void togglePause() {
+    // Without the time paused.
+    if (state.paused) _ticker.start();
+    state = state.copyWith(paused: !state.paused);
+  }
 
   /// Abandons the warm-up, without storing a readiness check.
   Future<void> stop() async {
@@ -207,7 +213,7 @@ class WarmupNotifier extends Notifier<WarmupState> {
 
   /// Returns to the setup after the results.
   void reset() {
-    _restTimer?.cancel();
+    _restTicker.stop();
     state = const WarmupState();
   }
 
@@ -215,10 +221,11 @@ class WarmupNotifier extends Notifier<WarmupState> {
   int get _restLeft =>
       state.current.restSeconds - _restedSeconds[state.current.hand]!;
 
-  /// Counts each hand's rest, and the current rest down to its hold.
-  void _tick() {
+  /// Counts each hand's rest, and the current rest down to its hold. After
+  /// the app was suspended, it is only cued where it is now.
+  void _tick(int seconds) {
     if (state.paused) return;
-    _restedSeconds.updateAll((_, seconds) => seconds + 1);
+    _restedSeconds.updateAll((_, rested) => rested + seconds);
     if (state.phase != WorkoutPhase.rest) return;
     final remaining = _restLeft;
     if (remaining <= 0) {
@@ -297,16 +304,19 @@ class WarmupNotifier extends Notifier<WarmupState> {
   /// cues the workout once it is over.
   void _restBeforeWorkout() {
     state = state.copyWith(restRemainingSeconds: workoutRestSeconds);
-    _restTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
-      final remaining = state.restRemainingSeconds - 1;
-      state = state.copyWith(restRemainingSeconds: remaining);
-      if (remaining > 0) {
-        _restCue(remaining);
-        return;
-      }
-      timer.cancel();
-      _cue(WorkoutCue.go);
-    });
+    _restTicker.start();
+  }
+
+  void _tickRestBeforeWorkout(int seconds) {
+    final remaining = state.restRemainingSeconds - seconds;
+    state = state.copyWith(restRemainingSeconds: max(remaining, 0));
+    if (remaining > 0) {
+      _restCue(remaining);
+      return;
+    }
+    _restTicker.stop();
+    // Not for a rest that ended while the app was suspended.
+    if (remaining > -2) _cue(WorkoutCue.go);
   }
 
   /// Ends the warm-up without the device's samples. A readiness check keeps
@@ -371,10 +381,8 @@ class WarmupNotifier extends Notifier<WarmupState> {
   }
 
   void _cancel() {
-    _ticker?.cancel();
-    _ticker = null;
-    _restTimer?.cancel();
-    _restTimer = null;
+    _ticker.stop();
+    _restTicker.stop();
     _hold = null;
     _max = null;
     _samples?.cancel();
