@@ -153,6 +153,7 @@ class LiveRecorder extends Notifier<LiveState> {
   void resetPeak() {
     if (!state.recording) return;
     _recording!.resetPeak();
+    _range = RangeCheck();
     _publish();
   }
 

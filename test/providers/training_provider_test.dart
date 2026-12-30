@@ -1023,10 +1023,18 @@ void main() {
     await tester.pump();
     expect(live().recording, isFalse);
     expect(live().missedRange, (min: 0.0, max: 82.0));
-    device.link();
+    device
+      ..link()
+      ..setCalibration(heavyCalibration());
     await recorder.start();
     expect(live().missedRange, isNull);
+
+    // Resetting the maximum drops the warning with it.
+    device.samples.add(_pull(90, 0.5, 0));
+    await tester.pump();
+    recorder.resetPeak();
     await recorder.finish();
+    expect(live().missedRange, isNull);
   });
 
   testWidgets('checks a peak against the calibration it was pulled with', (
