@@ -94,9 +94,7 @@ void main() {
     });
 
     test('compares a workout with the previous one of its hand', () {
-      expect(previousWorkout([first, right, left], right), first);
-      expect(previousWorkout([first, right, left], left), isNull);
-      expect(previousWorkout([first, right, left], first), isNull);
+      expect(previousWorkouts([first, right, left]), {right: first});
     });
 
     test('compares a workout only with one of its section', () {
@@ -106,8 +104,7 @@ void main() {
         section: CurveSection.power,
       );
       final strength = workout(DateTime(2026, 10, 29, 10), Hand.right);
-      expect(previousWorkout([first, power, strength], power), isNull);
-      expect(previousWorkout([first, power, strength], strength), first);
+      expect(previousWorkouts([first, power, strength]), {strength: first});
     });
 
     test('sums the time under load and the workload of the reps', () {

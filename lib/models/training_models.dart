@@ -324,21 +324,21 @@ List<List<WorkoutRecord>> workoutSessions(List<WorkoutRecord> workouts) {
   return sessions;
 }
 
-/// The latest workout before [workout] in [workouts] with its tool, hand and
-/// section: the forces and holds of other sections do not compare. Null for
-/// the first one.
-WorkoutRecord? previousWorkout(
+/// For each of [workouts], by identity, the latest one before it with its
+/// tool, hand and section: the forces and holds of other sections do not
+/// compare. The first ones have none.
+Map<WorkoutRecord, WorkoutRecord> previousWorkouts(
   List<WorkoutRecord> workouts,
-  WorkoutRecord workout,
-) => workouts
-    .take(workouts.indexOf(workout))
-    .where(
-      (other) =>
-          other.tool == workout.tool &&
-          other.hand == workout.hand &&
-          other.section == workout.section,
-    )
-    .lastOrNull;
+) {
+  final latest = <(String, Hand, CurveSection), WorkoutRecord>{};
+  final previous = Map<WorkoutRecord, WorkoutRecord>.identity();
+  for (final workout in workouts) {
+    final key = (workout.tool, workout.hand, workout.section);
+    if (latest[key] case final before?) previous[workout] = before;
+    latest[key] = workout;
+  }
+  return previous;
+}
 
 /// When the rest after the latest workout, with another tool than [tool],
 /// ends: HoG Academy sets an hour between gripper workouts. Null without a
