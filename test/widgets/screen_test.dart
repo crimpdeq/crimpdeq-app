@@ -14,6 +14,7 @@ import 'package:crimpdeq/providers/warmup_provider.dart';
 import 'package:crimpdeq/screens/crimpdeq_screen.dart';
 import 'package:crimpdeq/theme.dart';
 import 'package:crimpdeq/widgets/connection_widgets.dart';
+import 'package:crimpdeq/widgets/chart_widgets.dart';
 import 'package:crimpdeq/widgets/training_charts.dart';
 import 'package:crimpdeq/widgets/training_common.dart';
 import 'package:fl_chart/fl_chart.dart';
@@ -43,6 +44,8 @@ class _FakeProgressor extends ProgressorNotifier {
 
   @override
   ProgressorState build() => initialState;
+
+  void set(ProgressorState progressor) => state = progressor;
 
   @override
   Future<CalibrationPointRemoval> removeCalibrationPoint(int index) async {
@@ -589,6 +592,31 @@ void main() {
       expect(selector.onChanged == null, isMeasuring);
     });
   }
+
+  testWidgets('draws the measurements once for each reading', (tester) async {
+    ProgressorState reading(double intervalMs) => ProgressorState(
+      connection: _connected,
+      measurement: const MeasurementState(
+        isMeasuring: true,
+        currentKg: 12,
+        receivedData: [WeightMeasurement(weightKg: 12, timestampUs: 1)],
+      ),
+      performance: PerformanceMetrics(notifyIntervalHistory: [50, intervalMs]),
+    );
+    final progressor = await _pumpScreen(tester, reading(50));
+    await tester.tap(find.text('Measurements'));
+    await tester.pumpAndSettle();
+    final chart = find.descendant(
+      of: find.byType(NotifyIntervalCard),
+      matching: find.byType(LineChart),
+    );
+    expect(chart, findsOne);
+
+    // An animation would draw every frame, up to the next reading.
+    progressor.set(reading(60));
+    await tester.pump();
+    expect(tester.binding.hasScheduledFrame, isFalse);
+  });
 
   testWidgets('shows dashes before any sample arrives', (tester) async {
     await _pumpScreen(tester, ProgressorState(connection: _connected));
@@ -1977,6 +2005,103 @@ void main() {
     section: CurveSection.strength,
     benchmarkKg: 30,
   );
+
+  /// Checks that a reading reaches the graph of a timer without rebuilding
+  /// the rest of it, and that [trace] does.
+  Future<void> checkReadings(
+    WidgetTester tester,
+    _FakeProgressor progressor,
+    void Function(List<FlSpot> trace) trace,
+  ) async {
+    LiveForceGraph graph() => tester.widget(find.byType(LiveForceGraph));
+    final pill = tester.widget(find.byType(PhasePill));
+    progressor.set(
+      progressor.initialState.copyWith.measurement(currentKg: 1.2),
+    );
+    await tester.pump();
+    expect(graph().currentKg, 1.2);
+    trace(const [FlSpot(0, 0), FlSpot(0.1, 1.2)]);
+    await tester.pump();
+    expect(graph().trace, hasLength(2));
+    expect(tester.widget(find.byType(PhasePill)), same(pill));
+  }
+
+  testWidgets('rebuilds only the force of the workout timer with a reading', (
+    tester,
+  ) async {
+    final resting = WorkoutState(
+      plans: [strength],
+      phase: WorkoutPhase.rest,
+      restRemainingSeconds: 90,
+      actualSeconds: const [98],
+      repForcesKg: const [12],
+    );
+    final workout = _FixedWorkout(resting);
+    final progressor = await _pumpScreen(
+      tester,
+      ProgressorState(
+        connection: _connected,
+        measurement: const MeasurementState(isMeasuring: true, currentKg: 0),
+      ),
+      deviceTools: false,
+      overrides: [workoutProvider.overrideWith(() => workout)],
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('unloaded'), findsNothing);
+    await checkReadings(
+      tester,
+      progressor,
+      (trace) => workout.set(resting.copyWith(forceTrace: trace)),
+    );
+    // The warning follows the force too.
+    expect(find.textContaining('It reads 1.2 kg unloaded'), findsOne);
+    progressor.set(progressor.initialState.copyWith.measurement(currentKg: 5));
+    await tester.pump();
+    expect(find.textContaining('Over 2.0 kg at rest'), findsOne);
+
+    // The clock still counts.
+    workout.set(resting.copyWith(restRemainingSeconds: 89));
+    await tester.pump();
+    expect(find.text(formatClock(89)), findsOne);
+  });
+
+  testWidgets('rebuilds only the force of the warm-up timer with a reading', (
+    tester,
+  ) async {
+    const step = (
+      tool: 'Spark',
+      hand: Hand.left,
+      benchmarkKg: 40.0,
+      forceKg: 16.0,
+      seconds: 20,
+      restSeconds: 30,
+    );
+    const resting = WarmupState(
+      kind: WarmupKind.climbing,
+      steps: [step, step],
+      step: 1,
+      phase: WorkoutPhase.rest,
+      restRemainingSeconds: 10,
+    );
+    final warmup = _FixedWarmup(const WarmupState());
+    final progressor = await _pumpScreen(
+      tester,
+      ProgressorState(
+        connection: _connected,
+        measurement: const MeasurementState(isMeasuring: true, currentKg: 0),
+      ),
+      deviceTools: false,
+      overrides: [warmupProvider.overrideWith(() => warmup)],
+    );
+    // Started from the Warm-up page, the timer opens it.
+    warmup.set(resting);
+    await tester.pumpAndSettle();
+    await checkReadings(
+      tester,
+      progressor,
+      (trace) => warmup.set(resting.copyWith(forceTrace: trace)),
+    );
+  });
 
   testWidgets('keeps the whole screen for a running workout', (tester) async {
     // A phone, whose screen the timer fits.

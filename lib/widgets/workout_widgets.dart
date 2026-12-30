@@ -690,6 +690,10 @@ class _SliderRow extends StatelessWidget {
   }
 }
 
+double? _watchCurrentKg(WidgetRef ref) => ref.watch(
+  progressorProvider.select((state) => state.measurement.currentKg),
+);
+
 /// A reading further from zero, unloaded, offsets every force.
 const _unloadedToleranceKg = 0.5;
 
@@ -750,9 +754,12 @@ class _WorkoutTimer extends ConsumerWidget {
     final theme = Theme.of(context);
     final textTheme = theme.textTheme;
     final colorScheme = theme.colorScheme;
-    final workout = ref.watch(workoutProvider);
-    final currentKg = ref.watch(
-      progressorProvider.select((state) => state.measurement.currentKg),
+    // Without the force, which each reading changes: only what shows it, the
+    // graph and the warning, rebuilds with it.
+    final workout = ref.watch(
+      workoutProvider.select(
+        (workout) => workout.copyWith(forceTrace: const []),
+      ),
     );
     final thresholdKg = watchHoldThreshold(ref);
     final isConnected = watchConnected(ref);
@@ -801,19 +808,26 @@ class _WorkoutTimer extends ConsumerWidget {
       );
       // A reading above the threshold through the rest is taken for a load
       // left on, which the next hold waits to drop.
-      warning = (currentKg ?? 0) > thresholdKg
-          ? Text(
-              'Over ${formatKg(thresholdKg)} at rest: the next hold waits '
-              'for a release, or tare it unloaded.',
-              style: textTheme.bodyMedium?.copyWith(color: colorScheme.error),
-            )
-          : (currentKg ?? 0).abs() > _unloadedToleranceKg
-          ? Text(
-              'It reads ${formatKg(currentKg!)} unloaded: tare it, so the '
-              'forces start from zero.',
-              style: textTheme.bodySmall,
-            )
-          : null;
+      warning = Consumer(
+        builder: (context, ref, _) {
+          final currentKg = _watchCurrentKg(ref) ?? 0;
+          return currentKg > thresholdKg
+              ? Text(
+                  'Over ${formatKg(thresholdKg)} at rest: the next hold waits '
+                  'for a release, or tare it unloaded.',
+                  style: textTheme.bodyMedium?.copyWith(
+                    color: colorScheme.error,
+                  ),
+                )
+              : currentKg.abs() > _unloadedToleranceKg
+              ? Text(
+                  'It reads ${formatKg(currentKg)} unloaded: tare it, so the '
+                  'forces start from zero.',
+                  style: textTheme.bodySmall,
+                )
+              : const SizedBox.shrink();
+        },
+      );
     }
     final redo = switch (view.redo) {
       final redo? when !holdPhase => Tooltip(
@@ -831,14 +845,22 @@ class _WorkoutTimer extends ConsumerWidget {
     final bigButton = FilledButton.styleFrom(
       minimumSize: const Size.fromHeight(56),
     );
-    final graph = LiveForceGraph(
-      trace: workout.forceTrace,
-      currentKg: currentKg,
-      target: switch (view.targetKg) {
-        final kg? => (kg: kg, thresholdKg: thresholdKg, section: view.section),
-        null => null,
-      },
-      fill: true,
+    final graph = Consumer(
+      builder: (context, ref, _) => LiveForceGraph(
+        trace: ref.watch(
+          workoutProvider.select((workout) => workout.forceTrace),
+        ),
+        currentKg: _watchCurrentKg(ref),
+        target: switch (view.targetKg) {
+          final kg? => (
+            kg: kg,
+            thresholdKg: thresholdKg,
+            section: view.section,
+          ),
+          null => null,
+        },
+        fill: true,
+      ),
     );
     return Card(
       child: Padding(
