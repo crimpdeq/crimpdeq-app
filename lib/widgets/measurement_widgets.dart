@@ -11,85 +11,132 @@ import 'chart_widgets.dart';
 import 'data_widgets.dart';
 import 'training_common.dart';
 
+/// The readings of the device. Each card watches only what it shows, and those
+/// scrolled out of view are not built: every reading redraws the rest.
 class MeasurementTab extends ConsumerWidget {
   const MeasurementTab({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final measurement = ref.watch(
-      progressorProvider.select((state) => state.measurement),
+    final hasData = ref.watch(
+      progressorProvider.select(
+        (state) => state.measurement.receivedData.isNotEmpty,
+      ),
     );
-    final performance = ref.watch(
-      progressorProvider.select((state) => state.performance),
-    );
-    final sampleRate = ref.watch(
-      progressorProvider.select((state) => state.deviceInfo.sampleRate),
-    );
-    final calibration = ref.watch(
-      progressorProvider.select((state) => state.calibration.details),
-    );
-    final notifier = ref.read(progressorProvider.notifier);
-
-    return SingleChildScrollView(
-      padding: const EdgeInsets.only(bottom: 16),
-      child: Column(
-        children: [
-          MeasurementControls(
-            isMeasuring: measurement.isMeasuring,
-            onStartMeasurement: notifier.startMeasurement,
-            onStopMeasurement: notifier.stopMeasurement,
-            onTareScale: notifier.tareScale,
-            onResetMeasurement: notifier.resetMeasurement,
-          ),
-          const SizedBox(height: 16),
-          _ResponsivePair(
-            breakpoint: 900,
-            first: ForceSummaryCard(
-              measurement: measurement,
-              calibration: calibration,
-            ),
-            second: PerformanceCard(
-              performance: performance,
-              sampleRate: sampleRate,
-              // A change mid-stream would mix rates within one measurement, and older firmware
-              // reboots on it (crimpdeq/crimpdeq-firmware#83).
-              onSampleRateChanged: measurement.isMeasuring
-                  ? null
-                  : notifier.setSampleRate,
+    const gap = SizedBox(height: 16);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final charts = [
+          Consumer(
+            builder: (context, ref, _) => WeightHistoryCard(
+              measurement: ref.watch(
+                progressorProvider.select((state) => state.measurement),
+              ),
             ),
           ),
-          if (measurement.receivedData.isNotEmpty) ...[
-            const SizedBox(height: 16),
-            LayoutBuilder(
-              builder: (context, constraints) {
-                final charts = [
-                  WeightHistoryCard(measurement: measurement),
-                  const SizedBox(height: 16),
-                  NotifyIntervalCard(performance: performance),
-                ];
-                final samples = ReceivedDataCard(
-                  measurements: measurement.receivedData,
-                );
-                if (constraints.maxWidth < 1200) {
-                  return Column(
-                    children: [...charts, const SizedBox(height: 16), samples],
-                  );
-                }
-                return Row(
+          gap,
+          Consumer(
+            builder: (context, ref, _) => NotifyIntervalCard(
+              performance: ref.watch(
+                progressorProvider.select((state) => state.performance),
+              ),
+            ),
+          ),
+        ];
+        final samples = Consumer(
+          builder: (context, ref, _) => ReceivedDataCard(
+            measurements: ref.watch(
+              progressorProvider.select(
+                (state) => state.measurement.receivedData,
+              ),
+            ),
+          ),
+        );
+        return ListView(
+          padding: const EdgeInsets.only(bottom: 16),
+          scrollCacheExtent: const ScrollCacheExtent.pixels(0),
+          children: [
+            const _Controls(),
+            gap,
+            const _ResponsivePair(
+              breakpoint: 900,
+              first: _ForceSummary(),
+              second: _Performance(),
+            ),
+            if (hasData) ...[
+              gap,
+              if (constraints.maxWidth < 1200) ...[
+                ...charts,
+                gap,
+                samples,
+              ] else
+                Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Expanded(child: Column(children: charts)),
                     const SizedBox(width: 16),
                     samples,
                   ],
-                );
-              },
-            ),
+                ),
+            ],
           ],
-        ],
-      ),
+        );
+      },
     );
   }
+}
+
+bool _watchMeasuring(WidgetRef ref) => ref.watch(
+  progressorProvider.select((state) => state.measurement.isMeasuring),
+);
+
+class _Controls extends ConsumerWidget {
+  const _Controls();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final notifier = ref.read(progressorProvider.notifier);
+    return MeasurementControls(
+      isMeasuring: _watchMeasuring(ref),
+      onStartMeasurement: notifier.startMeasurement,
+      onStopMeasurement: notifier.stopMeasurement,
+      onTareScale: notifier.tareScale,
+      onResetMeasurement: notifier.resetMeasurement,
+    );
+  }
+}
+
+class _ForceSummary extends ConsumerWidget {
+  const _ForceSummary();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => ForceSummaryCard(
+    measurement: ref.watch(
+      progressorProvider.select((state) => state.measurement),
+    ),
+    calibration: ref.watch(
+      progressorProvider.select((state) => state.calibration.details),
+    ),
+  );
+}
+
+class _Performance extends ConsumerWidget {
+  const _Performance();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => PerformanceCard(
+    performance: ref.watch(
+      progressorProvider.select((state) => state.performance),
+    ),
+    sampleRate: ref.watch(
+      progressorProvider.select((state) => state.deviceInfo.sampleRate),
+    ),
+    // A change mid-stream would mix rates within one measurement, and older firmware
+    // reboots on it (crimpdeq/crimpdeq-firmware#83).
+    onSampleRateChanged: _watchMeasuring(ref)
+        ? null
+        : ref.read(progressorProvider.notifier).setSampleRate,
+  );
 }
 
 /// Side by side from [breakpoint] wide, stacked below it.
