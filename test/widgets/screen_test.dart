@@ -131,9 +131,12 @@ class _FixedLive extends LiveRecorder {
 
 /// Saved live recordings, fixed.
 class _FixedSavedRecordings extends SavedRecordingsNotifier {
-  _FixedSavedRecordings(this.saved);
+  _FixedSavedRecordings(this.saved, {this.unreadable = 0});
 
   final List<SavedRecording> saved;
+
+  @override
+  final int unreadable;
 
   @override
   Future<List<SavedRecording>> build() async => saved;
@@ -2411,6 +2414,30 @@ void main() {
     expect(
       File(path).readAsStringSync(),
       'time_s,force_kg\n0.000000,1.000\n64.900000,22.450\n',
+    );
+  });
+
+  testWidgets('says that a damaged live recording is not listed', (
+    tester,
+  ) async {
+    await _pumpScreen(
+      tester,
+      ProgressorState(connection: _connected),
+      deviceTools: false,
+      overrides: [
+        savedRecordingsProvider.overrideWith(
+          () => _FixedSavedRecordings([], unreadable: 1),
+        ),
+      ],
+    );
+    await _openLive(tester);
+    expect(find.text('Saved recordings'), findsOne);
+    expect(
+      find.text(
+        '1 recording is damaged and is not shown. Its files stay on this '
+        'device.',
+      ),
+      findsOne,
     );
   });
 

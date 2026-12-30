@@ -996,6 +996,29 @@ void main() {
     expect(directory.listSync(), isEmpty);
   });
 
+  test('lists the other live recordings when one is damaged', () async {
+    final directory = Directory.systemTemp.createTempSync('crimpdeq_test');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    const good =
+        '{"id":"2","startedAt":"2026-10-27T07:20:00.000","thresholdKg":2,'
+        '"seconds":107,"peak":[95,5.3]}';
+    final files = {
+      '1.json': good.substring(0, 40),
+      '2.json': good,
+      '3.json': '{"id":"3"}',
+      '4.json': '',
+    };
+    for (final MapEntry(key: name, value: json) in files.entries) {
+      File('${directory.path}/$name').writeAsStringSync(json);
+    }
+    final container = _measuring(recordings: directory);
+    addTearDown(container.dispose);
+    final saved = await container.read(savedRecordingsProvider.future);
+    expect(saved.single.id, '2');
+    expect(container.read(savedRecordingsProvider.notifier).unreadable, 3);
+    expect(directory.listSync(), hasLength(4));
+  });
+
   testWidgets('measures again when the measurement stops mid-recording', (
     tester,
   ) async {

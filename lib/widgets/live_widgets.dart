@@ -368,50 +368,64 @@ class _SavedRecordings extends ConsumerWidget {
     final live = ref.watch(liveRecorderProvider);
     final notifier = ref.read(liveRecorderProvider.notifier);
     final textTheme = Theme.of(context).textTheme;
+    final unreadable = saved.hasValue
+        ? ref.read(savedRecordingsProvider.notifier).unreadable
+        : 0;
     return switch (saved) {
-      AsyncData(value: final saved) when saved.isNotEmpty => Padding(
-        padding: const EdgeInsets.only(top: 16),
-        child: TitledCard(
-          title: 'Saved recordings',
-          child: Column(
-            children: [
-              for (final recording in saved)
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  selected: live.current?.id == recording.id,
-                  title: Text(formatDate(recording.startedAt)),
-                  subtitle: Text(
-                    '${formatDuration(recording.seconds.round())} · '
-                    'Max ${switch (recording.peak) {
-                      final peak? => formatKg(peak.y),
-                      null => '—',
-                    }}',
+      AsyncData(value: final saved) when saved.isNotEmpty || unreadable > 0 =>
+        Padding(
+          padding: const EdgeInsets.only(top: 16),
+          child: TitledCard(
+            title: 'Saved recordings',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (unreadable > 0)
+                  Text(
+                    unreadable == 1
+                        ? '1 recording is damaged and is not shown. Its files '
+                              'stay on this device.'
+                        : '$unreadable recordings are damaged and are not shown. '
+                              'Their files stay on this device.',
+                    style: textTheme.bodySmall,
                   ),
-                  onTap: live.starting
-                      ? null
-                      : () => _open(context, notifier, recording),
-                  trailing: IconButton(
-                    tooltip: 'Delete recording',
-                    icon: const Icon(Icons.delete_outline),
-                    onPressed: () async {
-                      if (await confirm(
-                        context,
-                        title: 'Delete the recording?',
-                        content:
-                            '${formatDate(recording.startedAt)}, '
-                            '${formatDuration(recording.seconds.round())}. '
-                            'Its samples cannot be exported after.',
-                        action: 'Delete',
-                      )) {
-                        await notifier.delete(recording);
-                      }
-                    },
+                for (final recording in saved)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    selected: live.current?.id == recording.id,
+                    title: Text(formatDate(recording.startedAt)),
+                    subtitle: Text(
+                      '${formatDuration(recording.seconds.round())} · '
+                      'Max ${switch (recording.peak) {
+                        final peak? => formatKg(peak.y),
+                        null => '—',
+                      }}',
+                    ),
+                    onTap: live.starting
+                        ? null
+                        : () => _open(context, notifier, recording),
+                    trailing: IconButton(
+                      tooltip: 'Delete recording',
+                      icon: const Icon(Icons.delete_outline),
+                      onPressed: () async {
+                        if (await confirm(
+                          context,
+                          title: 'Delete the recording?',
+                          content:
+                              '${formatDate(recording.startedAt)}, '
+                              '${formatDuration(recording.seconds.round())}. '
+                              'Its samples cannot be exported after.',
+                          action: 'Delete',
+                        )) {
+                          await notifier.delete(recording);
+                        }
+                      },
+                    ),
                   ),
-                ),
-            ],
+              ],
+            ),
           ),
         ),
-      ),
       AsyncError(:final error) => Padding(
         padding: const EdgeInsets.only(top: 16),
         child: Text(
