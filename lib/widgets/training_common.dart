@@ -1,6 +1,7 @@
 import 'dart:math';
-import 'dart:typed_data';
 
+import 'package:file_selector/file_selector.dart';
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:share_plus/share_plus.dart';
@@ -923,6 +924,24 @@ Future<bool> shareFile(
   );
   // Where the choice is unknown, such as for a download, it counts as shared.
   return result.status != ShareResultStatus.dismissed;
+}
+
+/// The text of a JSON file that the user picks, null without one. [label] is
+/// what the file dialog of a desktop calls it.
+Future<String?> openJsonFile(String label) async {
+  // Android lists only the files whose type it knows to be JSON, which a
+  // download or a chat app may not, so it lists every file.
+  final file = await openFile(
+    acceptedTypeGroups: [
+      if (kIsWeb || defaultTargetPlatform != TargetPlatform.android)
+        XTypeGroup(
+          label: label,
+          extensions: const ['json'],
+          uniformTypeIdentifiers: const ['public.json'],
+        ),
+    ],
+  );
+  return file?.readAsString();
 }
 
 /// Warns that the device extrapolated a result: it is outside the calibrated

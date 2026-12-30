@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'custom_models.dart';
 import 'training_models.dart';
+import 'workout_file.dart';
 
 /// The training data a backup file carries, to keep it or move it to
 /// another device or app.
@@ -45,6 +46,12 @@ Backup decodeBackup(String text) {
   }
   if (json is! Map<String, Object?> || json['app'] != 'crimpdeq') {
     throw notBackup;
+  }
+  if (json['type'] == workoutFileType) {
+    throw const FormatException(
+      'The file is one custom workout, not a backup. Import it on the Workout '
+      'page.',
+    );
   }
   final backup = json;
   final version = backup['version'];

@@ -13,6 +13,7 @@ import 'package:crimpdeq/providers/training_provider.dart';
 import 'package:crimpdeq/providers/workout_feedback_provider.dart';
 import 'package:crimpdeq/screens/crimpdeq_screen.dart';
 import 'package:crimpdeq/theme.dart';
+import 'package:crimpdeq/widgets/workout_file_widgets.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -555,6 +556,43 @@ void main() {
     await _tap(tester, find.text('Archived (1)'));
     await _tap(tester, _button('Restore'));
     expect(now().grips.first.archived, isFalse);
+  });
+
+  testWidgets('shows a shared workout and matches its grips', (tester) async {
+    final (_, container) = await _pump(
+      tester,
+      stored: (
+        grips: const [edge],
+        maxes: training.maxes,
+        templates: const [],
+        sessions: const [],
+      ),
+      textScale: 1.6,
+    );
+    unawaited(
+      Navigator.of(tester.element(find.byType(CrimpdeqScreen))).push(
+        MaterialPageRoute<void>(
+          builder: (context) => const ImportWorkoutPage(
+            file: (template: template, grips: [edge, pocket]),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Edge and pockets'), findsOne);
+    expect(find.text('70% of max'), findsOne);
+    expect(find.text('Block 2 · Two-finger pocket'), findsOne);
+    // The edge is there already, the pocket is new.
+    expect(find.text('Add as a new grip'), findsOne);
+    await _tap(tester, _button('Add Workout'));
+
+    final now = container.read(customTrainingProvider).requireValue;
+    expect(now.grips.map((grip) => grip.name), [edge.name, pocket.name]);
+    expect(now.templates.single.blocks.first.gripId, 'edge');
+    await _openCustom(tester);
+    expect(find.text('Edge and pockets'), findsOne);
+    await _tap(tester, find.byTooltip('Workout actions'));
+    expect(find.text('Export'), findsOne);
   });
 
   for (final scale in [1.0, 1.6]) {

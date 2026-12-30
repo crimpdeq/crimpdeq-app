@@ -60,7 +60,8 @@ A Flutter app for calibrating, testing and communicating with [Crimpdeq](https:/
     same timer runs them, with fixed times: a hold ends at its time or a second after you let go,
     and the next one waits for a release. Results keep the grips, maxes and targets the workout
     ran with. Without a Crimpdeq, a custom workout can run on its timer only, with a countdown
-    before each hold, and is saved as not measured
+    before each hold, and is saved as not measured. A workout exports as a file of its own, with
+    its grips but without maxes or history, for someone else to import
   - Measure: live force, peak force and the 5-second benchmark, each on its own page, then your
     grips. Peak force measures your hardest pull, with or without a grip, and saves it as the max of
     a hand on a grip

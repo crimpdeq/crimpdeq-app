@@ -1,7 +1,5 @@
 import 'dart:convert';
 
-import 'package:file_selector/file_selector.dart';
-import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -126,20 +124,9 @@ class _BackupCardState extends ConsumerState<_BackupCard> {
   Future<void> _import() async {
     setState(() => _importing = true);
     try {
-      // Android lists only the files whose type it knows to be JSON, which a
-      // download or a chat app may not, so it lists every file.
-      final file = await openFile(
-        acceptedTypeGroups: [
-          if (kIsWeb || defaultTargetPlatform != TargetPlatform.android)
-            const XTypeGroup(
-              label: 'Crimpdeq backup',
-              extensions: ['json'],
-              uniformTypeIdentifiers: ['public.json'],
-            ),
-        ],
-      );
-      if (file == null) return;
-      final backup = decodeBackup(await file.readAsString());
+      final text = await openJsonFile('Crimpdeq backup');
+      if (text == null) return;
+      final backup = decodeBackup(text);
       if (!mounted) return;
       final added = await ref.read(importBackupProvider)(backup);
       final total =
