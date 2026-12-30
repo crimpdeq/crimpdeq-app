@@ -1787,6 +1787,38 @@ void main() {
     });
   });
 
+  testWidgets('rests a warm-up hand from its hold, not from a suspension', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final app = Suspension();
+    await app.run(() async {
+      final container = _measuring();
+      addTearDown(container.dispose);
+      final warmup = container.read(warmupProvider.notifier);
+      WarmupState state() => container.read(warmupProvider);
+      await warmup.start(WarmupKind.training, [
+        for (final restSeconds in [0, 30])
+          (
+            tool: 'Photon',
+            hand: Hand.left,
+            benchmarkKg: 20.0,
+            forceKg: 6.0,
+            seconds: 2,
+            restSeconds: restSeconds,
+          ),
+      ]);
+      // The samples that end the hold come before the first tick after it.
+      app.suspend(const Duration(minutes: 1));
+      warmup.addSamples([..._pull(0, 0.5, 0), ..._pull(6, 3, 500)]);
+      expect(state().phase, WorkoutPhase.rest);
+      expect(state().restRemainingSeconds, 30);
+      await tester.pump(const Duration(seconds: 1));
+      expect(state().restRemainingSeconds, 29);
+      await warmup.stop();
+    });
+  });
+
   testWidgets('counts the rest down after a training warm-up', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final feedback = _Feedback();

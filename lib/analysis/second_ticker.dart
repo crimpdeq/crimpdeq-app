@@ -28,6 +28,16 @@ class SecondTicker {
     _timer = null;
   }
 
+  /// Counts the whole seconds passed so far, without waiting for the tick,
+  /// so what is timed from now on does not get them.
+  void catchUp() {
+    if (_timer == null) return;
+    final seconds = clock.now().difference(_countedTo).inSeconds;
+    if (seconds <= 0) return;
+    _countedTo = _countedTo.add(_second * seconds);
+    _onSeconds(seconds);
+  }
+
   void _tick() {
     final now = clock.now();
     final passed = now.difference(_countedTo);

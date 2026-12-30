@@ -288,6 +288,8 @@ class WarmupNotifier extends Notifier<WarmupState> {
     state = state.copyWith(
       bestKg: [...state.bestKg, fullWindow ? _max?.bestKg : null],
     );
+    // The samples can come before the tick held back by a suspension.
+    _ticker.catchUp();
     _restedSeconds[state.current.hand] = 0;
     if (state.step + 1 < state.steps.length) {
       _next(state.step + 1);
