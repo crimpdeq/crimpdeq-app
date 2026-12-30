@@ -42,6 +42,8 @@ class HoldTracker {
   bool started = false;
   bool failed = false;
 
+  int get heldUs => _heldUs;
+
   double get heldSeconds => _heldUs / Duration.microsecondsPerSecond;
 
   /// Mean force over the time held, null before the hang starts.

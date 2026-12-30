@@ -396,6 +396,8 @@ class BenchmarkSelectionNotifier extends Notifier<BenchmarkSelection> {
 
 typedef BenchmarkRecording = ({
   bool recording,
+
+  /// The time held above the threshold, or since the start of a max test.
   double elapsedSeconds,
 
   /// The best 5 s, or the highest reading of a max test.
@@ -412,7 +414,8 @@ const BenchmarkRecording _noRecording = (
   trace: [],
 );
 
-/// Records a benchmark pull: the highest mean force over 5 s. It stops once
+/// Records a benchmark pull: the highest mean force over 5 s, from the start
+/// of the pull, once held for 5 s above the hold threshold. It stops once
 /// the pull ends, when the force stays at or below the hold threshold for
 /// [HoldTracker.failureUs].
 final benchmarkRecorderProvider =
@@ -512,16 +515,25 @@ class BenchmarkRecorder extends Notifier<BenchmarkRecording> {
           _samples = ref.read(progressorProvider.notifier).sampleBatches.listen(
             (samples) {
               for (final sample in samples) {
-                fiveSecondMax.add(sample);
                 pull.add(sample);
+                // Without the wait before a benchmark pull, which a mean over
+                // 5 s would take for a part of a shorter pull.
+                if (maxTest || pull.started) fiveSecondMax.add(sample);
                 highestKg = max(highestKg ?? sample.weightKg, sample.weightKg);
               }
               trace.addAll(samples);
               // Publish at the displayed resolution, a tenth of a second.
               final next = (
                 recording: true,
-                elapsedSeconds: (fiveSecondMax.elapsedUs ~/ 100000) / 10,
-                bestKg: maxTest ? highestKg : fiveSecondMax.bestKg,
+                elapsedSeconds:
+                    ((maxTest ? fiveSecondMax.elapsedUs : pull.heldUs) ~/
+                        100000) /
+                    10,
+                bestKg: maxTest
+                    ? highestKg
+                    : pull.heldUs >= FiveSecondMax.windowUs
+                    ? fiveSecondMax.bestKg
+                    : null,
                 trace: trace.points,
               );
               if (next != state) state = next;

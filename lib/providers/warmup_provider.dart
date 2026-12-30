@@ -275,9 +275,7 @@ class WarmupNotifier extends Notifier<WarmupState> {
     if (state.phase != WorkoutPhase.hold) return;
     _cue(WorkoutCue.go);
     final hold = _hold!;
-    final fullWindow =
-        hold.heldSeconds * Duration.microsecondsPerSecond >=
-        FiveSecondMax.windowUs;
+    final fullWindow = hold.heldUs >= FiveSecondMax.windowUs;
     state = state.copyWith(
       bestKg: [...state.bestKg, fullWindow ? _max?.bestKg : null],
     );

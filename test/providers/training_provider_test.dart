@@ -687,6 +687,45 @@ void main() {
     expect(recording.trace.last.y, 25);
   });
 
+  testWidgets('makes no benchmark of a pull held for less than 5 s', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final container = _measuring();
+    addTearDown(container.dispose);
+    final device =
+        container.read(progressorProvider.notifier) as _MeasuringProgressor;
+    BenchmarkRecording recording() => container.read(benchmarkRecorderProvider);
+
+    await container.read(benchmarkRecorderProvider.notifier).start();
+    // The wait before the pull is neither its time nor a part of its mean.
+    device.samples.add(_pull(0, 6, 0));
+    await tester.pump();
+    expect(recording().recording, isTrue);
+    expect((recording().elapsedSeconds, recording().bestKg), (0, null));
+    for (final (kg, seconds, startMs) in [
+      (40.0, 1.0, 6000),
+      (0.0, 1.1, 7000),
+    ]) {
+      device.samples.add(_pull(kg, seconds, startMs));
+      await tester.pump();
+    }
+    expect(recording().recording, isFalse);
+    expect((recording().elapsedSeconds, recording().bestKg), (0.9, null));
+
+    // A full pull, whose best 5 s starts with it.
+    await container.read(benchmarkRecorderProvider.notifier).start();
+    device.samples.add([
+      ..._pull(0, 6, 0),
+      ..._pull(30, 5.1, 6000),
+      ..._pull(0, 1.1, 11100),
+    ]);
+    await tester.pump();
+    expect(recording().recording, isFalse);
+    expect(recording().elapsedSeconds, 5);
+    expect(recording().bestKg, closeTo(30, 1e-9));
+  });
+
   testWidgets('stops a benchmark pull once it is released', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final container = _measuring();
