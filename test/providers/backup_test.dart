@@ -218,13 +218,54 @@ void main() {
     expect(decodeBackup(jsonEncode(json)).workouts, hasLength(1));
   });
 
+  test('stores only the lists of the log that changed', () async {
+    final store = DecliningStore.install();
+    final container = ProviderContainer(
+      overrides: [
+        trainingNotificationsProvider.overrideWithValue(FakeNotifications()),
+      ],
+    );
+    addTearDown(container.dispose);
+    final notifier = container.read(trainingLogProvider.notifier);
+    Future<void> writes(Future<void> update, List<String> keys) async {
+      await update;
+      expect(store.written, keys);
+      store.written.clear();
+    }
+
+    const benchmarks = 'training.benchmarks';
+    const workouts = 'training.workouts';
+    const readiness = 'training.readiness';
+    final TrainingLog imported = (
+      benchmarks: backup.benchmarks,
+      workouts: backup.workouts,
+      readiness: const [],
+    );
+    final workout = _workout(5);
+    await writes(notifier.addBenchmark(_benchmark(5, 29)), [benchmarks]);
+    await writes(notifier.addWorkouts([workout]), [workouts]);
+    await writes(notifier.addReadiness(_readiness), [readiness]);
+    await writes(notifier.merge(imported), [benchmarks, workouts]);
+    await writes(notifier.merge(imported), []);
+    await writes(notifier.undoMerge(imported), [benchmarks, workouts]);
+    await writes(notifier.deleteReadiness(_readiness), [readiness]);
+    await writes(notifier.deleteWorkouts([workout]), [workouts]);
+
+    final reloaded = ProviderContainer();
+    addTearDown(reloaded.dispose);
+    final stored = await reloaded.read(trainingLogProvider.future);
+    expect(_json(stored.benchmarks), _json([_benchmark(5, 29)]));
+    expect(stored.workouts, isEmpty);
+    expect(stored.readiness, isEmpty);
+  });
+
   test('imports all of a backup or none', () async {
     final before = {
       'training.benchmarks': jsonEncode([_benchmark(5, 29)]),
       'training.bodyWeights': jsonEncode([_weight(3, 71)]),
     };
     final store = DecliningStore.install(before)
-      ..declined.add('custom.sessions');
+      ..declined.add('custom.workouts');
     final container = ProviderContainer(
       overrides: [
         trainingNotificationsProvider.overrideWithValue(FakeNotifications()),
@@ -263,7 +304,7 @@ void main() {
   test('keeps what is saved while an import fails', () async {
     DecliningStore.install({
       'training.benchmarks': jsonEncode([_benchmark(5, 29)]),
-    }).declined.add('custom.sessions');
+    }).declined.add('custom.workouts');
     final container = ProviderContainer(
       overrides: [
         trainingNotificationsProvider.overrideWithValue(FakeNotifications()),

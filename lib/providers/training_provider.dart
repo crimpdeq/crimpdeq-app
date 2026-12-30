@@ -168,6 +168,7 @@ class TrainingLogNotifier extends AsyncNotifier<TrainingLog> {
         for (final entry in incoming)
           if (known.add(jsonEncode(entry))) entry,
       ];
+      if (fresh.isEmpty) return entries;
       added += fresh.length;
       return inDateOrder([...entries, ...fresh], date);
     }
@@ -202,20 +203,18 @@ class TrainingLogNotifier extends AsyncNotifier<TrainingLog> {
       ..addAll(imported.benchmarks)
       ..addAll(imported.workouts)
       ..addAll(imported.readiness);
+    List<T> without<T extends Object>(List<T> entries) =>
+        entries.any(added.contains)
+        ? [
+            for (final entry in entries)
+              if (!added.contains(entry)) entry,
+          ]
+        : entries;
     return _update(
       (log) => (
-        benchmarks: [
-          for (final entry in log.benchmarks)
-            if (!added.contains(entry)) entry,
-        ],
-        workouts: [
-          for (final entry in log.workouts)
-            if (!added.contains(entry)) entry,
-        ],
-        readiness: [
-          for (final entry in log.readiness)
-            if (!added.contains(entry)) entry,
-        ],
+        benchmarks: without(log.benchmarks),
+        workouts: without(log.workouts),
+        readiness: without(log.readiness),
       ),
     );
   }
@@ -223,19 +222,25 @@ class TrainingLogNotifier extends AsyncNotifier<TrainingLog> {
   // The last update, so the next one reads the log after it is stored.
   Future<void> _updated = Future.value();
 
-  /// Applies [change] to the log and stores it, after the pending updates, so
-  /// overlapping updates cannot read the same log and drop each other. Throws
-  /// when it is not stored, and the log stays as it was. The rest notice then
-  /// follows the stored log, such as a deleted workout.
+  /// Applies [change] to the log and stores the lists it replaced, after the
+  /// pending updates, so overlapping updates cannot read the same log and drop
+  /// each other. A list [change] returns as it was is not written again, so it
+  /// must never edit one in place. Throws when it is not stored, and the log
+  /// stays as it was. The rest notice then follows the stored log, such as a
+  /// deleted workout.
   Future<void> _update(TrainingLog Function(TrainingLog log) change) {
     final update = _updated.then((_) async {
-      final log = change(await future);
+      final previous = await future;
+      final log = change(previous);
       String json(String key, List<Object> entries) =>
           jsonEncode([...entries, ...?_unreadable[key]]);
       await storeStrings({
-        _benchmarksKey: json(_benchmarksKey, log.benchmarks),
-        _workoutsKey: json(_workoutsKey, log.workouts),
-        _readinessKey: json(_readinessKey, log.readiness),
+        if (!identical(log.benchmarks, previous.benchmarks))
+          _benchmarksKey: json(_benchmarksKey, log.benchmarks),
+        if (!identical(log.workouts, previous.workouts))
+          _workoutsKey: json(_workoutsKey, log.workouts),
+        if (!identical(log.readiness, previous.readiness))
+          _readinessKey: json(_readinessKey, log.readiness),
       });
       state = AsyncData(log);
       try {
