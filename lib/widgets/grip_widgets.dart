@@ -790,6 +790,7 @@ class _MaxTestPageState extends ConsumerState<_MaxTestPage> {
     final peakKg = recording.bestKg;
     final pulled = peakKg != null && peakKg > thresholdKg;
     final finished = !recording.recording && recording.elapsedSeconds > 0;
+    final start = isConnected && !_starting ? _start : null;
     const tall = Size.fromHeight(48);
 
     return PopScope(
@@ -830,14 +831,6 @@ class _MaxTestPageState extends ConsumerState<_MaxTestPage> {
                   ),
                   StatTile(label: 'Current max', value: _formatMax(current)),
                 ]),
-                const SizedBox(height: 12),
-                LiveForceGraph(
-                  trace: recording.trace,
-                  // A stopped measurement's last reading is not the force now.
-                  currentKg: measurement.isMeasuring
-                      ? measurement.currentKg
-                      : null,
-                ),
                 const SizedBox(height: 16),
                 if (finished && !pulled) ...[
                   Text(
@@ -848,34 +841,45 @@ class _MaxTestPageState extends ConsumerState<_MaxTestPage> {
                   ),
                   const SizedBox(height: 8),
                 ],
-                if (recording.recording)
-                  FilledButton.icon(
-                    onPressed: recorder.stop,
-                    icon: const Icon(Icons.stop),
-                    label: const Text('Stop'),
-                    style: FilledButton.styleFrom(minimumSize: tall),
-                  )
-                else if (finished && pulled) ...[
+                TareAnd(
+                  recording.recording
+                      ? FilledButton.icon(
+                          onPressed: recorder.stop,
+                          icon: const Icon(Icons.stop),
+                          label: const ButtonLabel('Stop'),
+                          style: FilledButton.styleFrom(minimumSize: tall),
+                        )
+                      : finished && pulled
+                      ? OutlinedButton.icon(
+                          onPressed: start,
+                          icon: const Icon(Icons.replay),
+                          label: const ButtonLabel('Retry'),
+                          style: OutlinedButton.styleFrom(minimumSize: tall),
+                        )
+                      : FilledButton.icon(
+                          onPressed: start,
+                          icon: const Icon(Icons.fiber_manual_record),
+                          label: const ButtonLabel('Start Test'),
+                          style: FilledButton.styleFrom(minimumSize: tall),
+                        ),
+                ),
+                if (finished && pulled) ...[
+                  const SizedBox(height: 8),
                   FilledButton.icon(
                     onPressed: () => _use(peakKg),
                     icon: const Icon(Icons.check),
                     label: Text('Use ${formatKg(peakKg)}'),
                     style: FilledButton.styleFrom(minimumSize: tall),
                   ),
-                  const SizedBox(height: 8),
-                  OutlinedButton.icon(
-                    onPressed: isConnected && !_starting ? _start : null,
-                    icon: const Icon(Icons.replay),
-                    label: const Text('Retry'),
-                    style: OutlinedButton.styleFrom(minimumSize: tall),
-                  ),
-                ] else
-                  FilledButton.icon(
-                    onPressed: isConnected && !_starting ? _start : null,
-                    icon: const Icon(Icons.fiber_manual_record),
-                    label: const Text('Start Test'),
-                    style: FilledButton.styleFrom(minimumSize: tall),
-                  ),
+                ],
+                const SizedBox(height: 16),
+                LiveForceGraph(
+                  trace: recording.trace,
+                  // A stopped measurement's last reading is not the force now.
+                  currentKg: measurement.isMeasuring
+                      ? measurement.currentKg
+                      : null,
+                ),
                 const SizedBox(height: 8),
                 TextButton(
                   onPressed: () => Navigator.maybePop(context),

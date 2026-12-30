@@ -1,7 +1,10 @@
+import 'dart:math';
+
 import 'package:crimpdeq/analysis/opengrips_curve.dart';
 import 'package:crimpdeq/models/progressor_models.dart';
 import 'package:crimpdeq/models/training_models.dart';
 import 'package:crimpdeq/providers/progressor_provider.dart';
+import 'package:crimpdeq/theme.dart';
 import 'package:crimpdeq/widgets/training_charts.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:crimpdeq/widgets/training_common.dart';
@@ -99,7 +102,8 @@ void main() {
         ),
       );
       final reading = tester.widget<Text>(find.text('$currentKg kg'));
-      expect(reading.style?.color == gainColor, onTarget);
+      final context = tester.element(find.byType(LiveForceGraph));
+      expect(reading.style?.color == gainColor(context), onTarget);
       // The band around the target.
       final band = tester
           .widget<LineChart>(find.byType(LineChart))
@@ -111,12 +115,49 @@ void main() {
     });
   }
 
-  test('holdDeltaColor keeps a hold within the tolerance neutral', () {
-    expect(holdDeltaColor(-2), isNull);
-    expect(holdDeltaColor(3), isNull);
-    expect(holdDeltaColor(-3.5), lossColor);
-    expect(holdDeltaColor(4), gainColor);
+  testWidgets('holdDeltaColor keeps a hold within the tolerance neutral', (
+    tester,
+  ) async {
+    await tester.pumpWidget(const SizedBox());
+    final context = tester.element(find.byType(SizedBox));
+    expect(holdDeltaColor(context, -2), isNull);
+    expect(holdDeltaColor(context, 3), isNull);
+    expect(holdDeltaColor(context, -3.5), lossColor(context));
+    expect(holdDeltaColor(context, 4), gainColor(context));
   });
+
+  // WCAG asks for 4.5 for small text and 3 for large text and graphics.
+  for (final (name, theme, minContrast) in [
+    ('light', buildLightTheme(), 4.5),
+    ('dark', buildDarkTheme(), 3.0),
+  ]) {
+    testWidgets('the result and hand colors stand out on a $name card', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: theme,
+          home: const Scaffold(body: SizedBox()),
+        ),
+      );
+      final context = tester.element(find.byType(Scaffold));
+      final card = Color.alphaBlend(
+        theme.cardTheme.color!,
+        theme.scaffoldBackgroundColor,
+      ).computeLuminance();
+      for (final color in [
+        gainColor(context),
+        lossColor(context),
+        peakColor(context),
+        for (final hand in Hand.values) handColor(context, hand),
+      ]) {
+        final luminance = color.computeLuminance();
+        final contrast =
+            (max(card, luminance) + 0.05) / (min(card, luminance) + 0.05);
+        expect(contrast, greaterThanOrEqualTo(minContrast), reason: '$color');
+      }
+    });
+  }
 
   test('formatKg shows a reading just below zero as 0.0 kg', () {
     expect(formatKg(-0.04), '0.0 kg');

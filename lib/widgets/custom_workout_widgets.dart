@@ -1110,67 +1110,46 @@ class CustomSessionCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
     final color = Theme.of(context).colorScheme.primary;
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: () => Navigator.of(context).push(
-          MaterialPageRoute<void>(
-            builder: (context) => _SessionPage(session: session),
-          ),
+    return StripedCard(
+      color: color,
+      onTap: () => Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (context) => _SessionPage(session: session),
         ),
-        child: IntrinsicHeight(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
             children: [
-              Container(width: 5, color: color),
               Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 12, 8, 14),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              session.run.name,
-                              style: textTheme.titleMedium,
-                            ),
-                          ),
-                          Text(
-                            formatDate(session.endedAt),
-                            style: textTheme.bodySmall,
-                          ),
-                          Icon(
-                            Icons.chevron_right,
-                            size: 20,
-                            color: textTheme.bodySmall?.color,
-                          ),
-                        ],
-                      ),
-                      Text(
-                        'Custom'
-                        '${session.endedEarly == null ? '' : ' · ended early'}',
-                        style: textTheme.bodySmall,
-                      ),
-                      const SizedBox(height: 12),
-                      _SessionStats(session),
-                      const SizedBox(height: 8),
-                      for (final (index, block) in session.run.blocks.indexed)
-                        Text(
-                          _summary(block, [
-                            for (final rep in session.reps)
-                              if (rep.hold.block == index) rep,
-                          ]),
-                          style: textTheme.bodySmall,
-                        ),
-                    ],
-                  ),
-                ),
+                child: Text(session.run.name, style: textTheme.titleMedium),
+              ),
+              Text(formatDate(session.endedAt), style: textTheme.bodySmall),
+              Icon(
+                Icons.chevron_right,
+                size: 20,
+                color: textTheme.bodySmall?.color,
               ),
             ],
           ),
-        ),
+          Text(
+            'Custom'
+            '${session.endedEarly == null ? '' : ' · ended early'}',
+            style: textTheme.bodySmall,
+          ),
+          const SizedBox(height: 12),
+          _SessionStats(session),
+          const SizedBox(height: 8),
+          for (final (index, block) in session.run.blocks.indexed)
+            Text(
+              _summary(block, [
+                for (final rep in session.reps)
+                  if (rep.hold.block == index) rep,
+              ]),
+              style: textTheme.bodySmall,
+            ),
+        ],
       ),
     );
   }

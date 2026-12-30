@@ -30,36 +30,51 @@ Color sectionTextColor(BuildContext context, CurveSection section) {
 
 const _workoutColor = Color(0xFFF97316);
 
-const _peakColor = Color(0xFFF97316);
-
 const _hiddenTitles = AxisTitles(sideTitles: SideTitles(showTitles: false));
 
-/// Titles with a unit. Fractional bounds would overlap the interval labels,
-/// so they are labeled only when [minIncluded] or [maxIncluded].
+String _whole(double value) => '${value.round()}';
+
+/// Labels of the left axis, or of the bottom one, under the [name] of the
+/// axis with its unit: beside each label the unit would wrap with large text.
+/// Fractional bounds would overlap the interval labels, so they are labeled
+/// only when [minIncluded] or [maxIncluded].
 AxisTitles _titles(
-  BuildContext context,
-  String Function(double value) label, {
-  double reservedSize = 30,
+  BuildContext context, {
+  String? name,
+  String Function(double value) label = _whole,
+  bool left = false,
   double? interval,
   bool minIncluded = true,
   bool maxIncluded = true,
-}) => AxisTitles(
-  sideTitles: SideTitles(
-    showTitles: true,
-    reservedSize: reservedSize,
-    interval: interval,
-    minIncluded: minIncluded,
-    maxIncluded: maxIncluded,
-    // Kept inside the chart, so the labels at the ends are not cut.
-    getTitlesWidget: (value, meta) => SideTitleWidget(
-      meta: meta,
-      fitInside: SideTitleFitInsideData.fromTitleMeta(meta),
-      child: Text(
-        label(value),
-        style: Theme.of(context).textTheme.bodySmall?.copyWith(fontSize: 10),
+}) {
+  final style = Theme.of(context).textTheme.bodySmall?.copyWith(fontSize: 10);
+  final textScaler = MediaQuery.textScalerOf(context);
+  return AxisTitles(
+    axisNameWidget: name == null ? null : Text(name, style: style),
+    axisNameSize: textScaler.scale(16),
+    sideTitles: SideTitles(
+      showTitles: true,
+      // Three digits wide, or a line high, and the space to the chart.
+      reservedSize: textScaler.scale(left ? 24 : 14) + 8,
+      interval: interval,
+      minIncluded: minIncluded,
+      maxIncluded: maxIncluded,
+      // Kept inside the chart, so the labels at the ends are not cut.
+      getTitlesWidget: (value, meta) => SideTitleWidget(
+        meta: meta,
+        fitInside: SideTitleFitInsideData.fromTitleMeta(meta),
+        child: Text(label(value), style: style),
       ),
     ),
-  ),
+  );
+}
+
+AxisTitles _repTitles(BuildContext context) => _titles(
+  context,
+  name: 'Rep',
+  interval: 1,
+  minIncluded: false,
+  maxIncluded: false,
 );
 
 /// The bottom of a force graph up to [maxY]: zero, or a little under a
@@ -69,14 +84,26 @@ double _forceMinY(Iterable<FlSpot> trace, double maxY) {
   return lowestKg < 0 ? lowestKg - maxY * 0.02 : 0;
 }
 
-/// Labels of a time axis up to [maxSeconds], alike along it: "5 s" within a
-/// minute, otherwise "0:05".
-String Function(double seconds) _timeLabel(double maxSeconds) => maxSeconds < 60
-    ? (seconds) => '${seconds.round()} s'
-    : (seconds) {
-        final whole = seconds.round();
-        return '${whole ~/ 60}:${(whole % 60).toString().padLeft(2, '0')}';
-      };
+/// A time axis up to [maxSeconds], labeled alike along it: in seconds within
+/// a minute, otherwise "0:05".
+AxisTitles _timeTitles(
+  BuildContext context,
+  double maxSeconds, {
+  required double interval,
+  bool minIncluded = true,
+}) => _titles(
+  context,
+  name: maxSeconds < 60 ? 'Time (s)' : 'Time (min:s)',
+  label: maxSeconds < 60
+      ? _whole
+      : (seconds) {
+          final whole = seconds.round();
+          return '${whole ~/ 60}:${(whole % 60).toString().padLeft(2, '0')}';
+        },
+  interval: interval,
+  minIncluded: minIncluded,
+  maxIncluded: false,
+);
 
 FlGridData _grid(ColorScheme colorScheme) => FlGridData(
   getDrawingHorizontalLine: (_) => FlLine(
@@ -105,32 +132,33 @@ const _repPadding = 0.4;
 /// The highest force: a line across with its value.
 HorizontalLine _peakLine(BuildContext context, FlSpot peak) => HorizontalLine(
   y: peak.y,
-  color: _peakColor,
+  color: peakColor(context),
   strokeWidth: 1.5,
   dashArray: [6, 4],
   label: HorizontalLineLabel(
     show: true,
     alignment: Alignment.topLeft,
     style: Theme.of(context).textTheme.labelMedium
-        ?.copyWith(color: _peakColor, fontWeight: FontWeight.w700),
+        ?.copyWith(color: peakColor(context), fontWeight: FontWeight.w700),
     labelResolver: (_) => 'Max ${formatKg(peak.y)}',
   ),
 );
 
 /// A dot where the highest force was.
-LineChartBarData _peakDot(FlSpot peak) => LineChartBarData(
-  spots: [peak],
-  color: Colors.transparent,
-  barWidth: 0,
-  dotData: FlDotData(
-    getDotPainter: (spot, percent, bar, index) => FlDotCirclePainter(
-      radius: 5,
-      color: _peakColor,
-      strokeWidth: 1.5,
-      strokeColor: Colors.white,
-    ),
-  ),
-);
+LineChartBarData _peakDot(BuildContext context, FlSpot peak) =>
+    LineChartBarData(
+      spots: [peak],
+      color: Colors.transparent,
+      barWidth: 0,
+      dotData: FlDotData(
+        getDotPainter: (spot, percent, bar, index) => FlDotCirclePainter(
+          radius: 5,
+          color: peakColor(context),
+          strokeWidth: 1.5,
+          strokeColor: Colors.white,
+        ),
+      ),
+    );
 
 List<FlSpot> _repSpots(List<num> seconds) => [
   for (final (rep, value) in seconds.indexed) FlSpot(rep + 1, value.toDouble()),
@@ -228,17 +256,11 @@ class TargetWorkoutGraph extends StatelessWidget {
                 rightTitles: _hiddenTitles,
                 leftTitles: _titles(
                   context,
-                  (value) => '${value.round()} s',
-                  reservedSize: 40,
+                  name: 'Hold (s)',
+                  left: true,
                   maxIncluded: false,
                 ),
-                bottomTitles: _titles(
-                  context,
-                  (value) => 'Rep ${value.round()}',
-                  interval: 1,
-                  minIncluded: false,
-                  maxIncluded: false,
-                ),
+                bottomTitles: _repTitles(context),
               ),
               gridData: _grid(Theme.of(context).colorScheme),
               borderData: FlBorderData(show: false),
@@ -258,8 +280,8 @@ const targetBandRatio = 0.05;
 const _minFillChartHeight = 120.0;
 
 /// The force of the latest [ForceTrace.windowSeconds] over the time since
-/// the start, the newest at the right, under the current force, centered,
-/// and a tare button. With a [target], also its force, in green when on
+/// the start, the newest at the right, under the current force, centered. With
+/// a [target], also its force, in green when on
 /// target, its band and the threshold the hold counts above. With a [peak],
 /// also the highest force. While the device sends no samples, it says so
 /// instead: the force now is unknown.
@@ -283,7 +305,8 @@ class LiveForceGraph extends ConsumerWidget {
   final FlSpot? peak;
 
   /// Takes the height left, such as by a timer that fits the screen, instead
-  /// of a fixed one.
+  /// of a fixed one, and tares beside the force: elsewhere that is beside the
+  /// button that starts.
   final bool fill;
 
   @override
@@ -353,7 +376,7 @@ class LiveForceGraph extends ConsumerWidget {
               color: colorScheme.primary.withValues(alpha: 0.12),
             ),
           ),
-          if (peak != null) _peakDot(peak),
+          if (peak != null) _peakDot(context, peak),
         ],
         extraLinesData: ExtraLinesData(
           horizontalLines: [
@@ -375,19 +398,18 @@ class LiveForceGraph extends ConsumerWidget {
           rightTitles: _hiddenTitles,
           leftTitles: _titles(
             context,
-            (value) => '${value.round()} kg',
-            reservedSize: 44,
+            name: 'Force (kg)',
+            left: true,
             // Not the bottom under zero, which is no round force.
             minIncluded: minY == 0,
             maxIncluded: false,
           ),
           // The time since the pull or workout started.
-          bottomTitles: _titles(
+          bottomTitles: _timeTitles(
             context,
-            _timeLabel(maxX),
+            maxX,
             interval: 5,
             minIncluded: false,
-            maxIncluded: false,
           ),
         ),
         gridData: _grid(colorScheme),
@@ -403,15 +425,20 @@ class LiveForceGraph extends ConsumerWidget {
               currentKg == null ? '—' : formatKg(currentKg),
               style: textTheme.headlineMedium?.copyWith(
                 fontWeight: FontWeight.w800,
-                color: onTarget ? gainColor : null,
+                color: onTarget ? gainColor(context) : null,
                 fontFeatures: const [FontFeature.tabularFigures()],
               ),
             ),
-            const Expanded(
-              child: Align(
-                alignment: Alignment.centerRight,
-                child: FittedBox(fit: BoxFit.scaleDown, child: TareButton()),
-              ),
+            Expanded(
+              child: fill
+                  ? const Align(
+                      alignment: Alignment.centerRight,
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: TareButton(),
+                      ),
+                    )
+                  : const SizedBox(),
             ),
           ],
         ),
@@ -500,7 +527,7 @@ class RecordedForceGraph extends StatelessWidget {
                 color: colorScheme.primary.withValues(alpha: 0.12),
               ),
             ),
-            if (peak != null) _peakDot(peak),
+            if (peak != null) _peakDot(context, peak),
           ],
           extraLinesData: ExtraLinesData(
             horizontalLines: [if (peak != null) _peakLine(context, peak)],
@@ -526,16 +553,15 @@ class RecordedForceGraph extends StatelessWidget {
             rightTitles: _hiddenTitles,
             leftTitles: _titles(
               context,
-              (value) => '${value.round()} kg',
-              reservedSize: 44,
+              name: 'Force (kg)',
+              left: true,
               minIncluded: minY == 0,
               maxIncluded: false,
             ),
-            bottomTitles: _titles(
+            bottomTitles: _timeTitles(
               context,
-              _timeLabel(maxX),
+              maxX,
               interval: _timeInterval(maxX),
-              maxIncluded: false,
             ),
           ),
           gridData: _grid(colorScheme),
@@ -728,13 +754,13 @@ class ForceCurveGraph extends StatelessWidget {
                 rightTitles: _hiddenTitles,
                 leftTitles: _titles(
                   context,
-                  (value) => '${value.round()} s',
-                  reservedSize: 40,
+                  name: 'Hold (s)',
+                  left: true,
                   maxIncluded: false,
                 ),
                 bottomTitles: _titles(
                   context,
-                  (value) => '${value.toStringAsFixed(0)} kg',
+                  name: 'Force (kg)',
                   minIncluded: false,
                   maxIncluded: false,
                 ),
@@ -796,13 +822,13 @@ class BenchmarkProgressGraph extends StatelessWidget {
                         if (benchmark.hand == hand)
                           FlSpot(x(benchmark.date), benchmark.forceKg),
                     ],
-                    color: handColors[hand],
+                    color: handColor(context, hand),
                     barWidth: 2.5,
                     dotData: FlDotData(
                       getDotPainter: (spot, percent, bar, index) =>
                           FlDotCirclePainter(
                             radius: 3,
-                            color: handColors[hand]!,
+                            color: handColor(context, hand),
                             strokeWidth: 0,
                           ),
                     ),
@@ -827,14 +853,14 @@ class BenchmarkProgressGraph extends StatelessWidget {
                 rightTitles: _hiddenTitles,
                 leftTitles: _titles(
                   context,
-                  (value) => '${value.round()} kg',
-                  reservedSize: 44,
+                  name: 'Force (kg)',
+                  left: true,
                   minIncluded: false,
                   maxIncluded: false,
                 ),
                 bottomTitles: _titles(
                   context,
-                  (value) =>
+                  label: (value) =>
                       formatDayMonth(first.add(span * (value / _dateSteps))),
                   interval: 1,
                 ),
@@ -845,7 +871,8 @@ class BenchmarkProgressGraph extends StatelessWidget {
           ),
         ),
         _Legend([
-          for (final hand in Hand.values) (handColors[hand]!, hand.label),
+          for (final hand in Hand.values)
+            (handColor(context, hand), hand.label),
         ]),
       ],
     );
@@ -899,17 +926,11 @@ class RepResultsGraph extends StatelessWidget {
                 rightTitles: _hiddenTitles,
                 leftTitles: _titles(
                   context,
-                  (value) => '${value.round()} s',
-                  reservedSize: 40,
+                  name: 'Hold (s)',
+                  left: true,
                   maxIncluded: false,
                 ),
-                bottomTitles: _titles(
-                  context,
-                  (value) => 'Rep ${value.round()}',
-                  interval: 1,
-                  minIncluded: false,
-                  maxIncluded: false,
-                ),
+                bottomTitles: _repTitles(context),
               ),
               gridData: _grid(colorScheme),
               borderData: FlBorderData(show: false),

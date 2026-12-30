@@ -10,6 +10,7 @@ import '../analysis/calibration_curve.dart';
 import '../models/progressor_models.dart';
 import '../protocol/progressor_protocol.dart';
 import '../providers/progressor_provider.dart';
+import 'training_common.dart';
 
 class CalibrationTab extends ConsumerWidget {
   const CalibrationTab({super.key});
@@ -288,23 +289,15 @@ class CalibrationModelCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   const SizedBox(height: 4),
-                  SegmentedButton<CalibrationModel>(
-                    segments: [
-                      for (final model in CalibrationModel.values)
-                        ButtonSegment(
-                          value: model,
-                          label: Text(_shortLabel(model)),
-                          tooltip: _modelDescriptions[model]!.$1,
-                          enabled: supported.contains(model),
-                        ),
-                    ],
-                    selected: {active},
-                    showSelectedIcon: false,
-                    onSelectionChanged: canChange
-                        ? (selection) {
-                            if (selection.single != active) {
-                              onSelectModel(selection.single);
-                            }
+                  ChoiceSegments<CalibrationModel>(
+                    options: CalibrationModel.values,
+                    label: _shortLabel,
+                    tooltip: (model) => _modelDescriptions[model]!.$1,
+                    enabled: supported.contains,
+                    selected: active,
+                    onSelected: canChange
+                        ? (model) {
+                            if (model != active) onSelectModel(model);
                           }
                         : null,
                   ),

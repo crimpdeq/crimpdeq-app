@@ -235,6 +235,7 @@ class _AddBenchmarkState extends ConsumerState<_AddBenchmark> {
     final isConnected = watchConnected(ref);
     final windowSeconds =
         FiveSecondMax.windowUs / Duration.microsecondsPerSecond;
+    final start = workoutRunning || !isConnected ? null : recorder.start;
     const tall = Size.fromHeight(48);
 
     return Column(
@@ -275,15 +276,33 @@ class _AddBenchmarkState extends ConsumerState<_AddBenchmark> {
             child: LinearProgressIndicator(
               value: (recording.elapsedSeconds / windowSeconds).clamp(0, 1),
               minHeight: 6,
-              color: pulled ? gainColor : theme.colorScheme.primary,
+              color: pulled ? gainColor(context) : theme.colorScheme.primary,
               backgroundColor: theme.colorScheme.outlineVariant,
             ),
           ),
           const SizedBox(height: 12),
-          LiveForceGraph(
-            trace: recording.trace,
-            // A stopped measurement's last reading is not the force now.
-            currentKg: measurement.isMeasuring ? measurement.currentKg : null,
+          TareAnd(
+            recording.recording
+                ? FilledButton.icon(
+                    onPressed: recorder.stop,
+                    icon: const Icon(Icons.stop),
+                    label: const ButtonLabel('Stop'),
+                    style: FilledButton.styleFrom(minimumSize: tall),
+                  )
+                // Once pulled, saving is the next step.
+                : pulled
+                ? OutlinedButton.icon(
+                    onPressed: start,
+                    icon: const Icon(Icons.replay),
+                    label: const ButtonLabel('Pull Again'),
+                    style: OutlinedButton.styleFrom(minimumSize: tall),
+                  )
+                : FilledButton.icon(
+                    onPressed: start,
+                    icon: const Icon(Icons.fiber_manual_record),
+                    label: const ButtonLabel('Start Pull'),
+                    style: FilledButton.styleFrom(minimumSize: tall),
+                  ),
           ),
           if (!recording.recording && recording.elapsedSeconds > 0 && !pulled)
             Padding(
@@ -295,55 +314,35 @@ class _AddBenchmarkState extends ConsumerState<_AddBenchmark> {
                 ),
               ),
             ),
-          const SizedBox(height: 16),
-          if (recording.recording)
-            FilledButton.icon(
-              onPressed: recorder.stop,
-              icon: const Icon(Icons.stop),
-              label: const Text('Stop'),
-              style: FilledButton.styleFrom(minimumSize: tall),
-            )
-          // Once pulled, saving is the next step.
-          else if (pulled)
-            OutlinedButton.icon(
-              onPressed: workoutRunning || !isConnected ? null : recorder.start,
-              icon: const Icon(Icons.replay),
-              label: const Text('Pull Again'),
-              style: OutlinedButton.styleFrom(minimumSize: tall),
-            )
-          else
-            FilledButton.icon(
-              onPressed: workoutRunning || !isConnected ? null : recorder.start,
-              icon: const Icon(Icons.fiber_manual_record),
-              label: const Text('Start Pull'),
-              style: FilledButton.styleFrom(minimumSize: tall),
-            ),
-          const SizedBox(height: 8),
-          if (!recording.recording && pulled && (tool == null || hand == null))
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Text(
-                'Choose the tool and hand to save.',
-                style: textTheme.bodyMedium?.copyWith(
-                  color: theme.colorScheme.primary,
+          if (!recording.recording && pulled) ...[
+            const SizedBox(height: 8),
+            if (tool == null || hand == null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Text(
+                  'Choose the tool and hand to save.',
+                  style: textTheme.bodyMedium?.copyWith(
+                    color: theme.colorScheme.primary,
+                  ),
+                  textAlign: TextAlign.center,
                 ),
-                textAlign: TextAlign.center,
               ),
+            FilledButton.icon(
+              onPressed: tool == null || hand == null || _saving
+                  ? null
+                  : () async {
+                      if (await _save(tool, hand, bestKg)) recorder.clear();
+                    },
+              icon: const Icon(Icons.emoji_events_outlined),
+              label: const Text('Save Benchmark'),
+              style: FilledButton.styleFrom(minimumSize: tall),
             ),
-          FilledButton.icon(
-            onPressed:
-                recording.recording ||
-                    !pulled ||
-                    tool == null ||
-                    hand == null ||
-                    _saving
-                ? null
-                : () async {
-                    if (await _save(tool, hand, bestKg)) recorder.clear();
-                  },
-            icon: const Icon(Icons.emoji_events_outlined),
-            label: const Text('Save Benchmark'),
-            style: FilledButton.styleFrom(minimumSize: tall),
+          ],
+          const SizedBox(height: 16),
+          LiveForceGraph(
+            trace: recording.trace,
+            // A stopped measurement's last reading is not the force now.
+            currentKg: measurement.isMeasuring ? measurement.currentKg : null,
           ),
         ],
         const SizedBox(height: 8),
@@ -529,12 +528,14 @@ class _HandLabel extends StatelessWidget {
   Widget build(BuildContext context) {
     return Row(
       children: [
-        Icon(Icons.circle, size: 10, color: handColors[hand]),
+        Icon(Icons.circle, size: 10, color: handColor(context, hand)),
         const SizedBox(width: 6),
-        Text(
-          '${hand.label} hand',
-          style: Theme.of(context).textTheme.titleSmall
-              ?.copyWith(fontWeight: FontWeight.w700),
+        Flexible(
+          child: Text(
+            '${hand.label} hand',
+            style: Theme.of(context).textTheme.titleSmall
+                ?.copyWith(fontWeight: FontWeight.w700),
+          ),
         ),
       ],
     );
@@ -630,12 +631,12 @@ class _Entry extends StatelessWidget {
     final textTheme = Theme.of(context).textTheme;
     final vsPrevious = comparison.vsPrevious;
     final bodyKg = this.bodyKg;
-    final handColor = handColors[benchmark.hand]!;
+    final color = handColor(context, benchmark.hand);
     return ListTile(
       contentPadding: EdgeInsets.zero,
       leading: CircleAvatar(
-        backgroundColor: handColor.withValues(alpha: 0.18),
-        foregroundColor: handColor,
+        backgroundColor: color.withValues(alpha: 0.18),
+        foregroundColor: color,
         child: Text(
           benchmark.hand.label[0],
           style: const TextStyle(fontWeight: FontWeight.w800),

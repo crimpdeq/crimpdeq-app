@@ -32,16 +32,15 @@ class SettingsTab extends ConsumerWidget {
         children: [
           TitledCard(
             title: 'Theme',
-            child: SegmentedButton<ThemeMode>(
-              segments: const [
-                ButtonSegment(value: ThemeMode.system, label: Text('System')),
-                ButtonSegment(value: ThemeMode.light, label: Text('Light')),
-                ButtonSegment(value: ThemeMode.dark, label: Text('Dark')),
-              ],
-              selected: {ref.watch(themeModeProvider)},
-              showSelectedIcon: false,
-              onSelectionChanged: (selection) =>
-                  ref.read(themeModeProvider.notifier).set(selection.single),
+            child: ChoiceSegments<ThemeMode>(
+              options: ThemeMode.values,
+              label: (mode) => switch (mode) {
+                ThemeMode.system => 'System',
+                ThemeMode.light => 'Light',
+                ThemeMode.dark => 'Dark',
+              },
+              selected: ref.watch(themeModeProvider),
+              onSelected: ref.read(themeModeProvider.notifier).set,
             ),
           ),
           const SizedBox(height: 16),

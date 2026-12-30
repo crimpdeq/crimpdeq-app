@@ -242,81 +242,58 @@ class _SessionCard extends StatelessWidget {
     final first = session.first;
     final sectionColor = sectionColors[first.section]!;
 
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: () => Navigator.of(context).push(
-          MaterialPageRoute<void>(
-            builder: (context) => _SessionDetails(
-              session: session,
-              monthNumber: monthNumber,
-              workouts: workouts,
-            ),
+    return StripedCard(
+      color: sectionColor,
+      onTap: () => Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (context) => _SessionDetails(
+            session: session,
+            monthNumber: monthNumber,
+            workouts: workouts,
           ),
         ),
-        child: IntrinsicHeight(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
             children: [
-              Container(width: 5, color: sectionColor),
               Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 12, 8, 14),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              first.section.label,
-                              style: textTheme.titleMedium?.copyWith(
-                                color: sectionTextColor(context, first.section),
-                              ),
-                            ),
-                          ),
-                          Text(
-                            formatDate(first.date),
-                            style: textTheme.bodySmall,
-                          ),
-                          Icon(
-                            Icons.chevron_right,
-                            size: 20,
-                            color: textTheme.bodySmall?.color,
-                          ),
-                        ],
-                      ),
-                      Text(
-                        _sessionLabel(session, monthNumber),
-                        style: textTheme.bodySmall,
-                      ),
-                      const SizedBox(height: 12),
-                      _SessionStats(session: session),
-                      for (final workout in session) ...[
-                        const SizedBox(height: 14),
-                        _HandSummary(
-                          workout: workout,
-                          previous: previousWorkout(workouts, workout),
-                        ),
-                      ],
-                      if (first.notes.isNotEmpty) ...[
-                        const SizedBox(height: 8),
-                        Text(
-                          first.notes,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: textTheme.bodySmall?.copyWith(
-                            fontStyle: FontStyle.italic,
-                          ),
-                        ),
-                      ],
-                    ],
+                child: Text(
+                  first.section.label,
+                  style: textTheme.titleMedium?.copyWith(
+                    color: sectionTextColor(context, first.section),
                   ),
                 ),
               ),
+              Text(formatDate(first.date), style: textTheme.bodySmall),
+              Icon(
+                Icons.chevron_right,
+                size: 20,
+                color: textTheme.bodySmall?.color,
+              ),
             ],
           ),
-        ),
+          Text(_sessionLabel(session, monthNumber), style: textTheme.bodySmall),
+          const SizedBox(height: 12),
+          _SessionStats(session: session),
+          for (final workout in session) ...[
+            const SizedBox(height: 14),
+            _HandSummary(
+              workout: workout,
+              previous: previousWorkout(workouts, workout),
+            ),
+          ],
+          if (first.notes.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(
+              first.notes,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: textTheme.bodySmall?.copyWith(fontStyle: FontStyle.italic),
+            ),
+          ],
+        ],
       ),
     );
   }
@@ -397,7 +374,7 @@ class _HandSummary extends StatelessWidget {
           StatTile(
             label: 'Avg Δ',
             value: formatDelta(workout.meanDeltaSeconds, 's'),
-            color: holdDeltaColor(workout.meanDeltaSeconds),
+            color: holdDeltaColor(context, workout.meanDeltaSeconds),
           ),
           StatTile(
             label: 'Reps held',
@@ -426,7 +403,7 @@ class _Trend extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
-    final color = deltaColor(seconds) ?? textTheme.bodySmall?.color;
+    final color = deltaColor(context, seconds) ?? textTheme.bodySmall?.color;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -590,7 +567,7 @@ class _HandDetails extends StatelessWidget {
           StatTile(
             label: 'Avg Δ',
             value: formatDelta(workout.meanDeltaSeconds, 's'),
-            color: holdDeltaColor(workout.meanDeltaSeconds),
+            color: holdDeltaColor(context, workout.meanDeltaSeconds),
           ),
           StatTile(
             label: 'Reps held',

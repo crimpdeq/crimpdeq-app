@@ -163,7 +163,7 @@ class _LiveRecordingCard extends ConsumerWidget {
                     ? 'Attempt ${recording.attempts.length}'
                     : 'Attempts',
                 value: last == null ? '—' : _formatAttempt(last),
-                color: attempt == null ? null : gainColor,
+                color: attempt == null ? null : gainColor(context),
               ),
             ]),
             const SizedBox(height: 16),
@@ -346,7 +346,7 @@ class _AttemptsTable extends StatelessWidget {
                 style: attempt.peakKg == bestKg
                     ? textTheme.bodyMedium?.copyWith(
                         fontWeight: FontWeight.w800,
-                        color: gainColor,
+                        color: gainColor(context),
                       )
                     : textTheme.bodyMedium,
               ),

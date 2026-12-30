@@ -15,6 +15,7 @@ import 'package:crimpdeq/screens/crimpdeq_screen.dart';
 import 'package:crimpdeq/theme.dart';
 import 'package:crimpdeq/widgets/connection_widgets.dart';
 import 'package:crimpdeq/widgets/training_charts.dart';
+import 'package:crimpdeq/widgets/training_common.dart';
 import 'package:fl_chart/fl_chart.dart';
 
 import 'dart:io';
@@ -1061,7 +1062,7 @@ void main() {
     expect(_chipSelected(tester, 'Power'), isTrue);
     expect(find.text('Suggested'), findsNothing);
     expect(find.text('20.0 kg'), findsOneWidget);
-    expect(find.text('6'), findsOneWidget);
+    expect(find.widgetWithText(StatTile, '6'), findsOneWidget);
   });
 
   for (final (bestKg, saves) in [(0.0, false), (3.0, false), (3.1, true)]) {
@@ -1081,7 +1082,8 @@ void main() {
       await _select(tester, 'Right');
 
       final save = find.widgetWithText(FilledButton, 'Save Benchmark');
-      expect(tester.widget<FilledButton>(save).onPressed != null, saves);
+      expect(save, saves ? findsOne : findsNothing);
+      if (saves) expect(tester.widget<FilledButton>(save).onPressed, isNotNull);
       expect(
         find.text('Pull more than 3.0 kg for at least 5 s.'),
         saves ? findsNothing : findsOne,
@@ -1106,7 +1108,8 @@ void main() {
     final start = find.widgetWithText(FilledButton, 'Start Workout');
 
     // The Endurance target of a 6 kg benchmark is 1.36 kg.
-    expect(find.textContaining('target is too light'), findsOneWidget);
+    // With what to change in the card, and why beside the button.
+    expect(find.textContaining('target is too light'), findsNWidgets(2));
     expect(tester.widget<FilledButton>(start).onPressed, isNull);
 
     await _tapChip(tester, 'Power');
@@ -1248,7 +1251,7 @@ void main() {
           ).copyWith(reps: 17),
         );
     await tester.pump();
-    expect(find.text('17'), findsOneWidget);
+    expect(find.widgetWithText(StatTile, '17'), findsOneWidget);
 
     // The latest benchmark sets the default tool and hand.
     await container
@@ -1262,7 +1265,7 @@ void main() {
           ),
         );
     await tester.pumpAndSettle();
-    expect(find.text('17'), findsNothing);
+    expect(find.widgetWithText(StatTile, '17'), findsNothing);
   });
 
   testWidgets('falls back to a tool with benchmarks left', (tester) async {
@@ -2135,7 +2138,7 @@ void main() {
     );
     final data = tester.widget<LineChart>(find.byType(LineChart)).data;
     expect(data.minY, lessThan(-0.2));
-    expect(find.text('0 kg'), findsOne);
+    expect(find.text('0'), findsOne);
   });
 
   for (final (held, notice) in [
@@ -3052,8 +3055,8 @@ void main() {
     // Before climbing: Spark, then Photon, 2:55 with the hand changes.
     expect(find.text('10'), findsOne);
     expect(find.text('02:55'), findsOne);
-    expect(find.text('75%'), findsOne);
-    expect(find.text('22.5 kg'), findsOne);
+    expect(find.text('Photon · 5 s at 75%'), findsOne);
+    expect(find.text('Right 22.5 kg'), findsOne);
     final start = find.widgetWithText(FilledButton, 'Start Warm-up');
     await tester.ensureVisible(start);
     expect(tester.widget<FilledButton>(start).onPressed, isNotNull);
@@ -3062,13 +3065,13 @@ void main() {
     await tester.ensureVisible(find.text('Before training'));
     await _select(tester, 'Before training');
     await _select(tester, 'Spark');
-    expect(find.text('6'), findsOne);
-    expect(find.text('85%'), findsNothing);
+    expect(find.widgetWithText(StatTile, '6'), findsOne);
+    expect(find.text('Spark · 3 s at 85%'), findsNothing);
     await tester.tap(find.text('Heavy session'));
     await tester.pumpAndSettle();
     expect(find.text('8'), findsOne);
-    expect(find.text('85%'), findsOne);
-    expect(find.text('42.5 kg'), findsOne);
+    expect(find.text('Spark · 3 s at 85%'), findsOne);
+    expect(find.text('Right 42.5 kg'), findsOne);
   });
 
   testWidgets('warms up for the tool of the next workout', (tester) async {

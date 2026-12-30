@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -17,6 +19,7 @@ import '../widgets/live_widgets.dart';
 import '../widgets/measurement_widgets.dart';
 import '../widgets/schedule_widgets.dart';
 import '../widgets/settings_widgets.dart';
+import '../widgets/training_common.dart';
 import '../widgets/warmup_widgets.dart';
 import '../widgets/workout_widgets.dart';
 
@@ -87,21 +90,54 @@ class CrimpdeqScreen extends ConsumerWidget {
         appBar: const _CrimpdeqAppBar(),
         bottomNavigationBar: running
             ? null
-            : NavigationBar(
-                selectedIndex: page.index,
-                onDestinationSelected: (index) => ref
-                    .read(trainingPageProvider.notifier)
-                    .open(TrainingPage.values[index]),
-                destinations: [
-                  for (final (label, icon, selectedIcon, _) in _pages.values)
-                    NavigationDestination(
-                      icon: Icon(icon),
-                      selectedIcon: Icon(selectedIcon),
-                      label: label,
-                    ),
-                ],
+            : _NavigationLabels(
+                labels: [for (final (label, _, _, _) in _pages.values) label],
+                child: NavigationBar(
+                  selectedIndex: page.index,
+                  onDestinationSelected: (index) => ref
+                      .read(trainingPageProvider.notifier)
+                      .open(TrainingPage.values[index]),
+                  destinations: [
+                    for (final (label, icon, selectedIcon, _) in _pages.values)
+                      NavigationDestination(
+                        icon: Icon(icon),
+                        selectedIcon: Icon(selectedIcon),
+                        label: label,
+                      ),
+                  ],
+                ),
               ),
         body: _AppBody(child: _pages[page]!.$4),
+      ),
+    );
+  }
+}
+
+/// Limits the text size of a navigation bar with [labels], so the longest
+/// stays on one line in its share of the width.
+class _NavigationLabels extends StatelessWidget {
+  const _NavigationLabels({required this.labels, required this.child});
+
+  final List<String> labels;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = Theme.of(context).textTheme.labelMedium;
+    final widest = labels
+        .map(
+          (label) => labelWidth(
+            context,
+            label,
+            style,
+            textScaler: TextScaler.noScaling,
+          ),
+        )
+        .reduce(max);
+    return LayoutBuilder(
+      builder: (context, constraints) => MediaQuery.withClampedTextScaling(
+        maxScaleFactor: (constraints.maxWidth / labels.length - 4) / widest,
+        child: child,
       ),
     );
   }
