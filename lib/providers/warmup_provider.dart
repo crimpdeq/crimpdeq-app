@@ -41,6 +41,8 @@ class WarmupNotifier extends Notifier<WarmupState> {
   bool _starting = false;
   // A failed restart sets the measurement off again, which would restart it.
   bool _restarting = false;
+  // The results being stored: a second tap meanwhile would store them twice.
+  WarmupState? _saving;
 
   @override
   WarmupState build() {
@@ -320,9 +322,12 @@ class WarmupNotifier extends Notifier<WarmupState> {
   /// Stores the readiness pulls of at least 5 s, if any, also again after it
   /// failed.
   Future<void> saveReadiness() async {
-    if (state.kind != WarmupKind.readiness || state.saved) return;
-    state = state.copyWith(saveFailed: false);
-    final done = state;
+    if (state.kind != WarmupKind.readiness ||
+        state.saved ||
+        identical(state, _saving)) {
+      return;
+    }
+    final done = state = state.copyWith(saveFailed: false);
     final pulls = [
       for (final (index, forceKg) in done.bestKg.indexed)
         if (forceKg != null)
@@ -333,6 +338,7 @@ class WarmupNotifier extends Notifier<WarmupState> {
           ),
     ];
     if (pulls.isEmpty) return;
+    _saving = done;
     var saved = true;
     try {
       await ref

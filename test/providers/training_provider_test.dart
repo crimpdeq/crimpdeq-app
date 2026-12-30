@@ -1470,7 +1470,8 @@ void main() {
     expect((state().saved, state().saveFailed), (false, true));
 
     store.declined.clear();
-    await warmup.saveReadiness();
+    // Once for a second tap.
+    await Future.wait([warmup.saveReadiness(), warmup.saveReadiness()]);
     expect((state().saved, state().saveFailed), (true, false));
     final log = await container.read(trainingLogProvider.future);
     expect(log.readiness, hasLength(1));
