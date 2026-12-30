@@ -488,6 +488,7 @@ class _WarmupResults extends ConsumerWidget {
                 WorkoutEnd.disconnected => 'You disconnected the Crimpdeq',
                 WorkoutEnd.measurementFailed => 'The Crimpdeq stopped measuring',
                 WorkoutEnd.stopped => 'You stopped',
+                WorkoutEnd.appClosed => 'The app closed',
               }} after ${warmup.bestKg.length} of ${warmup.steps.length} '
               'holds.',
               style: textTheme.bodyMedium?.copyWith(

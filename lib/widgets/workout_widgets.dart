@@ -1094,6 +1094,7 @@ class _WorkoutResultsState extends ConsumerState<_WorkoutResults> {
                 WorkoutEnd.disconnected => 'You disconnected the Crimpdeq',
                 WorkoutEnd.measurementFailed => 'The Crimpdeq stopped measuring',
                 WorkoutEnd.stopped => 'You stopped',
+                WorkoutEnd.appClosed => 'The app closed',
               }} after rep $reps of ${workout.totalReps}.'
               '${held ? ' You can still save the reps done.' : ''}',
               style: end == WorkoutEnd.stopped

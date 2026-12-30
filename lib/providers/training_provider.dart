@@ -642,11 +642,13 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
       if (_screenKeptOn) _feedback.keepScreenOn(false);
     });
     listenSelf((previous, next) {
-      final unsaved = next.phase == WorkoutPhase.done && !next.saved;
-      final wasUnsaved =
-          previous?.phase == WorkoutPhase.done && !previous!.saved;
+      final unsaved = _isUnsaved(next);
+      final wasUnsaved = previous != null && _isUnsaved(previous);
+      // Each rep, redo and change of the results, not each reading.
       if (unsaved &&
           (!wasUnsaved ||
+              previous.actualSeconds.length != next.actualSeconds.length ||
+              previous.isRunning != next.isRunning ||
               previous.notes != next.notes ||
               previous.perceivedExertion != next.perceivedExertion)) {
         unawaited(_storeUnsaved(next));
@@ -883,24 +885,34 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
 
   static const _unsavedKey = 'training.unsavedWorkout';
 
-  /// Keeps finished results that are not saved yet, so they outlast the app,
-  /// which the system can close meanwhile.
-  Future<void> _storeUnsaved(WorkoutState workout) async =>
-      (await SharedPreferences.getInstance()).setString(
-        _unsavedKey,
-        jsonEncode({
-          'plans': [for (final plan in workout.plans) _planToJson(plan)],
-          'alternating': workout.alternating,
-          'custom': workout.custom,
-          'actualSeconds': workout.actualSeconds,
-          'repForcesKg': workout.repForcesKg,
-          'endedEarly': workout.endedEarly?.name,
-          'startedAt': workout.startedAt!.toIso8601String(),
-          'endedAt': workout.endedAt!.toIso8601String(),
-          'perceivedExertion': workout.perceivedExertion,
-          'notes': workout.notes,
-        }),
-      );
+  /// Whether [workout] has results to keep: finished ones, or the reps done
+  /// so far of a running one, once a rep is held.
+  static bool _isUnsaved(WorkoutState workout) =>
+      workout.phase == WorkoutPhase.done
+      ? !workout.saved
+      : workout.isRunning && workout.anyRepHeld;
+
+  /// Keeps results that are not saved yet, so they outlast the app, which the
+  /// system can close meanwhile. Those of a running workout are kept as if
+  /// the app closed now, after the last rep.
+  Future<void> _storeUnsaved(
+    WorkoutState workout,
+  ) async => (await SharedPreferences.getInstance()).setString(
+    _unsavedKey,
+    jsonEncode({
+      'plans': [for (final plan in workout.plans) _planToJson(plan)],
+      'alternating': workout.alternating,
+      'custom': workout.custom,
+      'actualSeconds': workout.actualSeconds,
+      'repForcesKg': workout.repForcesKg,
+      'endedEarly':
+          (workout.isRunning ? WorkoutEnd.appClosed : workout.endedEarly)?.name,
+      'startedAt': workout.startedAt!.toIso8601String(),
+      'endedAt': (workout.endedAt ?? DateTime.now()).toIso8601String(),
+      'perceivedExertion': workout.perceivedExertion,
+      'notes': workout.notes,
+    }),
+  );
 
   Future<void> _clearUnsaved() async =>
       (await SharedPreferences.getInstance()).remove(_unsavedKey);
@@ -1031,7 +1043,11 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
                 run: run,
                 startedAt: workout.startedAt!,
                 endedAt: date,
-                endedEarly: workout.endedEarly,
+                // Only whether it ended early shows, and a backup with a
+                // reason it does not know would be damaged for an older app.
+                endedEarly: workout.endedEarly == WorkoutEnd.appClosed
+                    ? WorkoutEnd.stopped
+                    : workout.endedEarly,
                 heldSeconds: workout.actualSeconds,
                 forcesKg: workout.repForcesKg,
                 perceivedExertion: perceivedExertion,

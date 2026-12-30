@@ -226,6 +226,76 @@ void main() {
     expect(workouts.single.toJson(), saved.single.toJson());
   });
 
+  testWidgets('keeps the reps done when the app closes during a workout', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final container = _measuring();
+    addTearDown(container.dispose);
+    final workout = container.read(workoutProvider.notifier);
+    WorkoutState state() => container.read(workoutProvider);
+    final prefs = await SharedPreferences.getInstance();
+    Future<List<Object?>?> stored() async {
+      await tester.pump();
+      final json = prefs.getString('training.unsavedWorkout');
+      return json == null ? null : (jsonDecode(json) as Map)['actualSeconds'];
+    }
+
+    void hold(int startMs) => workout.addSamples([
+      ..._pull(0, 0.5, startMs),
+      ..._pull(12, 10, startMs + 500),
+      ..._pull(0, 1.1, startMs + 10500),
+    ]);
+
+    await workout.start([plan]);
+    expect(await stored(), isNull);
+    // A skipped rep alone is nothing to save.
+    workout.skip();
+    expect(await stored(), isNull);
+    workout.redoRep();
+    hold(0);
+    expect(await stored(), hasLength(1));
+    // Taken back, then held again.
+    workout.redoRep();
+    expect(await stored(), isNull);
+    hold(20000);
+    expect(await stored(), hasLength(1));
+    workout.skip();
+    workout.skip();
+    expect(await stored(), [closeTo(9.9, 1e-9), 0]);
+    expect(state().isRunning, isTrue);
+
+    // The next start shows the reps done, without running the workout.
+    final reopened = _measuring()..listen(workoutProvider, (_, _) {});
+    addTearDown(reopened.dispose);
+    await tester.pump();
+    WorkoutState restored() => reopened.read(workoutProvider);
+    expect(restored().phase, WorkoutPhase.done);
+    expect(restored().endedEarly, WorkoutEnd.appClosed);
+    expect(restored().plans, [plan]);
+    expect(restored().actualSeconds, state().actualSeconds);
+    expect(restored().startedAt, state().startedAt);
+    await tester.pump(const Duration(minutes: 1));
+    expect(restored().actualSeconds, hasLength(2));
+    await reopened
+        .read(workoutProvider.notifier)
+        .save(perceivedExertion: 6, notes: '');
+    expect(await stored(), isNull);
+    final log = await reopened.read(trainingLogProvider.future);
+    expect(log.workouts.single.actualSeconds, hasLength(2));
+
+    // Discarded by the user, nothing is left.
+    hold(40000);
+    expect(state().phase, WorkoutPhase.done);
+    expect(await stored(), hasLength(3));
+    workout.reset();
+    await workout.start([plan]);
+    hold(60000);
+    expect(await stored(), hasLength(1));
+    await workout.stop();
+    expect(await stored(), isNull);
+  });
+
   testWidgets('counts the rest while the app is suspended', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final app = Suspension();
