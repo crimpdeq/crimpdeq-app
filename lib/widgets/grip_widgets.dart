@@ -193,6 +193,40 @@ class _GripPage extends ConsumerWidget {
           ),
           const SizedBox(height: 12),
         ],
+        if ((
+              currentMax(maxes, gripId, Hand.left),
+              currentMax(maxes, gripId, Hand.right),
+            )
+            case (final left?, final right?)) ...[
+          TitledCard(
+            title: 'Left and right',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                StatRow([
+                  for (final max in [left, right])
+                    StatTile(label: max.hand.label, value: formatKg(max.kg)),
+                ]),
+                StatRowNotes([
+                  for (final max in [left, right])
+                    '${max.source.label} · ${formatDay(max.date)}',
+                ]),
+                const SizedBox(height: 8),
+                left.source == right.source
+                    ? ComparedHands(
+                        left: (kg: left.kg, date: left.date),
+                        right: (kg: right.kg, date: right.date),
+                      )
+                    : Text(
+                        'One is measured and the other entered, so they '
+                        'cannot be compared.',
+                        style: textTheme.bodySmall,
+                      ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
         Text(
           'Custom workouts take their percentages from the latest max of the '
           'hand, even when it is lower than an earlier one.',

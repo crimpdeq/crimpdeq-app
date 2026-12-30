@@ -493,6 +493,11 @@ class _ToolBenchmarks extends ConsumerWidget {
         benchmarks.last.date.difference(benchmarks.first.date) >=
         const Duration(days: 1);
     final comparisons = _compare(benchmarks);
+    HandForce? bestOf(Hand hand) =>
+        switch (bestBenchmark(benchmarks, tool, hand)) {
+          final best? => (kg: best.forceKg, date: best.date),
+          null => null,
+        };
     return TitledCard(
       title: tool,
       trailing: Text(
@@ -532,6 +537,13 @@ class _ToolBenchmarks extends ConsumerWidget {
               ],
             ),
           ),
+          if ((bestOf(Hand.left), bestOf(Hand.right)) case (
+            final left?,
+            final right?,
+          )) ...[
+            const SizedBox(height: 12),
+            ComparedHands(left: left, right: right),
+          ],
           if (spansDays) ...[
             const SizedBox(height: 20),
             BenchmarkProgressGraph(benchmarks: benchmarks),

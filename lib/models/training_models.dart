@@ -68,6 +68,29 @@ Benchmark? bestBenchmark(List<Benchmark> benchmarks, String tool, Hand hand) {
   return best;
 }
 
+/// A force of one hand and when it was measured.
+typedef HandForce = ({double kg, DateTime date});
+
+/// The weaker hand as a rounded percentage of the stronger one, and the days
+/// between their measurements.
+typedef HandComparison = ({Hand weaker, int percent, int daysApart});
+
+/// Compares the [left] and [right] hand, of the same measurement.
+HandComparison compareHands(HandForce left, HandForce right) {
+  final weaker = left.kg <= right.kg ? Hand.left : Hand.right;
+  final (weak, strong) = weaker == Hand.left ? (left, right) : (right, left);
+  DateTime day(DateTime date) {
+    final local = date.toLocal();
+    return DateTime.utc(local.year, local.month, local.day);
+  }
+
+  return (
+    weaker: weaker,
+    percent: (weak.kg / strong.kg * 100).round(),
+    daysApart: day(left.date).difference(day(right.date)).inDays.abs(),
+  );
+}
+
 /// The section suggested for the next workout with [tool] and [hand], from
 /// their workouts and best benchmark. Null without a benchmark.
 CurveSection? suggestedSection(
