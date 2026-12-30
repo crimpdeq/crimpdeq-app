@@ -12,6 +12,17 @@ enum GripMode {
   final String label;
 }
 
+/// How far the fingers bend on a grip.
+enum GripPosition {
+  openHand('Open hand'),
+  halfCrimp('Half crimp'),
+  fullCrimp('Full crimp');
+
+  const GripPosition(this.label);
+
+  final String label;
+}
+
 enum Finger {
   thumb('thumb'),
   indexFinger('index'),
@@ -55,6 +66,7 @@ class Grip {
     required this.name,
     required this.mode,
     required this.fingers,
+    this.position,
     this.archived = false,
   });
 
@@ -66,6 +78,10 @@ class Grip {
         for (final finger in json['fingers']! as List)
           Finger.values.byName(finger as String),
       },
+      position = switch (json['position']) {
+        final String name => GripPosition.values.byName(name),
+        _ => null,
+      },
       archived = json['archived']! as bool;
 
   final String id;
@@ -75,6 +91,9 @@ class Grip {
   /// At least one.
   final Set<Finger> fingers;
 
+  /// Null when none fits, as on a pinch or a jug.
+  final GripPosition? position;
+
   /// Hidden from the new blocks, with its maxes kept.
   final bool archived;
 
@@ -83,6 +102,7 @@ class Grip {
     name: name ?? this.name,
     mode: mode,
     fingers: fingers,
+    position: position,
     archived: archived ?? this.archived,
   );
 
@@ -94,12 +114,14 @@ class Grip {
       for (final finger in Finger.values)
         if (fingers.contains(finger)) finger.name,
     ],
+    'position': ?position?.name,
     'archived': archived,
   };
 
-  /// "Active · index, middle, ring, little".
+  /// "Active · half crimp · index, middle, ring, little".
   String get details =>
       '${mode.label} · '
+      '${position == null ? '' : '${position!.label.toLowerCase()} · '}'
       '${[for (final finger in Finger.values)
         if (fingers.contains(finger)) finger.label].join(', ')}';
 }

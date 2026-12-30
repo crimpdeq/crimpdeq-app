@@ -132,6 +132,26 @@ void main() {
     expect(RepStatus.of(0, 7), RepStatus.skipped);
   });
 
+  test('reads back the position of a grip, if it has one', () {
+    Grip read(Grip grip) =>
+        Grip.fromJson(jsonDecode(jsonEncode(grip)) as Map<String, Object?>);
+    const crimp = Grip(
+      id: 'crimp',
+      name: '20 mm edge',
+      mode: GripMode.active,
+      position: GripPosition.halfCrimp,
+      fingers: {Finger.indexFinger, Finger.middle},
+    );
+    expect(read(crimp).position, GripPosition.halfCrimp);
+    expect(
+      crimp.copyWith(archived: true).details,
+      'Active · half crimp · index, middle',
+    );
+    // Saved without one, as before positions existed.
+    expect(edge.toJson(), isNot(contains('position')));
+    expect(read(edge).position, isNull);
+  });
+
   test('reads back a session', () {
     final session = CustomSession(
       run: runOf(template.blocks),

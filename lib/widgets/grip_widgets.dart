@@ -23,7 +23,7 @@ void openGrips(BuildContext context) =>
     _open<void>(context, const _GripsPage());
 
 /// Edits [grip], or a new one. Returns the grip saved, which is another one
-/// when its fingers or mode changed after it was used.
+/// when its mode, position or fingers changed after it was used.
 Future<Grip?> openGripEditor(BuildContext context, {Grip? grip}) =>
     _open<Grip>(context, _GripEditor(grip: grip));
 
@@ -43,8 +43,8 @@ class GripsCard extends ConsumerWidget {
         children: [
           Text(
             count == 0
-                ? 'Create your own grips, active or passive and with any '
-                      'fingers, and set the max of each hand for your custom '
+                ? 'Create your own grips, active or passive and in any '
+                      'position and with any fingers, and set the max of each hand for your custom '
                       'workouts.'
                 : '$count grip${count == 1 ? '' : 's'} for your custom '
                       'workouts, with the max of each hand.',
@@ -77,7 +77,7 @@ class _GripsPage extends ConsumerWidget {
             padding: EdgeInsets.symmetric(vertical: 12),
             child: Text(
               'No grips yet. A grip has a name, such as "20 mm edge", its '
-              'fingers, and a max force for each hand.',
+              'position and fingers, and a max force for each hand.',
             ),
           ),
         for (final grip in grips) ...[
@@ -168,7 +168,7 @@ class _GripPage extends ConsumerWidget {
             if (saved == null || saved.id == gripId || !context.mounted) {
               return;
             }
-            // Other fingers or another mode made a new grip.
+            // Another mode, position or fingers made a new grip.
             await Navigator.of(context).pushReplacement(
               MaterialPageRoute<void>(
                 builder: (context) => _GripPage(gripId: saved.id),
@@ -378,7 +378,7 @@ class _ArchiveDialogState extends State<_ArchiveDialog> {
   }
 }
 
-/// The name, mode and fingers of a grip.
+/// The name, mode, position and fingers of a grip.
 class _GripEditor extends ConsumerStatefulWidget {
   const _GripEditor({this.grip});
 
@@ -391,6 +391,7 @@ class _GripEditor extends ConsumerStatefulWidget {
 class _GripEditorState extends ConsumerState<_GripEditor> {
   late final _name = TextEditingController(text: widget.grip?.name);
   late GripMode _mode = widget.grip?.mode ?? GripMode.active;
+  late GripPosition? _position = widget.grip?.position;
   late Set<Finger> _fingers =
       widget.grip?.fingers ?? fingerPresets.values.first;
 
@@ -419,8 +420,12 @@ class _GripEditorState extends ConsumerState<_GripEditor> {
     final training = await ref.read(customTrainingProvider.future);
     final grip = widget.grip;
     final sameLoad =
-        grip != null && grip.mode == _mode && setEquals(grip.fingers, _fingers);
-    // A max belongs to its fingers and mode, so a used grip keeps them.
+        grip != null &&
+        grip.mode == _mode &&
+        grip.position == _position &&
+        setEquals(grip.fingers, _fingers);
+    // A max belongs to its mode, position and fingers, so a used grip keeps
+    // them.
     final asNew =
         grip != null &&
         !sameLoad &&
@@ -451,6 +456,7 @@ class _GripEditorState extends ConsumerState<_GripEditor> {
       name: _name.text.trim(),
       mode: _mode,
       fingers: _fingers,
+      position: _position,
       archived: !asNew && (grip?.archived ?? false),
     );
     await notifier.saveGrip(saved);
@@ -481,6 +487,23 @@ class _GripEditorState extends ConsumerState<_GripEditor> {
           showSelectedIcon: false,
           onSelectionChanged: (selection) =>
               setState(() => _mode = selection.single),
+        ),
+        const SizedBox(height: 20),
+        Text('Position (optional)', style: textTheme.titleSmall),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            for (final position in GripPosition.values)
+              ChoiceChip(
+                label: Text(position.label),
+                selected: _position == position,
+                // A second tap clears it.
+                onSelected: (selected) =>
+                    setState(() => _position = selected ? position : null),
+              ),
+          ],
         ),
         const SizedBox(height: 20),
         Text('Fingers', style: textTheme.titleSmall),

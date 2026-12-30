@@ -55,10 +55,10 @@ A Flutter app for calibrating, testing and communicating with [Crimpdeq](https:/
     same timer runs them, with fixed times: a hold ends at its time or a second after you let go,
     and the next one waits for a release. Results keep the grips, maxes and targets the workout
     ran with
-  - My grips, from the Benchmarks page or the custom workouts: a name, active or passive, and any
-    of the five fingers, with a max for each hand. A max is the highest reading of a max test, or
-    entered by hand; the latest one counts, and the earlier ones stay in its history. These
-    maxes are apart from the 5-second benchmarks
+  - My grips, from the Benchmarks page or the custom workouts: a name, active or passive, open hand, half
+    crimp or full crimp if one fits, and any of the five fingers, with a max for each hand. A max
+    is the highest reading of a max test, or entered by hand; the latest one counts, and the
+    earlier ones stay in its history. These maxes are apart from the 5-second benchmarks
   - Benchmarks: 5-second-max pulls, with the same live graph, which stop once released, or held
     weights; each tool shows the personal best of each hand, their progress over time and the
     history

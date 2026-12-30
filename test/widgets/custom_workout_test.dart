@@ -182,10 +182,13 @@ void main() {
     );
     await tester.pumpAndSettle();
     await _tap(tester, find.text('Passive'));
+    await _tap(tester, find.text('Half crimp'));
+    await _tap(tester, find.text('Open hand'));
     await _tap(tester, find.text('Middle two'));
     await _tap(tester, _button('Save Grip'));
-    expect(training().grips.single.details, 'Passive · middle, ring');
-    expect(find.text('Passive · middle, ring'), findsOne);
+    const details = 'Passive · open hand · middle, ring';
+    expect(training().grips.single.details, details);
+    expect(find.text(details), findsOne);
     expect(find.textContaining('No left hand max yet'), findsOne);
 
     // The rests follow the reps and sets.
@@ -347,7 +350,7 @@ void main() {
     expect(find.text('My Grips'), findsOne);
   });
 
-  testWidgets('keeps the fingers of a used grip, and relinks an archived one', (
+  testWidgets('keeps a used grip as it is, and relinks an archived one', (
     tester,
   ) async {
     final (_, container) = await _pump(tester, stored: training);
@@ -356,18 +359,26 @@ void main() {
     await _tap(tester, _button('My Grips'));
     await _tap(tester, find.text('20 mm edge'));
 
-    // Another name is the same grip, other fingers are not.
+    // Another name is the same grip, another position or other fingers are
+    // not.
     await _tap(tester, find.byTooltip('Edit grip'));
     await tester.enterText(find.widgetWithText(TextField, 'Name'), 'Edge 20');
     await _tap(tester, _button('Save Grip'));
     expect(now().grips.first.id, 'edge');
     expect(now().grips.first.name, 'Edge 20');
     await _tap(tester, find.byTooltip('Edit grip'));
+    await _tap(tester, find.widgetWithText(ChoiceChip, 'Full crimp'));
+    await _tap(tester, _button('Save Grip'));
+    expect(find.text('Save as a new grip?'), findsOne);
+    await _tap(tester, _button('Cancel'));
+    // A second tap clears the position.
+    await _tap(tester, find.widgetWithText(ChoiceChip, 'Full crimp'));
     await _tap(tester, find.widgetWithText(FilterChip, 'Little'));
     await _tap(tester, _button('Save Grip'));
     await _tap(tester, _button('Save as New'));
     expect(now().grips, hasLength(3));
     expect(now().grips.first.fingers, edge.fingers);
+    expect(now().grips.last.position, isNull);
     expect(find.text('No max yet'), findsNWidgets(2));
 
     await tester.binding.handlePopRoute();
