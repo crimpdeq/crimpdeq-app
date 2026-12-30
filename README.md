@@ -79,7 +79,8 @@ A Flutter app for calibrating, testing and communicating with [Crimpdeq](https:/
 - Settings, in the app bar menu: the theme (system, light or dark), the hold threshold, and
   your data: an export of the benchmarks, grips, workouts, readiness checks and body weights as a
   JSON file, through the share sheet or as a download, and its import, which adds what the
-  device does not have yet, such as on a new phone or in the web app
+  device does not have yet, such as on a new phone or in the web app, and nothing from a
+  damaged file
 - Device tools, in the app bar menu: calibration and measurements
 - Compatible with Tindeq Progressor API
 - Cross-platform support (Android, macOS, Windows, Linux, Web)

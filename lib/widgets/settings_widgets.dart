@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/backup.dart';
+import '../providers/backup_provider.dart';
 import '../providers/custom_provider.dart';
 import '../providers/theme_mode_provider.dart';
 import '../providers/training_provider.dart';
@@ -140,16 +141,8 @@ class _BackupCardState extends ConsumerState<_BackupCard> {
       );
       if (file == null) return;
       final backup = decodeBackup(await file.readAsString());
-      final added =
-          await ref.read(trainingLogProvider.notifier).merge((
-            benchmarks: backup.benchmarks,
-            workouts: backup.workouts,
-            readiness: backup.readiness,
-          )) +
-          await ref
-              .read(bodyWeightsProvider.notifier)
-              .merge(backup.bodyWeights) +
-          await ref.read(customTrainingProvider.notifier).merge(backup.custom);
+      if (!mounted) return;
+      final added = await ref.read(importBackupProvider)(backup);
       final total =
           backup.benchmarks.length +
           backup.workouts.length +

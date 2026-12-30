@@ -2560,6 +2560,23 @@ void main() {
     expect(find.text('6:40'), findsOne);
   });
 
+  testWidgets('says that the history leaves out a damaged entry', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({
+      'training.workouts': '[{"tool": "Photon"}]',
+    });
+    await _pumpScreen(tester, const ProgressorState(), deviceTools: false);
+    await _openPage(tester, 'History');
+    expect(find.text('No workouts yet'), findsOne);
+    expect(
+      find.text(
+        '1 stored entry is damaged and is not shown. It stays on this device.',
+      ),
+      findsOne,
+    );
+  });
+
   testWidgets('says when the results are not stored, to save them again', (
     tester,
   ) async {

@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../analysis/force_trace.dart';
 import '../analysis/hold_tracker.dart';
 import '../analysis/opengrips_curve.dart';
+import '../models/backup.dart';
 import '../models/custom_models.dart';
 import '../models/progressor_models.dart';
 import '../models/training_models.dart';
@@ -41,16 +42,50 @@ class TrainingLogNotifier extends AsyncNotifier<TrainingLog> {
   @override
   Future<TrainingLog> build() async {
     final prefs = await SharedPreferences.getInstance();
-    List<T> read<T>(String key, T Function(Map<String, Object?>) fromJson) => [
-      for (final json in jsonDecode(prefs.getString(key) ?? '[]') as List)
-        fromJson(json as Map<String, Object?>),
-    ];
+    _unreadable.clear();
+    List<T> read<T>(
+      String key,
+      T Function(Map<String, Object?>) fromJson,
+      bool Function(T entry) isValid,
+    ) {
+      final entries = <T>[];
+      for (final json in jsonDecode(prefs.getString(key) ?? '[]') as List) {
+        if (readEntry(json, fromJson, isValid) case final entry?) {
+          entries.add(entry);
+        } else {
+          (_unreadable[key] ??= []).add(json);
+        }
+      }
+      return entries;
+    }
+
     return (
-      benchmarks: read(_benchmarksKey, Benchmark.fromJson),
-      workouts: read(_workoutsKey, WorkoutRecord.fromJson),
-      readiness: read(_readinessKey, ReadinessCheck.fromJson),
+      benchmarks: read(
+        _benchmarksKey,
+        Benchmark.fromJson,
+        (benchmark) => benchmark.isValid,
+      ),
+      workouts: read(
+        _workoutsKey,
+        WorkoutRecord.fromJson,
+        (workout) => workout.isValid,
+      ),
+      readiness: read(
+        _readinessKey,
+        ReadinessCheck.fromJson,
+        (check) => check.isValid,
+      ),
     );
   }
+
+  // The stored entries left out of the log, such as from a damaged backup
+  // that an earlier app imported, by their key. They stay stored.
+  final _unreadable = <String, List<Object?>>{};
+
+  /// How many stored entries the log leaves out, since they would break a
+  /// page.
+  int get unreadable =>
+      _unreadable.values.fold(0, (count, entries) => count + entries.length);
 
   Future<void> addBenchmark(Benchmark benchmark) => _update(
     (log) => (
@@ -158,6 +193,9 @@ class TrainingLogNotifier extends AsyncNotifier<TrainingLog> {
     return added;
   }
 
+  /// Puts [log] back, such as when the rest of a backup is not stored.
+  Future<void> restore(TrainingLog log) => _update((_) => log);
+
   // The last update, so the next one reads the log after it is stored.
   Future<void> _updated = Future.value();
 
@@ -168,10 +206,12 @@ class TrainingLogNotifier extends AsyncNotifier<TrainingLog> {
   Future<void> _update(TrainingLog Function(TrainingLog log) change) {
     final update = _updated.then((_) async {
       final log = change(await future);
+      String json(String key, List<Object> entries) =>
+          jsonEncode([...entries, ...?_unreadable[key]]);
       await storeStrings({
-        _benchmarksKey: jsonEncode(log.benchmarks),
-        _workoutsKey: jsonEncode(log.workouts),
-        _readinessKey: jsonEncode(log.readiness),
+        _benchmarksKey: json(_benchmarksKey, log.benchmarks),
+        _workoutsKey: json(_workoutsKey, log.workouts),
+        _readinessKey: json(_readinessKey, log.readiness),
       });
       state = AsyncData(log);
       try {
@@ -241,6 +281,9 @@ class BodyWeightsNotifier extends AsyncNotifier<List<BodyWeight>> {
     });
     return added;
   }
+
+  /// Puts [weights] back, such as when the rest of a backup is not stored.
+  Future<void> restore(List<BodyWeight> weights) => _update((_) => weights);
 
   // The last update, so the next one reads the weights after it is stored.
   Future<void> _updated = Future.value();

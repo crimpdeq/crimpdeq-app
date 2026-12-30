@@ -41,6 +41,10 @@ class Benchmark {
   final Hand hand;
   final double forceKg;
 
+  /// Whether the pages can show it, such as from a backup.
+  bool get isValid =>
+      trainingTools.contains(tool) && forceKg > 0 && forceKg.isFinite;
+
   Map<String, Object?> toJson() => {
     'date': date.toIso8601String(),
     'tool': tool,
@@ -93,6 +97,9 @@ class BodyWeight {
   final DateTime day;
   final double kg;
 
+  /// Whether the pages can show it, such as from a backup.
+  bool get isValid => kg > 0 && kg.isFinite;
+
   Map<String, Object?> toJson() => {'day': day.toIso8601String(), 'kg': kg};
 }
 
@@ -131,6 +138,18 @@ class ReadinessCheck {
 
   /// The hands pulled for at least 5 s, in their order.
   final List<ReadinessPull> pulls;
+
+  /// Whether the pages can show it, such as from a backup.
+  bool get isValid =>
+      trainingTools.contains(tool) &&
+      pulls.isNotEmpty &&
+      pulls.every(
+        (pull) =>
+            pull.forceKg > 0 &&
+            pull.forceKg.isFinite &&
+            pull.benchmarkKg > 0 &&
+            pull.benchmarkKg.isFinite,
+      );
 
   Map<String, Object?> toJson() => {
     'date': date.toIso8601String(),
@@ -209,6 +228,24 @@ class WorkoutRecord {
   /// 1 (easy) to 10 (extreme).
   final int perceivedExertion;
   final String notes;
+
+  /// Whether the pages can show it, such as from a backup: they take means
+  /// over the reps done, each with its target.
+  bool get isValid =>
+      trainingTools.contains(tool) &&
+      targetForceKg >= 0 &&
+      targetForceKg.isFinite &&
+      (forceKg ?? 0).isFinite &&
+      restSeconds >= 0 &&
+      actualSeconds.isNotEmpty &&
+      actualSeconds.every((seconds) => seconds >= 0 && seconds.isFinite) &&
+      targetSeconds.length >= actualSeconds.length &&
+      targetSeconds.every((seconds) => seconds >= 0) &&
+      (repForcesKg == null ||
+          repForcesKg!.length == actualSeconds.length &&
+              repForcesKg!.every((kg) => (kg ?? 0).isFinite)) &&
+      perceivedExertion >= 1 &&
+      perceivedExertion <= 10;
 
   Map<String, Object?> toJson() => {
     'date': date.toIso8601String(),
