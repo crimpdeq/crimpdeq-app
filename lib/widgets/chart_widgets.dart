@@ -157,6 +157,9 @@ class NotifyIntervalCard extends StatelessWidget {
             SizedBox(
               height: 200,
               child: LineChart(
+                // An animation would still run at the next reading, so the
+                // page would draw every frame while measuring.
+                duration: Duration.zero,
                 LineChartData(
                   minY: 0,
                   maxY: history.isNotEmpty

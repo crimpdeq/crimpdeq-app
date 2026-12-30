@@ -256,9 +256,10 @@ class _WarmupTimer extends ConsumerWidget {
     final theme = Theme.of(context);
     final textTheme = theme.textTheme;
     final colorScheme = theme.colorScheme;
-    final warmup = ref.watch(warmupProvider);
-    final currentKg = ref.watch(
-      progressorProvider.select((state) => state.measurement.currentKg),
+    // Without the force, which each reading changes: only the graph rebuilds
+    // with it.
+    final warmup = ref.watch(
+      warmupProvider.select((warmup) => warmup.copyWith(forceTrace: const [])),
     );
     final thresholdKg = watchHoldThreshold(ref);
     final isConnected = watchConnected(ref);
@@ -307,17 +308,21 @@ class _WarmupTimer extends ConsumerWidget {
     final bigButton = FilledButton.styleFrom(
       minimumSize: const Size.fromHeight(56),
     );
-    final graph = LiveForceGraph(
-      trace: warmup.forceTrace,
-      currentKg: currentKg,
-      target: forceKg == null
-          ? null
-          : (
-              kg: forceKg,
-              thresholdKg: thresholdKg,
-              section: CurveSection.of(forceKg, step.benchmarkKg),
-            ),
-      fill: true,
+    final graph = Consumer(
+      builder: (context, ref, _) => LiveForceGraph(
+        trace: ref.watch(warmupProvider.select((warmup) => warmup.forceTrace)),
+        currentKg: ref.watch(
+          progressorProvider.select((state) => state.measurement.currentKg),
+        ),
+        target: forceKg == null
+            ? null
+            : (
+                kg: forceKg,
+                thresholdKg: thresholdKg,
+                section: CurveSection.of(forceKg, step.benchmarkKg),
+              ),
+        fill: true,
+      ),
     );
     return Card(
       child: Padding(
