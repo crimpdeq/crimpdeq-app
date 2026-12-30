@@ -21,7 +21,8 @@ A Flutter app for calibrating, testing and communicating with [Crimpdeq](https:/
   maximum marked, a button to reset the maximum, and the screen kept on until you finish. Each
   pull above the hold threshold is an attempt, ending when the force drops to it for 0.2 s, as
   in Frez, with its peak and time. The finished recording shows its whole graph, with every 0.1 s as its lowest and
-  highest force so the peaks stay, and its attempts with the best and average, and exports every
+  highest force so the peaks stay, and its attempts with the best and average. An attempt can be
+  saved as the max of a hand on a grip, or ignored, which keeps its samples. It exports every
   sample as CSV (`time_s,force_kg`) through the share sheet, or as a download in a browser that
   cannot share files. Finished recordings are kept on the device, to open, export or delete
   later; the web keeps only the latest, until the page closes, and asks before a new one

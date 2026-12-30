@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:collection';
 
 import 'package:fl_chart/fl_chart.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../analysis/calibration_curve.dart';
@@ -190,14 +191,45 @@ class LiveRecorder extends Notifier<LiveState> {
       final id = await ref
           .read(savedRecordingsProvider.notifier)
           .save(finished);
+      final current = state.current;
       // Unless another recording replaced it meanwhile.
-      if (identical(state.current, finished) && id != null) {
-        state = state.copyWith(current: finished.copyWith(id: id));
-      }
+      if (current?.startedAt != finished.startedAt || id == null) return;
+      state = state.copyWith(current: current!.copyWith(id: id));
+      // An attempt can be ignored while it saves.
+      if (current.ignored.isNotEmpty) await _storeIgnored(state.current!);
     } catch (e) {
-      if (identical(state.current, finished)) {
+      if (state.current?.startedAt == finished.startedAt) {
         state = state.copyWith(saveError: '$e');
       }
+    }
+  }
+
+  /// Leaves the attempt at [index] of the finished recording out of its best
+  /// and average, or counts it again. Its samples stay.
+  Future<void> ignoreAttempt(int index, {required bool ignored}) async {
+    final current = state.current;
+    if (state.recording || current == null) return;
+    final changed = current.copyWith(
+      ignored: {
+        for (final other in current.ignored)
+          if (other != index) other,
+        if (ignored) index,
+      },
+    );
+    state = state.copyWith(current: changed);
+    await _storeIgnored(changed);
+  }
+
+  Future<void> _storeIgnored(LiveRecording recording) async {
+    final id = recording.id;
+    if (id == null) return;
+    try {
+      await ref
+          .read(savedRecordingsProvider.notifier)
+          .setIgnored(id, recording.ignored);
+    } catch (error) {
+      // The recording and its samples stay as they were.
+      debugPrint('Could not keep the ignored attempts: $error');
     }
   }
 
@@ -231,6 +263,7 @@ class LiveRecorder extends Notifier<LiveState> {
         // As it was at the finish, after any reset.
         peak: saved.peak,
         attempts: recording.attempts.attempts,
+        ignored: saved.ignored,
         samples: UnmodifiableListView(recording.samples),
       ),
     );

@@ -1185,7 +1185,11 @@ void main() {
     final reloaded = _measuring(recordings: directory);
     addTearDown(reloaded.dispose);
     final listed = (await reloaded.read(savedRecordingsProvider.future)).single;
-    expect(listed, saved);
+    expect(
+      (listed.id, listed.startedAt, listed.thresholdKg, listed.seconds),
+      (saved.id, saved.startedAt, saved.thresholdKg, saved.seconds),
+    );
+    expect(listed.peak, saved.peak);
     final reopened = reloaded.read(liveRecorderProvider.notifier);
     await reopened.open(listed);
     final opened = reloaded.read(liveRecorderProvider).current!;
@@ -1193,6 +1197,20 @@ void main() {
     expect(opened.samples, hasLength(40));
     expect(opened.peak, saved.peak);
     expect(opened.attempts.map((attempt) => attempt.peakKg), [12, 2.0004]);
+
+    // An ignored attempt stays so, with its samples.
+    await reopened.ignoreAttempt(0, ignored: true);
+    await reopened.ignoreAttempt(1, ignored: true);
+    await reopened.ignoreAttempt(1, ignored: false);
+    final again = _measuring(recordings: directory);
+    addTearDown(again.dispose);
+    await again
+        .read(liveRecorderProvider.notifier)
+        .open((await again.read(savedRecordingsProvider.future)).single);
+    final kept = again.read(liveRecorderProvider).current!;
+    expect(kept.ignored, {0});
+    expect(kept.attempts, hasLength(2));
+    expect(kept.samples, hasLength(40));
 
     // An opening that ends after a start leaves the recording.
     final opening = reopened.open(listed);

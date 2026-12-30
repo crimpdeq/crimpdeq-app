@@ -614,6 +614,99 @@ class MaxButtons extends ConsumerWidget {
   }
 }
 
+/// The grips to pull with.
+List<Grip> usableGrips(CustomTraining training) => [
+  for (final grip in training.grips)
+    if (!grip.archived) grip,
+];
+
+/// The grip and hand of a pull, null until known: those chosen, else the grip
+/// of the latest max, or the only one, and its other hand.
+({Grip? grip, Hand? hand}) gripAndHandOf(
+  CustomTraining training,
+  String? gripId,
+  Hand? hand,
+) {
+  final grips = {for (final grip in usableGrips(training)) grip.id: grip};
+  final latest = training.maxes
+      .where(
+        (max) => gripId == null
+            ? grips.containsKey(max.gripId)
+            : max.gripId == gripId,
+      )
+      .lastOrNull;
+  return (
+    grip:
+        grips[gripId ?? latest?.gripId] ??
+        (grips.length == 1 ? grips.values.single : null),
+    hand:
+        hand ??
+        (latest == null
+            ? null
+            : Hand.values.firstWhere((hand) => hand != latest.hand)),
+  );
+}
+
+/// The grip, one of [grips], and the hand of a pull.
+class GripAndHand extends StatelessWidget {
+  const GripAndHand({
+    super.key,
+    required this.grips,
+    required this.grip,
+    required this.hand,
+    required this.onGripChanged,
+    required this.onHandChanged,
+  });
+
+  final List<Grip> grips;
+  final Grip? grip;
+  final Hand? hand;
+  final ValueChanged<String?> onGripChanged;
+  final ValueChanged<Hand> onHandChanged;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      DropdownButtonFormField<String>(
+        // Follows the default after a save.
+        key: ValueKey(grip?.id),
+        isExpanded: true,
+        initialValue: grip?.id,
+        decoration: const InputDecoration(labelText: 'Grip'),
+        items: [
+          for (final grip in grips)
+            DropdownMenuItem(
+              value: grip.id,
+              child: Text(grip.name, overflow: TextOverflow.ellipsis),
+            ),
+        ],
+        onChanged: onGripChanged,
+      ),
+      const SizedBox(height: 12),
+      ChoiceSegments<Hand>(
+        options: Hand.values,
+        label: (hand) => hand.label,
+        selected: hand,
+        onSelected: onHandChanged,
+      ),
+    ],
+  );
+}
+
+/// Says that [max] is stored.
+void showSavedMax(ScaffoldMessengerState messenger, Grip grip, GripMax max) =>
+    messenger
+      ..removeCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            'Saved: ${grip.name}, ${max.hand.label.toLowerCase()} hand '
+            '${formatKg(max.kg)}.',
+          ),
+        ),
+      );
+
 GripMax _newMax(Grip grip, Hand hand, double kg, MaxSource source) => GripMax(
   id: newId(),
   gripId: grip.id,
@@ -763,9 +856,10 @@ class _PeakForcePageState extends ConsumerState<_PeakForcePage> {
     if (_saving) return;
     final messenger = ScaffoldMessenger.of(context);
     final training = ref.read(customTrainingProvider.notifier);
+    final max = _newMax(grip, hand, kg, MaxSource.measured);
     Future<bool> store() => tryStore(
       messenger,
-      () => training.addMax(_newMax(grip, hand, kg, MaxSource.measured)),
+      () => training.addMax(max),
       action: 'save the max of ${formatKg(kg)}',
     );
     if (widget.load != null) {
@@ -784,44 +878,15 @@ class _PeakForcePageState extends ConsumerState<_PeakForcePage> {
     });
     if (!stored) return;
     ref.read(gripMaxRecorderProvider.notifier).clear();
-    messenger
-      ..removeCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(
-            'Saved: ${grip.name}, ${hand.label.toLowerCase()} hand '
-            '${formatKg(kg)}.',
-          ),
-        ),
-      );
+    showSavedMax(messenger, grip, max);
   }
 
-  /// The grip and hand to save the pull as, null until known: those chosen,
-  /// else the grip of the latest max, or the only one, and its other hand.
-  ({Grip? grip, Hand? hand}) _loadOf(CustomTraining training) {
-    if (widget.load case final load?) return (grip: load.grip, hand: load.hand);
-    final grips = {
-      for (final grip in training.grips)
-        if (!grip.archived) grip.id: grip,
-    };
-    final latest = training.maxes
-        .where(
-          (max) => _gripId == null
-              ? grips.containsKey(max.gripId)
-              : max.gripId == _gripId,
-        )
-        .lastOrNull;
-    return (
-      grip:
-          grips[_gripId ?? latest?.gripId] ??
-          (grips.length == 1 ? grips.values.single : null),
-      hand:
-          _hand ??
-          (latest == null
-              ? null
-              : Hand.values.firstWhere((hand) => hand != latest.hand)),
-    );
-  }
+  /// The grip and hand to save the pull as, null until known.
+  ({Grip? grip, Hand? hand}) _loadOf(CustomTraining training) =>
+      switch (widget.load) {
+        final load? => (grip: load.grip, hand: load.hand),
+        null => gripAndHandOf(training, _gripId, _hand),
+      };
 
   @override
   Widget build(BuildContext context) {
@@ -839,10 +904,7 @@ class _PeakForcePageState extends ConsumerState<_PeakForcePage> {
     final isConnected = watchConnected(ref);
     final thresholdKg = watchHoldThreshold(ref);
     final training = watchCustomTraining(ref);
-    final grips = [
-      for (final grip in training.grips)
-        if (!grip.archived) grip,
-    ];
+    final grips = usableGrips(training);
     final fixed = widget.load != null;
     final (:grip, :hand) = _loadOf(training);
     final current = grip == null || hand == null
@@ -884,30 +946,12 @@ class _PeakForcePageState extends ConsumerState<_PeakForcePage> {
                 ),
                 const SizedBox(height: 16),
                 if (!fixed && grips.isNotEmpty) ...[
-                  DropdownButtonFormField<String>(
-                    // Follows the default after a save.
-                    key: ValueKey(grip?.id),
-                    isExpanded: true,
-                    initialValue: grip?.id,
-                    decoration: const InputDecoration(labelText: 'Grip'),
-                    items: [
-                      for (final grip in grips)
-                        DropdownMenuItem(
-                          value: grip.id,
-                          child: Text(
-                            grip.name,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                    ],
-                    onChanged: (id) => setState(() => _gripId = id),
-                  ),
-                  const SizedBox(height: 12),
-                  ChoiceSegments<Hand>(
-                    options: Hand.values,
-                    label: (hand) => hand.label,
-                    selected: hand,
-                    onSelected: (hand) => setState(() => _hand = hand),
+                  GripAndHand(
+                    grips: grips,
+                    grip: grip,
+                    hand: hand,
+                    onGripChanged: (id) => setState(() => _gripId = id),
+                    onHandChanged: (hand) => setState(() => _hand = hand),
                   ),
                   const SizedBox(height: 16),
                 ],

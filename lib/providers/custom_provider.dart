@@ -115,8 +115,14 @@ class CustomTrainingNotifier extends AsyncNotifier<CustomTraining> {
     ),
   );
 
-  Future<void> addMax(GripMax max) =>
-      _update((training) => _with(training, maxes: [...training.maxes, max]));
+  /// Adds [max] by its date: one of an older pull does not take over from a
+  /// later one.
+  Future<void> addMax(GripMax max) => _update(
+    (training) => _with(
+      training,
+      maxes: inDateOrder([...training.maxes, max], (max) => max.date),
+    ),
+  );
 
   Future<void> deleteMax(GripMax max) => _update(
     (training) => _with(
