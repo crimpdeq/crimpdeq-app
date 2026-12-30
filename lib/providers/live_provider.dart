@@ -156,8 +156,16 @@ class LiveRecorder extends Notifier<LiveState> {
     _subscription = null;
     final recording = _recording!..end();
     _recording = null;
+    final peak = recording.peak;
     // Not recording first, so stopping the measurement does not restart it.
     state = LiveState(
+      missedRange: peak == null
+          ? null
+          : ref
+                .read(progressorProvider)
+                .calibration
+                .details
+                ?.rangeMissedBy(peak.y),
       current: state.current!.copyWith(
         trace: recording.trace.points,
         peak: recording.peak,

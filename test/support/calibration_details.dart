@@ -1,6 +1,19 @@
 import 'dart:typed_data';
 
+import 'package:crimpdeq/analysis/calibration_curve.dart';
 import 'package:crimpdeq/protocol/progressor_protocol.dart';
+
+/// The details of a calibration from 0 to 82 kg, tared unloaded.
+CalibrationDetails heavyCalibration() {
+  final reader = CalibrationDetailsReader();
+  CalibrationDetails? details;
+  for (final frame in calibrationDetailFrames(loadMaxKg: 82)) {
+    details = reader.add(
+      decodeMessage(parseFrame(frame)!) as CalibrationDetail,
+    );
+  }
+  return details!;
+}
 
 /// Notifications of the calibration details, laid out like the firmware's
 /// `crimpdeq_calibration::wire` payloads.

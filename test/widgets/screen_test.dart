@@ -108,6 +108,14 @@ class _Recorded extends BenchmarkRecorder {
   );
 }
 
+/// A peak already pulled, which opening its page does not clear.
+class _KeptPeak extends _Recorded {
+  _KeptPeak(super.bestKg);
+
+  @override
+  void clear() {}
+}
+
 /// A live recording in a fixed state that records its resets, finishes,
 /// openings and deletions.
 class _FixedLive extends LiveRecorder {
@@ -1240,6 +1248,46 @@ void main() {
         find.text('Pull more than 3.0 kg for at least 5 s.'),
         saves ? findsNothing : findsOne,
       );
+    });
+  }
+
+  for (final (kg, warns) in [(80.0, false), (90.0, true)]) {
+    testWidgets('${warns ? 'warns' : 'does not warn'} about a $kg kg pull '
+        'with a calibration up to 82.0 kg', (tester) async {
+      final warning = find.textContaining(
+        'Outside the calibrated range (0.0 to 82.0 kg)',
+      );
+      await _pumpScreen(
+        tester,
+        ProgressorState(
+          connection: _connected,
+          calibration: CalibrationState(details: heavyCalibration()),
+        ),
+        deviceTools: false,
+        overrides: [
+          benchmarkRecorderProvider.overrideWith(() => _Recorded(kg)),
+          gripMaxRecorderProvider.overrideWith(() => _KeptPeak(kg)),
+          liveRecorderProvider.overrideWith(
+            () => _FixedLive(
+              LiveState(
+                current: _finishedRecording,
+                missedRange: warns ? (min: 0, max: 82.0) : null,
+              ),
+            ),
+          ),
+        ],
+      );
+      await _openBenchmarks(tester);
+      expect(warning, warns ? findsOne : findsNothing);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Peak force'));
+      await tester.pumpAndSettle();
+      expect(warning, warns ? findsOne : findsNothing);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await _openLive(tester);
+      expect(warning, warns ? findsOne : findsNothing);
     });
   }
 

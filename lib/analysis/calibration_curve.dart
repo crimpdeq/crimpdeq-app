@@ -126,6 +126,11 @@ class CalibrationDetails {
     return min == null || max == null ? null : (min: min, max: max);
   }
 
+  /// The calibrated range when a tared reading lies outside it, see
+  /// [isOutsideRange]. Null when inside or unknown.
+  ({double min, double max})? rangeMissedBy(double readingKg) =>
+      isOutsideRange(readingKg) ?? false ? loadRangeKg : null;
+
   /// Average sensitivity over the calibrated range, in g per raw count, to
   /// compare readings in counts.
   double? get gramsPerCount {

@@ -929,6 +929,40 @@ Future<bool> shareFile(
   return result.status != ShareResultStatus.dismissed;
 }
 
+/// Warns that the device extrapolated a result: it is outside the calibrated
+/// [range] in kg.
+class OutsideRangeWarning extends StatelessWidget {
+  const OutsideRangeWarning({super.key, required this.range});
+
+  final ({double min, double max}) range;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Text(
+      'Outside the calibrated range (${range.min.toStringAsFixed(1)} to '
+      '${range.max.toStringAsFixed(1)} kg), so it may be wrong. Add a '
+      'calibration point near this force in Device tools.',
+      style: theme.textTheme.bodyMedium?.copyWith(
+        color: theme.colorScheme.error,
+      ),
+    );
+  }
+}
+
+/// The calibrated range when [readingKg], measured since the last tare, is
+/// outside it.
+({double min, double max})? watchMissedRange(
+  WidgetRef ref,
+  double? readingKg,
+) => readingKg == null
+    ? null
+    : ref.watch(
+        progressorProvider.select(
+          (state) => state.calibration.details?.rangeMissedBy(readingKg),
+        ),
+      );
+
 /// Whether a device is connected, which measuring needs.
 bool watchConnected(WidgetRef ref) => ref.watch(
   progressorProvider.select((state) => state.connection.isConnected),

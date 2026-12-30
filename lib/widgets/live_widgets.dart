@@ -161,6 +161,7 @@ class _LiveTabState extends ConsumerState<LiveTab> {
           if (current != null && current.samples.isNotEmpty)
             _RecordingResult(
               recording: current,
+              missedRange: live.missedRange,
               exportKey: _exportKey,
               onExport: _exporting ? null : _export,
               // The device can disconnect while it asks.
@@ -327,6 +328,7 @@ class _LiveRecordingCard extends ConsumerWidget {
 class _RecordingResult extends StatelessWidget {
   const _RecordingResult({
     required this.recording,
+    required this.missedRange,
     required this.exportKey,
     required this.onExport,
     required this.onNewRecording,
@@ -334,6 +336,9 @@ class _RecordingResult extends StatelessWidget {
 
   /// Finished, with samples.
   final LiveRecording recording;
+
+  /// The calibrated range, when the maximum is outside it.
+  final ({double min, double max})? missedRange;
 
   /// Of the export button, where the share sheet points on a tablet.
   final Key exportKey;
@@ -368,6 +373,10 @@ class _RecordingResult extends StatelessWidget {
             ),
             StatTile(label: 'Samples', value: '${samples.length}'),
           ]),
+          if (missedRange case final range?) ...[
+            const SizedBox(height: 8),
+            OutsideRangeWarning(range: range),
+          ],
           const SizedBox(height: 16),
           RecordedForceGraph(trace: recording.trace, peak: peak),
           if (recording.attempts.isNotEmpty) ...[

@@ -49,6 +49,10 @@ sealed class LiveState with _$LiveState {
     /// Why the latest recording could not be saved.
     String? saveError,
 
+    /// The calibrated range in kg, when the peak of the recording just
+    /// finished is outside it.
+    ({double min, double max})? missedRange,
+
     /// Whether [current] was exported since it finished.
     @Default(false) bool exported,
   }) = _LiveState;
