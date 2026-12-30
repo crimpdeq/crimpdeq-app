@@ -511,6 +511,41 @@ class LostConnection extends StatelessWidget {
   }
 }
 
+/// Whether the device measures but sends no samples.
+bool watchStalled(WidgetRef ref) =>
+    ref.watch(progressorProvider.select((state) => state.measurement.stalled));
+
+/// Says that the device sends no samples though connected, with a button that
+/// starts it again. The session goes on with the next samples.
+class StalledForce extends ConsumerWidget {
+  const StalledForce({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          'No force readings from the Crimpdeq. Pulls count again once they '
+          'are back.',
+          style: theme.textTheme.bodyMedium?.copyWith(
+            color: theme.colorScheme.error,
+          ),
+          textAlign: TextAlign.center,
+        ),
+        const SizedBox(height: 8),
+        FilledButton.icon(
+          onPressed: ref.read(progressorProvider.notifier).startMeasurement,
+          icon: const Icon(Icons.refresh),
+          label: const Text('Restart Readings'),
+        ),
+      ],
+    );
+  }
+}
+
 /// [date] for a file name: "2026-12-15".
 String formatFileDate(DateTime date) =>
     '${date.year}-${date.month.toString().padLeft(2, '0')}-'

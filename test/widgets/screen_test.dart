@@ -52,6 +52,9 @@ class _FakeProgressor extends ProgressorNotifier {
   void resetMeasurement() => calls.add('reset');
 
   @override
+  Future<void> startMeasurement() async => calls.add('start');
+
+  @override
   Future<void> tareScale() async => calls.add('tare');
 
   @override
@@ -2015,6 +2018,59 @@ void main() {
     expect(find.textContaining('You can still save the reps done.'), findsOne);
     expect(find.text('Rate the effort to save.'), findsOne);
     expect(save().onPressed, isNull);
+  });
+
+  testWidgets('says when the device sends no readings, to restart them', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1080, 1920);
+    tester.view.devicePixelRatio = 3.0;
+    addTearDown(tester.view.reset);
+    final fake = await _pumpScreen(
+      tester,
+      ProgressorState(
+        connection: _connected,
+        measurement: const MeasurementState(isMeasuring: true, stalled: true),
+      ),
+      deviceTools: false,
+      overrides: [
+        workoutProvider.overrideWith(
+          () => _FixedWorkout(
+            WorkoutState(
+              plans: [strength],
+              phase: WorkoutPhase.hold,
+              holding: true,
+              heldSeconds: 5,
+            ),
+          ),
+        ),
+      ],
+    );
+    expect(
+      find.textContaining('No force readings from the Crimpdeq.'),
+      findsOne,
+    );
+    // The last force is not the one now.
+    expect(find.byType(LineChart), findsNothing);
+    final restart = find.text('Restart Readings');
+    await tester.ensureVisible(restart);
+    await tester.tap(restart);
+    expect(fake.calls, ['start']);
+  });
+
+  testWidgets('says in the device tools that there are no readings', (
+    tester,
+  ) async {
+    await _pumpScreen(
+      tester,
+      ProgressorState(
+        connection: _connected,
+        measurement: const MeasurementState(isMeasuring: true, stalled: true),
+      ),
+    );
+    await tester.tap(find.widgetWithText(Tab, 'Measurements'));
+    await tester.pumpAndSettle();
+    expect(find.text('Restart Readings'), findsOne);
   });
 
   testWidgets('keeps a reading below zero in the force graph', (tester) async {

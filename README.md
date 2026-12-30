@@ -13,6 +13,7 @@ A Flutter app for calibrating, testing and communicating with [Crimpdeq](https:/
   it flagged
 - Real-time weight measurement with min, peak force and peak rate of force development (RFD)
 - Measurement reset, tare and selectable sample rate
+- A notice when the connected device stops sending readings, with a button to restart them
 - Battery voltage and estimated state of charge, with a low battery warning
 - Data visualization with charts
 - Live force, from the app bar menu: a graph of the last 15 s with the current force and the

@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../analysis/force_trace.dart';
 import '../analysis/opengrips_curve.dart';
@@ -260,8 +261,9 @@ const _minFillChartHeight = 120.0;
 /// the start, the newest at the right, under the current force, centered,
 /// and a tare button. With a [target], also its force, in green when on
 /// target, its band and the threshold the hold counts above. With a [peak],
-/// also the highest force.
-class LiveForceGraph extends StatelessWidget {
+/// also the highest force. While the device sends no samples, it says so
+/// instead: the force now is unknown.
+class LiveForceGraph extends ConsumerWidget {
   const LiveForceGraph({
     super.key,
     required this.trace,
@@ -285,7 +287,12 @@ class LiveForceGraph extends StatelessWidget {
   final bool fill;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (watchStalled(ref)) {
+      return fill
+          ? const SingleChildScrollView(child: StalledForce())
+          : const StalledForce();
+    }
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final target = this.target;

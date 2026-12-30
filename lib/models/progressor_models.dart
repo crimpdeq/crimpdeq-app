@@ -58,6 +58,12 @@ sealed class PerformanceMetrics with _$PerformanceMetrics {
 sealed class MeasurementState with _$MeasurementState {
   const factory MeasurementState({
     @Default(false) bool isMeasuring,
+
+    /// The device sends no samples, though connected and measuring.
+    @Default(false) bool stalled,
+
+    /// Null without a current reading, such as before the first sample or
+    /// once stalled.
     double? currentKg,
     double? minKg,
     double? peakKg,

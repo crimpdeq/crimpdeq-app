@@ -73,6 +73,10 @@ class ProgressorNotifier extends _$ProgressorNotifier {
   // arrives while it still tares, up to 1.6 s. Restart until samples follow.
   static const _tareResumeTimeout = Duration(milliseconds: 700);
   static const _tareResumeAttempts = 3;
+
+  /// Longer than the pause of a tare, and than a few lost packets: the
+  /// device sends one at least every 50 ms.
+  static const _stallTimeout = Duration(seconds: 2);
   static const _steadyLoadTimeout = Duration(seconds: 15);
   // The device clock restarts at each start and passes half its u32 range,
   // where a jump back starts to look like a wrap, only after this long.
@@ -117,6 +121,8 @@ class ProgressorNotifier extends _$ProgressorNotifier {
   final _notifyIntervalsMs = <double>[];
   DateTime? _lastNotifyTime;
   DateTime? _lastPublishTime;
+  // Runs out when no samples arrive while measuring.
+  Timer? _stallTimer;
   int _packetCount = 0;
 
   SteadyLoadDetector? _steadyLoad;
@@ -579,6 +585,7 @@ class ProgressorNotifier extends _$ProgressorNotifier {
   void _onWeightSamples(List<RawWeightSample> rawSamples) {
     // Drop the samples still in flight after a stop.
     if (rawSamples.isEmpty || !state.measurement.isMeasuring) return;
+    _watchForStall();
 
     final now = DateTime.now();
     final lastNotifyTime = _lastNotifyTime;
@@ -651,6 +658,26 @@ class ProgressorNotifier extends _$ProgressorNotifier {
     );
   }
 
+  /// Marks the measurement stalled unless samples arrive meanwhile, so the
+  /// last force does not pass for the current one.
+  void _watchForStall() {
+    _stallTimer?.cancel();
+    _stallTimer = Timer(_stallTimeout, () {
+      if (!state.measurement.isMeasuring) return;
+      _log('No samples for ${_stallTimeout.inSeconds} s');
+      _publishSamples();
+      // The next samples show at once.
+      _lastPublishTime = null;
+      state = state.copyWith(
+        measurement: state.measurement.copyWith(stalled: true, currentKg: null),
+        performance: state.performance.copyWith(
+          currentHz: 0,
+          currentNotifyIntervalMs: 0,
+        ),
+      );
+    });
+  }
+
   /// Moves the throttled samples into the measurement state. The stats cover
   /// every sample, and the chart plots each batch mean so it does not alias.
   void _publishSamples() {
@@ -672,6 +699,7 @@ class ProgressorNotifier extends _$ProgressorNotifier {
     final excess = history.length - AppConstants.maxHistorySize;
     state = state.copyWith(
       measurement: measurement.copyWith(
+        stalled: false,
         currentKg: samples.last.weightKg,
         minKg: _stats.minKg,
         peakKg: _stats.peakKg,
@@ -697,6 +725,8 @@ class ProgressorNotifier extends _$ProgressorNotifier {
 
   void _resetMeasurementRuntime() {
     _resetTimeline();
+    _stallTimer?.cancel();
+    _stallTimer = null;
     _notifyIntervalsMs.clear();
     _lastNotifyTime = null;
     _lastPublishTime = null;
@@ -843,6 +873,7 @@ class ProgressorNotifier extends _$ProgressorNotifier {
     // arrive before the write completes belong to the previous measurement,
     // and so do any that arrive after it until the clock moves back.
     _resetMeasurementRuntime();
+    _watchForStall();
     _sinceStart
       ..reset()
       ..start();
@@ -854,10 +885,15 @@ class ProgressorNotifier extends _$ProgressorNotifier {
 
   Future<void> stopMeasurement() async {
     if (!await _send(ControlOpCode.stopMeasurement)) return;
+    _stallTimer?.cancel();
+    _stallTimer = null;
     _publishSamples();
     // The rates describe a stream, which no longer flows.
     state = state.copyWith(
-      measurement: state.measurement.copyWith(isMeasuring: false),
+      measurement: state.measurement.copyWith(
+        isMeasuring: false,
+        stalled: false,
+      ),
       performance: state.performance.copyWith(
         currentHz: 0,
         currentNotifyIntervalMs: 0,
@@ -895,7 +931,10 @@ class ProgressorNotifier extends _$ProgressorNotifier {
     _stats = ForceStats();
     _pendingSamples.clear();
     state = state.copyWith(
-      measurement: MeasurementState(isMeasuring: state.measurement.isMeasuring),
+      measurement: MeasurementState(
+        isMeasuring: state.measurement.isMeasuring,
+        stalled: state.measurement.stalled,
+      ),
     );
   }
 
