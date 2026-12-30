@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:collection';
 
 import 'package:fl_chart/fl_chart.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../analysis/calibration_curve.dart';
@@ -34,6 +35,11 @@ class LiveRecorder extends Notifier<LiveState> {
   String? _opening;
   // A failed restart sets the measurement off again, which would restart it.
   bool _restarting = false;
+  // The attempts ignored in the recordings still being saved, by their start,
+  // which have no id to store them with yet and can be replaced meanwhile.
+  final _savingIgnored = <DateTime, Set<int>>{};
+  // How many changes to the ignored attempts are being stored.
+  int _storingIgnored = 0;
 
   @override
   LiveState build() {
@@ -177,6 +183,9 @@ class LiveRecorder extends Notifier<LiveState> {
     );
     // Before the stop, during which another recording may replace it.
     final finished = state.current!;
+    if (finished.samples.isNotEmpty) {
+      _savingIgnored[finished.startedAt] = finished.ignored;
+    }
     if (_startedMeasurement) {
       _startedMeasurement = false;
       await ref.read(progressorProvider.notifier).stopMeasurement();
@@ -190,13 +199,64 @@ class LiveRecorder extends Notifier<LiveState> {
       final id = await ref
           .read(savedRecordingsProvider.notifier)
           .save(finished);
+      if (id == null) return;
       // Unless another recording replaced it meanwhile.
-      if (identical(state.current, finished) && id != null) {
-        state = state.copyWith(current: finished.copyWith(id: id));
+      final current = state.current;
+      if (current?.startedAt == finished.startedAt) {
+        state = state.copyWith(current: current!.copyWith(id: id));
+      }
+      // An attempt can be ignored while it saves.
+      final ignored = _savingIgnored[finished.startedAt]!;
+      if (!setEquals(ignored, finished.ignored)) {
+        await _storeIgnored(id, ignored);
       }
     } catch (e) {
-      if (identical(state.current, finished)) {
+      if (state.current?.startedAt == finished.startedAt) {
         state = state.copyWith(saveError: '$e');
+      }
+    } finally {
+      _savingIgnored.remove(finished.startedAt);
+    }
+  }
+
+  /// Leaves the attempt at [index] of the finished recording out of its best
+  /// and average, or counts it again. Its samples stay. Throws when it is not
+  /// stored, and the attempt stays as it was.
+  Future<void> ignoreAttempt(int index, {required bool ignored}) async {
+    final current = state.current;
+    if (state.recording || current == null) return;
+    final changed = current.copyWith(
+      ignored: {
+        for (final other in current.ignored)
+          if (other != index) other,
+        if (ignored) index,
+      },
+    );
+    state = state.copyWith(current: changed);
+    if (changed.id case final id?) {
+      await _storeIgnored(id, changed.ignored);
+    } else if (_savingIgnored.containsKey(changed.startedAt)) {
+      _savingIgnored[changed.startedAt] = changed.ignored;
+    }
+  }
+
+  Future<void> _storeIgnored(String id, Set<int> ignored) async {
+    _storingIgnored++;
+    try {
+      await ref.read(savedRecordingsProvider.notifier).setIgnored(id, ignored);
+    } finally {
+      _storingIgnored--;
+      final stored = ref
+          .read(savedRecordingsProvider)
+          .value
+          ?.where((saved) => saved.id == id)
+          .firstOrNull;
+      final current = state.current;
+      // After the last change: an earlier one can fail before a later one.
+      if (_storingIgnored == 0 && stored != null && current?.id == id) {
+        state = state.copyWith(
+          current: current!.copyWith(ignored: stored.ignored),
+        );
       }
     }
   }
@@ -231,6 +291,7 @@ class LiveRecorder extends Notifier<LiveState> {
         // As it was at the finish, after any reset.
         peak: saved.peak,
         attempts: recording.attempts.attempts,
+        ignored: saved.ignored,
         samples: UnmodifiableListView(recording.samples),
       ),
     );

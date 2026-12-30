@@ -122,6 +122,18 @@ void main() {
     expect(container.read(customTrainingProvider).value!.maxes, hasLength(1));
   });
 
+  test('keeps the maxes in date order', () async {
+    final container = _container();
+    addTearDown(container.dispose);
+    final notifier = container.read(customTrainingProvider.notifier);
+    await notifier.addMax(gripMax('edge', Hand.left, 40, day: 9));
+    // An older pull, such as an attempt of a saved recording.
+    await notifier.addMax(gripMax('edge', Hand.left, 45, day: 3));
+    final maxes = container.read(customTrainingProvider).value!.maxes;
+    expect(maxes.map((max) => max.kg), [45, 40]);
+    expect(currentMax(maxes, 'edge', Hand.left)!.kg, 40);
+  });
+
   test('stores only the lists that changed', () async {
     final store = DecliningStore.install();
     final container = _container();

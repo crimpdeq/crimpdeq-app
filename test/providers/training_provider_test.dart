@@ -1163,7 +1163,9 @@ void main() {
     ]);
     await Future<void>.delayed(Duration.zero);
     final finishing = recorder.finish();
-    // Started while the device stops: the finished recording is saved.
+    // Started while the device stops: the finished recording is saved, with
+    // the attempt ignored meanwhile.
+    unawaited(recorder.ignoreAttempt(1, ignored: true));
     final next = recorder.start();
     await finishing;
     await next;
@@ -1171,6 +1173,7 @@ void main() {
     final saved = (await container.read(savedRecordingsProvider.future)).single;
     expect(saved.seconds, closeTo(3.9, 1e-9));
     expect(saved.peak, const FlSpot(0.5, 12));
+    expect(saved.ignored, {1});
     expect(
       File('${directory.path}/${saved.id}.csv').readAsLinesSync()[36],
       '3.500000,2.0004',
@@ -1185,7 +1188,11 @@ void main() {
     final reloaded = _measuring(recordings: directory);
     addTearDown(reloaded.dispose);
     final listed = (await reloaded.read(savedRecordingsProvider.future)).single;
-    expect(listed, saved);
+    expect(
+      (listed.id, listed.startedAt, listed.thresholdKg, listed.seconds),
+      (saved.id, saved.startedAt, saved.thresholdKg, saved.seconds),
+    );
+    expect(listed.peak, saved.peak);
     final reopened = reloaded.read(liveRecorderProvider.notifier);
     await reopened.open(listed);
     final opened = reloaded.read(liveRecorderProvider).current!;
@@ -1193,6 +1200,45 @@ void main() {
     expect(opened.samples, hasLength(40));
     expect(opened.peak, saved.peak);
     expect(opened.attempts.map((attempt) => attempt.peakKg), [12, 2.0004]);
+
+    // An ignored attempt stays so, with its samples.
+    await reopened.ignoreAttempt(0, ignored: true);
+    await reopened.ignoreAttempt(1, ignored: true);
+    await reopened.ignoreAttempt(1, ignored: false);
+    final again = _measuring(recordings: directory);
+    addTearDown(again.dispose);
+    await again
+        .read(liveRecorderProvider.notifier)
+        .open((await again.read(savedRecordingsProvider.future)).single);
+    final kept = again.read(liveRecorderProvider).current!;
+    expect(kept.ignored, {0});
+    expect(kept.attempts, hasLength(2));
+    expect(kept.samples, hasLength(40));
+
+    // Nor does the storage mix two changes at once: the last one stays.
+    await Future.wait([
+      reopened.ignoreAttempt(1, ignored: true),
+      reopened.ignoreAttempt(0, ignored: false),
+    ]);
+    Future<Set<int>> stored() async {
+      final container = _measuring(recordings: directory);
+      addTearDown(container.dispose);
+      return (await container.read(savedRecordingsProvider.future))
+          .single
+          .ignored;
+    }
+
+    expect(await stored(), {1});
+
+    // One that is not stored goes back: a folder is where its file goes.
+    final blocked = Directory('${directory.path}/${listed.id}.json.tmp')
+      ..createSync();
+    await expectLater(
+      reopened.ignoreAttempt(0, ignored: true),
+      throwsA(isA<FileSystemException>()),
+    );
+    expect(reloaded.read(liveRecorderProvider).current!.ignored, {1});
+    blocked.deleteSync();
 
     // An opening that ends after a start leaves the recording.
     final opening = reopened.open(listed);

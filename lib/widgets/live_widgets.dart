@@ -11,6 +11,7 @@ import '../providers/recordings_provider.dart';
 import '../providers/training_provider.dart';
 import '../providers/warmup_provider.dart';
 import 'app_body.dart';
+import 'attempt_widgets.dart';
 import 'connection_widgets.dart';
 import 'training_charts.dart';
 import 'training_common.dart';
@@ -388,6 +389,7 @@ class _RecordingResult extends StatelessWidget {
             const SizedBox(height: 16),
             _AttemptsTable(
               attempts: recording.attempts,
+              ignored: recording.ignored,
               thresholdKg: recording.thresholdKg,
             ),
           ],
@@ -447,46 +449,71 @@ Future<_Replaced?> _askToReplace(BuildContext context) => showDialog<_Replaced>(
 );
 
 /// Each attempt's start, time above the threshold and highest force, with
-/// the best and average of them.
+/// the best and average of those not ignored. An attempt opens to save it as a
+/// max or ignore it.
 class _AttemptsTable extends StatelessWidget {
-  const _AttemptsTable({required this.attempts, required this.thresholdKg});
+  const _AttemptsTable({
+    required this.attempts,
+    required this.ignored,
+    required this.thresholdKg,
+  });
 
   /// At least one.
   final List<Attempt> attempts;
+
+  /// Indexes of the ones left out.
+  final Set<int> ignored;
   final double thresholdKg;
 
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
-    final bestKg = attempts.map((attempt) => attempt.peakKg).reduce(max);
-    final averageKg =
-        attempts.map((attempt) => attempt.peakKg).reduce((a, b) => a + b) /
-        attempts.length;
-    TableRow row(List<String> cells, {TextStyle? style}) => TableRow(
-      children: [
-        for (final (column, cell) in cells.indexed)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 4),
-            child: Text(
-              cell,
-              style: style,
-              textAlign: column == 0 ? TextAlign.start : TextAlign.end,
-            ),
-          ),
-      ],
-    );
+    final peaksKg = [
+      for (final (index, attempt) in attempts.indexed)
+        if (!ignored.contains(index)) attempt.peakKg,
+    ];
+    final bestKg = peaksKg.isEmpty ? null : peaksKg.reduce(max);
+    final averageKg = peaksKg.isEmpty
+        ? null
+        : peaksKg.reduce((a, b) => a + b) / peaksKg.length;
+    TableRow row(List<String> cells, {TextStyle? style, VoidCallback? onTap}) =>
+        TableRow(
+          children: [
+            for (final (column, cell) in cells.indexed)
+              TableRowInkWell(
+                onTap: onTap,
+                child: Padding(
+                  padding: EdgeInsets.symmetric(
+                    // High enough to tap.
+                    vertical: onTap == null ? 4 : 10,
+                  ),
+                  child: Text(
+                    cell,
+                    style: style,
+                    textAlign: column == 0 ? TextAlign.start : TextAlign.end,
+                  ),
+                ),
+              ),
+          ],
+        );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         StatRow([
-          StatTile(label: 'Attempts', value: '${attempts.length}'),
-          StatTile(label: 'Best', value: formatKg(bestKg)),
-          StatTile(label: 'Average', value: formatKg(averageKg)),
+          StatTile(label: 'Attempts', value: '${peaksKg.length}'),
+          StatTile(
+            label: 'Best',
+            value: bestKg == null ? '—' : formatKg(bestKg),
+          ),
+          StatTile(
+            label: 'Average',
+            value: averageKg == null ? '—' : formatKg(averageKg),
+          ),
         ]),
         const SizedBox(height: 4),
         Text(
           'Pulls above ${formatKg(thresholdKg)}: the time above it and the '
-          'highest force.',
+          'highest force. Tap one to use it as a max, or to ignore it.',
           style: textTheme.bodySmall,
         ),
         const SizedBox(height: 8),
@@ -501,7 +528,13 @@ class _AttemptsTable extends StatelessWidget {
                   formatHeld(attempt.seconds),
                   formatKg(attempt.peakKg),
                 ],
-                style: attempt.peakKg == bestKg
+                onTap: () => openAttempt(context, index),
+                style: ignored.contains(index)
+                    ? textTheme.bodyMedium?.copyWith(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        decoration: TextDecoration.lineThrough,
+                      )
+                    : attempt.peakKg == bestKg
                     ? textTheme.bodyMedium?.copyWith(
                         fontWeight: FontWeight.w800,
                         color: gainColor(context),

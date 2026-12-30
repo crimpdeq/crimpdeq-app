@@ -52,6 +52,16 @@ class SavedRecordingsNotifier extends AsyncNotifier<List<SavedRecording>> {
   /// They stay on the device.
   int get unreadable => _unreadable;
 
+  Future<void> _lastChange = Future.value();
+
+  /// Changes the list and its JSON files one at a time, each from the result
+  /// of the one before.
+  Future<T> _inTurn<T>(Future<T> Function() change) {
+    final done = _lastChange.then((_) => change());
+    _lastChange = done.then((_) {}, onError: (_) {});
+    return done;
+  }
+
   /// Keeps [recording], finished, and returns its id, or null on the web.
   Future<String?> save(LiveRecording recording) async {
     final directory = await ref.read(recordingsDirectoryProvider.future);
@@ -63,6 +73,7 @@ class SavedRecordingsNotifier extends AsyncNotifier<List<SavedRecording>> {
       thresholdKg: recording.thresholdKg,
       seconds: recording.samples.last.timestampSec,
       peak: recording.peak,
+      ignored: recording.ignored,
     );
     final csv = await File('${directory.path}/$id.csv')
         .open(mode: FileMode.write);
@@ -73,15 +84,48 @@ class SavedRecordingsNotifier extends AsyncNotifier<List<SavedRecording>> {
     } finally {
       await csv.close();
     }
-    // Last, so a recording is listed only once its samples are written, and
-    // renamed, so a save cut short leaves no partial JSON to list.
-    final json = await File('${directory.path}/$id.json.tmp')
-        .writeAsString(jsonEncode(_toJson(saved)), flush: true);
-    await json.rename('${directory.path}/$id.json');
-    final previous = await future;
-    state = AsyncData([saved, ...previous]);
+    // Last, so a recording is listed only once its samples are written.
+    await _inTurn(() async {
+      await _writeJson(directory, saved);
+      final previous = await future;
+      state = AsyncData([saved, ...previous]);
+    });
     return id;
   }
+
+  /// Renamed, so a write cut short leaves no partial JSON to list.
+  static Future<void> _writeJson(
+    Directory directory,
+    SavedRecording saved,
+  ) async {
+    final json = await File('${directory.path}/${saved.id}.json.tmp')
+        .writeAsString(jsonEncode(_toJson(saved)), flush: true);
+    await json.rename('${directory.path}/${saved.id}.json');
+  }
+
+  /// Leaves out the attempts [ignored] of the saved recording [id].
+  Future<void> setIgnored(String id, Set<int> ignored) => _inTurn(() async {
+    final directory = await ref.read(recordingsDirectoryProvider.future);
+    final recordings = [
+      for (final saved in await future)
+        if (saved.id == id)
+          (
+            id: saved.id,
+            startedAt: saved.startedAt,
+            thresholdKg: saved.thresholdKg,
+            seconds: saved.seconds,
+            peak: saved.peak,
+            ignored: ignored,
+          )
+        else
+          saved,
+    ];
+    final changed = recordings.where((saved) => saved.id == id).firstOrNull;
+    // Deleted meanwhile.
+    if (changed == null) return;
+    await _writeJson(directory!, changed);
+    state = AsyncData(recordings);
+  });
 
   /// The samples of the saved recording [id], in parts, as they are read: a
   /// long one at once would freeze the app.
@@ -112,7 +156,7 @@ class SavedRecordingsNotifier extends AsyncNotifier<List<SavedRecording>> {
         ),
   ];
 
-  Future<void> delete(String id) async {
+  Future<void> delete(String id) => _inTurn(() async {
     final directory = await ref.read(recordingsDirectoryProvider.future);
     // The JSON first, so a recording is never listed without its samples.
     await File('${directory!.path}/$id.json').delete();
@@ -121,7 +165,7 @@ class SavedRecordingsNotifier extends AsyncNotifier<List<SavedRecording>> {
       for (final saved in await future)
         if (saved.id != id) saved,
     ]);
-  }
+  });
 
   static Map<String, Object?> _toJson(SavedRecording saved) => {
     'id': saved.id,
@@ -132,6 +176,7 @@ class SavedRecordingsNotifier extends AsyncNotifier<List<SavedRecording>> {
       final peak? => [peak.x, peak.y],
       null => null,
     },
+    if (saved.ignored.isNotEmpty) 'ignored': [...saved.ignored],
   };
 
   static SavedRecording _fromJson(Map<Object?, Object?> json) => (
@@ -143,6 +188,7 @@ class SavedRecordingsNotifier extends AsyncNotifier<List<SavedRecording>> {
       [final num x, final num y] => FlSpot(x.toDouble(), y.toDouble()),
       _ => null,
     },
+    ignored: {...?(json['ignored'] as List?)?.cast<int>()},
   );
 }
 

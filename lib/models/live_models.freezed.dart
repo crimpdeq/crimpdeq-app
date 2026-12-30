@@ -21,7 +21,8 @@ mixin _$LiveRecording {
 /// recording, and since the start once finished.
  List<FlSpot> get trace;/// The highest force since the start or the last reset, and when.
  FlSpot? get peak;/// The ended attempts, in order.
- List<Attempt> get attempts;/// The attempt still pulling, while recording.
+ List<Attempt> get attempts;/// Indexes of the [attempts] the user left out, whose samples stay.
+ Set<int> get ignored;/// The attempt still pulling, while recording.
  Attempt? get attempt;/// Every sample, timed since the start, once finished.
  List<WeightMeasurement> get samples;
 /// Create a copy of LiveRecording
@@ -35,20 +36,20 @@ $LiveRecordingCopyWith<LiveRecording> get copyWith => _$LiveRecordingCopyWithImp
 @override
 bool operator ==(Object other) {
   final _this = this as LiveRecording;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is LiveRecording&&(identical(other.id, _this.id) || other.id == _this.id)&&(identical(other.startedAt, _this.startedAt) || other.startedAt == _this.startedAt)&&(identical(other.thresholdKg, _this.thresholdKg) || other.thresholdKg == _this.thresholdKg)&&const DeepCollectionEquality().equals(other.trace, _this.trace)&&(identical(other.peak, _this.peak) || other.peak == _this.peak)&&const DeepCollectionEquality().equals(other.attempts, _this.attempts)&&(identical(other.attempt, _this.attempt) || other.attempt == _this.attempt)&&const DeepCollectionEquality().equals(other.samples, _this.samples));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is LiveRecording&&(identical(other.id, _this.id) || other.id == _this.id)&&(identical(other.startedAt, _this.startedAt) || other.startedAt == _this.startedAt)&&(identical(other.thresholdKg, _this.thresholdKg) || other.thresholdKg == _this.thresholdKg)&&const DeepCollectionEquality().equals(other.trace, _this.trace)&&(identical(other.peak, _this.peak) || other.peak == _this.peak)&&const DeepCollectionEquality().equals(other.attempts, _this.attempts)&&const DeepCollectionEquality().equals(other.ignored, _this.ignored)&&(identical(other.attempt, _this.attempt) || other.attempt == _this.attempt)&&const DeepCollectionEquality().equals(other.samples, _this.samples));
 }
 
 
 @override
 int get hashCode {
   final _this = this as LiveRecording;
-  return Object.hash(runtimeType,_this.id,_this.startedAt,_this.thresholdKg,const DeepCollectionEquality().hash(_this.trace),_this.peak,const DeepCollectionEquality().hash(_this.attempts),_this.attempt,const DeepCollectionEquality().hash(_this.samples));
+  return Object.hash(runtimeType,_this.id,_this.startedAt,_this.thresholdKg,const DeepCollectionEquality().hash(_this.trace),_this.peak,const DeepCollectionEquality().hash(_this.attempts),const DeepCollectionEquality().hash(_this.ignored),_this.attempt,const DeepCollectionEquality().hash(_this.samples));
 }
 
 @override
 String toString() {
   final _this = this as LiveRecording;
-  return 'LiveRecording(id: ${_this.id}, startedAt: ${_this.startedAt}, thresholdKg: ${_this.thresholdKg}, trace: ${_this.trace}, peak: ${_this.peak}, attempts: ${_this.attempts}, attempt: ${_this.attempt}, samples: ${_this.samples})';
+  return 'LiveRecording(id: ${_this.id}, startedAt: ${_this.startedAt}, thresholdKg: ${_this.thresholdKg}, trace: ${_this.trace}, peak: ${_this.peak}, attempts: ${_this.attempts}, ignored: ${_this.ignored}, attempt: ${_this.attempt}, samples: ${_this.samples})';
 }
 
 
@@ -59,7 +60,7 @@ abstract mixin class $LiveRecordingCopyWith<$Res>  {
   factory $LiveRecordingCopyWith(LiveRecording value, $Res Function(LiveRecording) _then) = _$LiveRecordingCopyWithImpl;
 @useResult
 $Res call({
- String? id, DateTime startedAt, double thresholdKg, List<FlSpot> trace, FlSpot? peak, List<Attempt> attempts, Attempt? attempt, List<WeightMeasurement> samples
+ String? id, DateTime startedAt, double thresholdKg, List<FlSpot> trace, FlSpot? peak, List<Attempt> attempts, Set<int> ignored, Attempt? attempt, List<WeightMeasurement> samples
 });
 
 
@@ -76,7 +77,7 @@ class _$LiveRecordingCopyWithImpl<$Res>
 
 /// Create a copy of LiveRecording
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? id = freezed,Object? startedAt = null,Object? thresholdKg = null,Object? trace = null,Object? peak = freezed,Object? attempts = null,Object? attempt = freezed,Object? samples = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? id = freezed,Object? startedAt = null,Object? thresholdKg = null,Object? trace = null,Object? peak = freezed,Object? attempts = null,Object? ignored = null,Object? attempt = freezed,Object? samples = null,}) {
   return _then(LiveRecording(
 id: freezed == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
 as String?,startedAt: null == startedAt ? _self.startedAt : startedAt // ignore: cast_nullable_to_non_nullable
@@ -84,7 +85,8 @@ as DateTime,thresholdKg: null == thresholdKg ? _self.thresholdKg : thresholdKg /
 as double,trace: null == trace ? _self.trace : trace // ignore: cast_nullable_to_non_nullable
 as List<FlSpot>,peak: freezed == peak ? _self.peak : peak // ignore: cast_nullable_to_non_nullable
 as FlSpot?,attempts: null == attempts ? _self.attempts : attempts // ignore: cast_nullable_to_non_nullable
-as List<Attempt>,attempt: freezed == attempt ? _self.attempt : attempt // ignore: cast_nullable_to_non_nullable
+as List<Attempt>,ignored: null == ignored ? _self.ignored : ignored // ignore: cast_nullable_to_non_nullable
+as Set<int>,attempt: freezed == attempt ? _self.attempt : attempt // ignore: cast_nullable_to_non_nullable
 as Attempt?,samples: null == samples ? _self.samples : samples // ignore: cast_nullable_to_non_nullable
 as List<WeightMeasurement>,
   ));
@@ -168,10 +170,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String? id,  DateTime startedAt,  double thresholdKg,  List<FlSpot> trace,  FlSpot? peak,  List<Attempt> attempts,  Attempt? attempt,  List<WeightMeasurement> samples)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String? id,  DateTime startedAt,  double thresholdKg,  List<FlSpot> trace,  FlSpot? peak,  List<Attempt> attempts,  Set<int> ignored,  Attempt? attempt,  List<WeightMeasurement> samples)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _LiveRecording() when $default != null:
-return $default(_that.id,_that.startedAt,_that.thresholdKg,_that.trace,_that.peak,_that.attempts,_that.attempt,_that.samples);case _:
+return $default(_that.id,_that.startedAt,_that.thresholdKg,_that.trace,_that.peak,_that.attempts,_that.ignored,_that.attempt,_that.samples);case _:
   return orElse();
 
 }
@@ -189,10 +191,10 @@ return $default(_that.id,_that.startedAt,_that.thresholdKg,_that.trace,_that.pea
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String? id,  DateTime startedAt,  double thresholdKg,  List<FlSpot> trace,  FlSpot? peak,  List<Attempt> attempts,  Attempt? attempt,  List<WeightMeasurement> samples)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String? id,  DateTime startedAt,  double thresholdKg,  List<FlSpot> trace,  FlSpot? peak,  List<Attempt> attempts,  Set<int> ignored,  Attempt? attempt,  List<WeightMeasurement> samples)  $default,) {final _that = this;
 switch (_that) {
 case _LiveRecording():
-return $default(_that.id,_that.startedAt,_that.thresholdKg,_that.trace,_that.peak,_that.attempts,_that.attempt,_that.samples);}
+return $default(_that.id,_that.startedAt,_that.thresholdKg,_that.trace,_that.peak,_that.attempts,_that.ignored,_that.attempt,_that.samples);}
 }
 /// A variant of `when` that fallback to returning `null`
 ///
@@ -206,10 +208,10 @@ return $default(_that.id,_that.startedAt,_that.thresholdKg,_that.trace,_that.pea
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String? id,  DateTime startedAt,  double thresholdKg,  List<FlSpot> trace,  FlSpot? peak,  List<Attempt> attempts,  Attempt? attempt,  List<WeightMeasurement> samples)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String? id,  DateTime startedAt,  double thresholdKg,  List<FlSpot> trace,  FlSpot? peak,  List<Attempt> attempts,  Set<int> ignored,  Attempt? attempt,  List<WeightMeasurement> samples)?  $default,) {final _that = this;
 switch (_that) {
 case _LiveRecording() when $default != null:
-return $default(_that.id,_that.startedAt,_that.thresholdKg,_that.trace,_that.peak,_that.attempts,_that.attempt,_that.samples);case _:
+return $default(_that.id,_that.startedAt,_that.thresholdKg,_that.trace,_that.peak,_that.attempts,_that.ignored,_that.attempt,_that.samples);case _:
   return null;
 
 }
@@ -221,7 +223,7 @@ return $default(_that.id,_that.startedAt,_that.thresholdKg,_that.trace,_that.pea
 
 
 class _LiveRecording implements LiveRecording {
-  const _LiveRecording({this.id, required this.startedAt, required this.thresholdKg,  List<FlSpot> trace = const [], this.peak,  List<Attempt> attempts = const [], this.attempt,  List<WeightMeasurement> samples = const []}): _trace = trace,_attempts = attempts,_samples = samples;
+  const _LiveRecording({this.id, required this.startedAt, required this.thresholdKg,  List<FlSpot> trace = const [], this.peak,  List<Attempt> attempts = const [],  Set<int> ignored = const {}, this.attempt,  List<WeightMeasurement> samples = const []}): _trace = trace,_attempts = attempts,_ignored = ignored,_samples = samples;
   
 
 /// Null until saved, and on the web, which does not save.
@@ -251,6 +253,15 @@ class _LiveRecording implements LiveRecording {
   return EqualUnmodifiableListView(_attempts);
 }
 
+/// Indexes of the [attempts] the user left out, whose samples stay.
+ final  Set<int> _ignored;
+/// Indexes of the [attempts] the user left out, whose samples stay.
+@override@JsonKey() Set<int> get ignored {
+  if (_ignored is EqualUnmodifiableSetView) return _ignored;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableSetView(_ignored);
+}
+
 /// The attempt still pulling, while recording.
 @override final  Attempt? attempt;
 /// Every sample, timed since the start, once finished.
@@ -273,18 +284,18 @@ _$LiveRecordingCopyWith<_LiveRecording> get copyWith => __$LiveRecordingCopyWith
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _LiveRecording&&(identical(other.id, id) || other.id == id)&&(identical(other.startedAt, startedAt) || other.startedAt == startedAt)&&(identical(other.thresholdKg, thresholdKg) || other.thresholdKg == thresholdKg)&&const DeepCollectionEquality().equals(other.trace, _trace)&&(identical(other.peak, peak) || other.peak == peak)&&const DeepCollectionEquality().equals(other.attempts, _attempts)&&(identical(other.attempt, attempt) || other.attempt == attempt)&&const DeepCollectionEquality().equals(other.samples, _samples));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _LiveRecording&&(identical(other.id, id) || other.id == id)&&(identical(other.startedAt, startedAt) || other.startedAt == startedAt)&&(identical(other.thresholdKg, thresholdKg) || other.thresholdKg == thresholdKg)&&const DeepCollectionEquality().equals(other.trace, _trace)&&(identical(other.peak, peak) || other.peak == peak)&&const DeepCollectionEquality().equals(other.attempts, _attempts)&&const DeepCollectionEquality().equals(other.ignored, _ignored)&&(identical(other.attempt, attempt) || other.attempt == attempt)&&const DeepCollectionEquality().equals(other.samples, _samples));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,id,startedAt,thresholdKg,const DeepCollectionEquality().hash(_trace),peak,const DeepCollectionEquality().hash(_attempts),attempt,const DeepCollectionEquality().hash(_samples));
+    return Object.hash(runtimeType,id,startedAt,thresholdKg,const DeepCollectionEquality().hash(_trace),peak,const DeepCollectionEquality().hash(_attempts),const DeepCollectionEquality().hash(_ignored),attempt,const DeepCollectionEquality().hash(_samples));
 }
 
 @override
 String toString() {
-    return 'LiveRecording(id: $id, startedAt: $startedAt, thresholdKg: $thresholdKg, trace: $trace, peak: $peak, attempts: $attempts, attempt: $attempt, samples: $samples)';
+    return 'LiveRecording(id: $id, startedAt: $startedAt, thresholdKg: $thresholdKg, trace: $trace, peak: $peak, attempts: $attempts, ignored: $ignored, attempt: $attempt, samples: $samples)';
 }
 
 
@@ -295,7 +306,7 @@ abstract mixin class _$LiveRecordingCopyWith<$Res> implements $LiveRecordingCopy
   factory _$LiveRecordingCopyWith(_LiveRecording value, $Res Function(_LiveRecording) _then) = __$LiveRecordingCopyWithImpl;
 @override @useResult
 $Res call({
- String? id, DateTime startedAt, double thresholdKg, List<FlSpot> trace, FlSpot? peak, List<Attempt> attempts, Attempt? attempt, List<WeightMeasurement> samples
+ String? id, DateTime startedAt, double thresholdKg, List<FlSpot> trace, FlSpot? peak, List<Attempt> attempts, Set<int> ignored, Attempt? attempt, List<WeightMeasurement> samples
 });
 
 
@@ -312,7 +323,7 @@ class __$LiveRecordingCopyWithImpl<$Res>
 
 /// Create a copy of LiveRecording
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? id = freezed,Object? startedAt = null,Object? thresholdKg = null,Object? trace = null,Object? peak = freezed,Object? attempts = null,Object? attempt = freezed,Object? samples = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? id = freezed,Object? startedAt = null,Object? thresholdKg = null,Object? trace = null,Object? peak = freezed,Object? attempts = null,Object? ignored = null,Object? attempt = freezed,Object? samples = null,}) {
   return _then(_LiveRecording(
 id: freezed == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
 as String?,startedAt: null == startedAt ? _self.startedAt : startedAt // ignore: cast_nullable_to_non_nullable
@@ -320,7 +331,8 @@ as DateTime,thresholdKg: null == thresholdKg ? _self.thresholdKg : thresholdKg /
 as double,trace: null == trace ? _self._trace : trace // ignore: cast_nullable_to_non_nullable
 as List<FlSpot>,peak: freezed == peak ? _self.peak : peak // ignore: cast_nullable_to_non_nullable
 as FlSpot?,attempts: null == attempts ? _self._attempts : attempts // ignore: cast_nullable_to_non_nullable
-as List<Attempt>,attempt: freezed == attempt ? _self.attempt : attempt // ignore: cast_nullable_to_non_nullable
+as List<Attempt>,ignored: null == ignored ? _self._ignored : ignored // ignore: cast_nullable_to_non_nullable
+as Set<int>,attempt: freezed == attempt ? _self.attempt : attempt // ignore: cast_nullable_to_non_nullable
 as Attempt?,samples: null == samples ? _self._samples : samples // ignore: cast_nullable_to_non_nullable
 as List<WeightMeasurement>,
   ));

@@ -130,6 +130,10 @@ LineTooltipItem _tooltip(BuildContext context, String text) => LineTooltipItem(
 /// under them instead of shifting inside the chart.
 const _repPadding = 0.4;
 
+/// How far a graph goes above its highest force, with room for the label of
+/// [_peakLine].
+const _peakHeadroom = 1.2;
+
 /// The highest force: a line across with its value.
 HorizontalLine _peakLine(BuildContext context, FlSpot peak) => HorizontalLine(
   y: peak.y,
@@ -348,7 +352,7 @@ class LiveForceGraph extends ConsumerWidget {
         target != null && currentKg != null && target.force.contains(currentKg);
     final targetKg = target?.force.kg;
     final highestKg = targetKg ?? target?.force.maxKg ?? 8;
-    final maxY = max(highestKg * 1.25, peakKg * 1.1);
+    final maxY = max(highestKg * 1.25, peakKg * _peakHeadroom);
     final minY = _forceMinY(trace, maxY);
     final chart = LineChart(
       duration: Duration.zero,
@@ -507,7 +511,7 @@ class RecordedForceGraph extends StatelessWidget {
       peak?.y ?? 0.0,
       (highest, spot) => max(highest, spot.y),
     );
-    final maxY = max(8.0, highestKg * 1.1);
+    final maxY = max(8.0, highestKg * _peakHeadroom);
     final minY = _forceMinY(trace, maxY);
     return SizedBox(
       height: 220,

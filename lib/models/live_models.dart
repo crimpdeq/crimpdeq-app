@@ -27,6 +27,9 @@ sealed class LiveRecording with _$LiveRecording {
     /// The ended attempts, in order.
     @Default([]) List<Attempt> attempts,
 
+    /// Indexes of the [attempts] the user left out, whose samples stay.
+    @Default({}) Set<int> ignored,
+
     /// The attempt still pulling, while recording.
     Attempt? attempt,
 
@@ -65,4 +68,7 @@ typedef SavedRecording = ({
   double thresholdKg,
   double seconds,
   FlSpot? peak,
+
+  /// Indexes of its attempts left out.
+  Set<int> ignored,
 });

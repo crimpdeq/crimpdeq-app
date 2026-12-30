@@ -1,9 +1,11 @@
 import 'package:crimpdeq/analysis/calibration_curve.dart';
 import 'package:crimpdeq/analysis/opengrips_curve.dart';
+import 'package:crimpdeq/models/custom_models.dart';
 import 'package:crimpdeq/models/live_models.dart';
 import 'package:crimpdeq/models/progressor_models.dart';
 import 'package:crimpdeq/models/training_models.dart';
 import 'package:crimpdeq/protocol/progressor_protocol.dart';
+import 'package:crimpdeq/providers/custom_provider.dart';
 import 'package:crimpdeq/providers/live_provider.dart';
 import 'package:crimpdeq/providers/progressor_provider.dart';
 import 'package:crimpdeq/providers/recordings_provider.dart';
@@ -23,6 +25,7 @@ import 'package:crimpdeq/widgets/training_common.dart';
 import 'package:fl_chart/fl_chart.dart';
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
@@ -35,6 +38,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/calibration_details.dart';
+import '../support/custom_training.dart' show edge, gripMax, pocket;
 import '../support/declining_store.dart';
 import '../support/fake_notifications.dart';
 
@@ -2868,6 +2872,65 @@ void main() {
     );
   });
 
+  testWidgets('saves an attempt as a max, or ignores it', (tester) async {
+    SharedPreferences.setMockInitialValues({
+      'custom.grips': jsonEncode([edge, pocket]),
+      'custom.gripMaxes': jsonEncode([gripMax('edge', Hand.left, 20, day: 1)]),
+    });
+    final recorder = _FixedLive(LiveState(current: _finishedRecording));
+    await _pumpScreen(
+      tester,
+      ProgressorState(connection: _connected),
+      deviceTools: false,
+      overrides: [liveRecorderProvider.overrideWith(() => recorder)],
+    );
+    await _openLive(tester);
+    Future<void> openAttempt(String number) async {
+      await tester.ensureVisible(find.text(number));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(number));
+      await tester.pumpAndSettle();
+    }
+
+    // It follows the latest max: its grip, the other hand.
+    await openAttempt('#2');
+    expect(find.text('Attempt 2 · 22.4 kg'), findsOne);
+    expect(find.text('New max: 22.4 kg'), findsOne);
+    await tester.tap(find.text('Left'));
+    await tester.pumpAndSettle();
+    // The recording is of October, the max of December.
+    expect(find.textContaining('is later and stays in use'), findsOne);
+    await tester.tap(find.text('Right'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Use as Max'));
+    await tester.pumpAndSettle();
+    expect(find.text('Saved: 20 mm edge, right hand 22.4 kg.'), findsOne);
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(LiveScreen)),
+    );
+    final max = container.read(customTrainingProvider).value!.maxes.first;
+    expect(
+      (max.hand, max.kg, max.source),
+      (Hand.right, 22.45, MaxSource.measured),
+    );
+    expect(max.date, DateTime(2026, 10, 27, 7, 21, 6, 600));
+    // Never a benchmark.
+    final log = await container.read(trainingLogProvider.future);
+    expect(log.benchmarks, isEmpty);
+
+    // Ignored, it leaves the best and the average, not the samples.
+    await openAttempt('#2');
+    await tester.tap(find.text('Ignore Attempt'));
+    await tester.pumpAndSettle();
+    expect(find.text('18.0 kg'), findsNWidgets(3));
+    expect(recorder.state.current!.samples, hasLength(2));
+    expect(recorder.state.current!.attempts, hasLength(2));
+    await openAttempt('#2');
+    await tester.tap(find.text('Count Attempt'));
+    await tester.pumpAndSettle();
+    expect(find.text('20.2 kg'), findsOne);
+  });
+
   testWidgets('asks before a recording that is not exported is replaced', (
     tester,
   ) async {
@@ -2954,6 +3017,7 @@ void main() {
               thresholdKg: 2,
               seconds: 42,
               peak: null,
+              ignored: const {},
             ),
           ]),
         ),
@@ -3030,6 +3094,7 @@ void main() {
               thresholdKg: 2,
               seconds: 107,
               peak: const FlSpot(95, 5.3),
+              ignored: const {},
             ),
             (
               id: '1',
@@ -3037,6 +3102,7 @@ void main() {
               thresholdKg: 2,
               seconds: 42,
               peak: null,
+              ignored: const {},
             ),
           ]),
         ),
