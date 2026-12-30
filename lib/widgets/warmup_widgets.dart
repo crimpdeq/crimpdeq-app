@@ -9,6 +9,7 @@ import '../providers/progressor_provider.dart';
 import '../providers/training_provider.dart';
 import '../providers/warmup_provider.dart';
 import '../theme.dart';
+import 'benchmark_widgets.dart';
 import 'connection_widgets.dart';
 import 'training_charts.dart';
 import 'training_common.dart';
@@ -181,8 +182,10 @@ class _WarmupSetupState extends ConsumerState<_WarmupSetup> {
           : StartBar(
               label: 'Start Warm-up',
               blocked: blocked,
-              onStart: () =>
-                  ref.read(warmupProvider.notifier).start(_kind, steps),
+              onStart: () => startTimer(
+                context,
+                () => ref.read(warmupProvider.notifier).start(_kind, steps),
+              ),
             ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -597,9 +600,12 @@ class _WarmupResults extends ConsumerWidget {
                             missingBenchmarks(log.benchmarks, [
                               readinessTool,
                             ]).isEmpty
-                        ? () => notifier.start(
-                            WarmupKind.readiness,
-                            readinessCheck(log.benchmarks),
+                        ? () => startTimer(
+                            context,
+                            () => notifier.start(
+                              WarmupKind.readiness,
+                              readinessCheck(log.benchmarks),
+                            ),
                           )
                         : null,
                     icon: const Icon(Icons.speed),
@@ -749,9 +755,15 @@ class _ReadinessHistory extends ConsumerWidget {
           // Also on its own, such as after warming up on the wall.
           OutlinedButton.icon(
             onPressed: blocked == null && missing.isEmpty
-                ? () => ref
-                      .read(warmupProvider.notifier)
-                      .start(WarmupKind.readiness, readinessCheck(benchmarks))
+                ? () => startTimer(
+                    context,
+                    () => ref
+                        .read(warmupProvider.notifier)
+                        .start(
+                          WarmupKind.readiness,
+                          readinessCheck(benchmarks),
+                        ),
+                  )
                 : null,
             icon: const Icon(Icons.speed),
             label: const Text('Check Readiness'),

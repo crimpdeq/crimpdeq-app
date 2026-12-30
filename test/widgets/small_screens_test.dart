@@ -57,7 +57,7 @@ void main() {
       for (final (page, start) in [
         ('Warm-up', 'Start Warm-up'),
         ('Workout', 'Start Workout'),
-        ('Benchmarks', 'Start Pull'),
+        ('Measure', null),
         ('History', null),
       ]) {
         testWidgets('$page keeps its words whole'
@@ -80,9 +80,40 @@ void main() {
               ),
             );
           }
-          if (page == 'Benchmarks') {
+        });
+      }
+
+      for (final (page, start) in [
+        ('Live force', 'Start'),
+        ('Peak force', 'Start Test'),
+        ('5 s benchmark', 'Start Pull'),
+      ]) {
+        testWidgets('$page keeps its words whole and $start in sight', (
+          tester,
+        ) async {
+          await pumpPhone(
+            tester,
+            size: size,
+            textScale: textScale,
+            stored: _stored,
+          );
+          await tester.tap(
+            find.widgetWithText(NavigationDestination, 'Measure'),
+          );
+          await tester.pumpAndSettle();
+          await tester.tap(find.text(page));
+          await tester.pumpAndSettle();
+          _expectWholeWords(tester);
+          final button = tester.getRect(
+            find.ancestor(
+              of: find.text(start),
+              matching: find.bySubtype<FilledButton>(),
+            ),
+          );
+          expect(button.bottom, lessThanOrEqualTo(size.height));
+          if (page != 'Live force') {
             expect(
-              tester.getRect(find.text('Start Pull')).bottom,
+              button.bottom,
               lessThan(tester.getRect(find.byType(LiveForceGraph)).top),
             );
           }

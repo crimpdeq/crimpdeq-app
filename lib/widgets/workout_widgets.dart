@@ -9,8 +9,10 @@ import '../providers/navigation_provider.dart';
 import '../providers/progressor_provider.dart';
 import '../providers/training_provider.dart';
 import '../theme.dart';
+import 'benchmark_widgets.dart';
 import 'connection_widgets.dart';
 import 'custom_workout_widgets.dart';
+import 'live_widgets.dart';
 import 'schedule_widgets.dart';
 import 'training_charts.dart';
 import 'training_common.dart';
@@ -90,6 +92,38 @@ String _howWorkoutsWork(double thresholdKg) =>
     '${alternateMarginSeconds ~/ 2} s to change hands each way. Then each '
     'hand rests as planned.';
 
+/// What to do before the first benchmark, once connected.
+class _FirstSteps extends ConsumerWidget {
+  const _FirstSteps();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return TitledCard(
+      title: 'Set up your workouts',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const RecordBenchmark(
+            message:
+                'Workout targets are fractions of your strongest 5-second '
+                'pull. Record one with each tool and hand you train.',
+          ),
+          if (watchConnected(ref)) ...[
+            const SizedBox(height: 16),
+            const Text('Or just see how hard you pull.'),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              onPressed: () => openLive(context),
+              icon: const Icon(Icons.show_chart),
+              label: const Text('Live Force'),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
 class _WorkoutSetup extends ConsumerWidget {
   const _WorkoutSetup({required this.log});
 
@@ -105,16 +139,7 @@ class _WorkoutSetup extends ConsumerWidget {
         if (log.benchmarks.any((benchmark) => benchmark.tool == tool)) tool,
     ];
     if (tools.isEmpty) {
-      return const _SetupPage(
-        child: TitledCard(
-          title: 'Record your first benchmark',
-          child: RecordBenchmark(
-            message:
-                'Workout targets are fractions of your strongest 5-second '
-                'pull. Record one with each tool and hand you train.',
-          ),
-        ),
-      );
+      return const _SetupPage(child: _FirstSteps());
     }
 
     // The latest benchmark by default, so a new benchmark unlocks workouts.
@@ -203,10 +228,10 @@ class _WorkoutSetup extends ConsumerWidget {
     final alternateRest = alternateRestSeconds(plan);
     final canAlternate = plan.restSeconds >= alternateRest;
     final alternateBlocked = alternating && !canAlternate;
-    final benchmarks = plans.length == 1
-        ? '${formatKg(benchmark.forceKg)} benchmark'
-        : '${[for (final plan in plans) '${plan.hand.label} ${formatKg(plan.benchmarkKg)}'].join(' and ')} '
-              'benchmarks';
+    final best = plans.length == 1
+        ? 'best 5 s, ${hand.label.toLowerCase()} hand: '
+              '${formatKg(benchmark.forceKg)}'
+        : 'best 5 s: ${[for (final plan in plans) '${plan.hand.label.toLowerCase()} ${formatKg(plan.benchmarkKg)}'].join(', ')}';
     // A hold only counts above the threshold, which a light target is not.
     final lightestKg = plans
         .map((plan) => plan.targetForceKg)
@@ -226,9 +251,12 @@ class _WorkoutSetup extends ConsumerWidget {
       start: StartBar(
         label: 'Start Workout',
         blocked: blocked,
-        onStart: () => ref
-            .read(workoutProvider.notifier)
-            .start(plans, alternating: alternating),
+        onStart: () => startTimer(
+          context,
+          () => ref
+              .read(workoutProvider.notifier)
+              .start(plans, alternating: alternating),
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -328,7 +356,7 @@ class _WorkoutSetup extends ConsumerWidget {
                 const SizedBox(height: 4),
                 Text(
                   '${(plan.targetForceKg / benchmark.forceKg * 100).round()}% '
-                  'of your $benchmarks.',
+                  'of your $best.',
                   style: textTheme.bodySmall,
                 ),
                 if (missingOtherHand) ...[

@@ -16,7 +16,7 @@ A Flutter app for calibrating, testing and communicating with [Crimpdeq](https:/
 - A notice when the connected device stops sending readings, with a button to restart them
 - Battery voltage and estimated state of charge, with a low battery warning
 - Data visualization with charts
-- Live force, from the app bar menu: a graph of the last 15 s with the current force and the
+- Live force, on the Measure page: a graph of the last 15 s with the current force and the
   maximum marked, a button to reset the maximum, and the screen kept on until you finish. Each
   pull above the hold threshold is an attempt, ending when the force drops to it for 0.2 s, as
   in Frez, with its peak and time. The finished recording shows its whole graph, with every 0.1 s as its lowest and
@@ -58,11 +58,14 @@ A Flutter app for calibrating, testing and communicating with [Crimpdeq](https:/
     same timer runs them, with fixed times: a hold ends at its time or a second after you let go,
     and the next one waits for a release. Results keep the grips, maxes and targets the workout
     ran with
-  - My grips, from the Benchmarks page or the custom workouts: a name, active or passive, open hand, half
+  - Measure: live force, peak force and the 5-second benchmark, each on its own page, then your
+    grips. Peak force measures your hardest pull, with or without a grip, and saves it as the max of
+    a hand on a grip
+  - My grips, on the Measure page and from the custom workouts: a name, active or passive, open hand, half
     crimp or full crimp if one fits, and any of the five fingers, with a max for each hand. A max
     is the highest reading of a max test, or entered by hand; the latest one counts, and the
     earlier ones stay in its history. These maxes are apart from the 5-second benchmarks
-  - Benchmarks: 5-second-max pulls, with the same live graph, which stop once released, or held
+  - 5 s benchmark, from the Measure page: 5-second-max pulls, with the same live graph, which stop once released, or held
     weights; each tool shows the personal best of each hand, their progress over time and the
     history
   - History: workouts on each tool's force curve, and a log like Frez's: each workout with both
@@ -119,7 +122,7 @@ The web app at [app.crimpdeq.com](https://app.crimpdeq.com) needs no installatio
 Since v4.1.0 the app is `com.crimpdeq.app`, signed with one key, so each release installs over
 the previous one and keeps its data. Up to v4.0.0 it was `com.example.crimpdeq`, each APK
 signed with a different throwaway key, so v4.1.0 installs beside it with no data. v4.0.0 cannot
-export its data: re-enter each benchmark under Benchmarks, "Enter a held weight instead", with
+export its data: re-enter each benchmark under Measure > 5 s benchmark, "Enter a held weight instead", with
 its weight held for 5 s, then uninstall v4.0.0. The desktop apps of v4.1.0 also start with no
 data. To move your data later, such as to another device, export it in Settings and import the
 file there.

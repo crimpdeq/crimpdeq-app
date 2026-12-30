@@ -9,8 +9,8 @@ import '../models/training_models.dart';
 import '../providers/navigation_provider.dart';
 import '../providers/progressor_provider.dart';
 import '../providers/training_provider.dart';
+import 'app_body.dart';
 import 'connection_widgets.dart';
-import 'grip_widgets.dart';
 import 'training_charts.dart';
 import 'training_common.dart';
 
@@ -18,10 +18,51 @@ import 'training_common.dart';
 /// the balanced force, must pull more than the hold threshold.
 double _minBenchmarkKg(double thresholdKg) => thresholdKg / balancedRatio;
 
+void openBenchmark(BuildContext context) => Navigator.of(
+  context,
+).push(MaterialPageRoute<void>(builder: (context) => const BenchmarkScreen()));
+
+/// Asks for the benchmark that sets a workout's or warm-up's forces.
+class RecordBenchmark extends ConsumerWidget {
+  const RecordBenchmark({super.key, required this.message});
+
+  final String message;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    void open() => openBenchmark(context);
+    const icon = Icon(Icons.emoji_events_outlined);
+    const label = Text('Record a Benchmark');
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(message),
+        const SizedBox(height: 12),
+        // Connecting comes first.
+        watchConnected(ref)
+            ? FilledButton.icon(onPressed: open, icon: icon, label: label)
+            : OutlinedButton.icon(onPressed: open, icon: icon, label: label),
+      ],
+    );
+  }
+}
+
 /// OpenGrips benchmarks: the highest force held for 5 s with each tool and
 /// hand. The first one for a tool and hand unlocks its workouts.
-class BenchmarksTab extends ConsumerWidget {
-  const BenchmarksTab({super.key});
+class BenchmarkScreen extends StatelessWidget {
+  const BenchmarkScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('5 s benchmark')),
+      body: const AppBody(child: _Benchmarks()),
+    );
+  }
+}
+
+class _Benchmarks extends ConsumerWidget {
+  const _Benchmarks();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -66,8 +107,6 @@ class BenchmarksTab extends ConsumerWidget {
               const SizedBox(height: 16),
               _ToolBenchmarks(tool: tool, benchmarks: benchmarks),
             ],
-          const SizedBox(height: 16),
-          const GripsCard(),
         ],
       ),
     );
@@ -106,12 +145,22 @@ class _AddBenchmarkState extends ConsumerState<_AddBenchmark> {
   final _heldSeconds = TextEditingController(text: '5');
   // A second tap before the first save is stored would save it twice.
   bool _saving = false;
+  bool _starting = false;
 
   @override
   void dispose() {
     _weightKg.dispose();
     _heldSeconds.dispose();
     super.dispose();
+  }
+
+  Future<void> _start() async {
+    setState(() => _starting = true);
+    try {
+      await ref.read(benchmarkRecorderProvider.notifier).start();
+    } finally {
+      if (mounted) setState(() => _starting = false);
+    }
   }
 
   /// Returns whether it is stored: a pull that is not stays to save again.
@@ -132,6 +181,8 @@ class _AddBenchmarkState extends ConsumerState<_AddBenchmark> {
     final selection = ref.read(benchmarkSelectionProvider.notifier);
     final messenger = ScaffoldMessenger.of(context);
     final pages = ref.read(trainingPageProvider.notifier);
+    final navigator = Navigator.of(context);
+    final route = ModalRoute.of(context);
     final benchmark = Benchmark(
       date: DateTime.now(),
       tool: tool,
@@ -159,7 +210,11 @@ class _AddBenchmarkState extends ConsumerState<_AddBenchmark> {
           ),
           action: SnackBarAction(
             label: 'Open Workout',
-            onPressed: () => pages.open(TrainingPage.workout),
+            onPressed: () {
+              // This page, unless the user left it meanwhile.
+              if (route?.isCurrent ?? false) navigator.maybePop();
+              pages.open(TrainingPage.workout);
+            },
           ),
           // With an action it would stay until dismissed; the action is a
           // shortcut, so it times out like the other messages.
@@ -237,169 +292,178 @@ class _AddBenchmarkState extends ConsumerState<_AddBenchmark> {
     final isConnected = watchConnected(ref);
     final windowSeconds =
         FiveSecondMax.windowUs / Duration.microsecondsPerSecond;
-    final start = workoutRunning || !isConnected ? null : recorder.start;
+    // Not while it saves either, which clears the pull once stored.
+    final start = workoutRunning || !isConnected || _starting || _saving
+        ? null
+        : _start;
     const tall = Size.fromHeight(48);
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text(
-          'Tare the Crimpdeq unloaded, then pull as hard as you can for at '
-          'least 5 s. The recording stops once you release.',
-          style: textTheme.bodySmall,
-        ),
-        const SizedBox(height: 12),
-        ToolAndHand(
-          tools: trainingTools,
-          tool: tool,
-          onToolChanged: selector.selectTool,
-          hand: hand,
-          onHandChanged: selector.selectHand,
-        ),
-        // Without a device, only a pull recorded before it disconnected.
-        if (isConnected || recording.elapsedSeconds > 0) ...[
-          const SizedBox(height: 16),
-          StatRow([
-            StatTile(
-              label: 'Best 5 s',
-              value: bestKg == null ? '—' : formatKg(bestKg),
-              color: pulled ? theme.colorScheme.primary : null,
-            ),
-            StatTile(
-              label: 'Time',
-              value: '${recording.elapsedSeconds.toStringAsFixed(1)} s',
-            ),
-          ]),
-          const SizedBox(height: 8),
-          // The first 5 s, before which there is no benchmark, in green once
-          // the pull makes one.
-          ClipRRect(
-            borderRadius: BorderRadius.circular(3),
-            child: LinearProgressIndicator(
-              value: (recording.elapsedSeconds / windowSeconds).clamp(0, 1),
-              minHeight: 6,
-              color: pulled ? gainColor(context) : theme.colorScheme.primary,
-              backgroundColor: theme.colorScheme.outlineVariant,
-            ),
-          ),
-          const SizedBox(height: 12),
-          TareAnd(
-            recording.recording
-                ? FilledButton.icon(
-                    onPressed: recorder.stop,
-                    icon: const Icon(Icons.stop),
-                    label: const ButtonLabel('Stop'),
-                    style: FilledButton.styleFrom(minimumSize: tall),
-                  )
-                // Once pulled, saving is the next step.
-                : pulled
-                ? OutlinedButton.icon(
-                    onPressed: start,
-                    icon: const Icon(Icons.replay),
-                    label: const ButtonLabel('Pull Again'),
-                    style: OutlinedButton.styleFrom(minimumSize: tall),
-                  )
-                : FilledButton.icon(
-                    onPressed: start,
-                    icon: const Icon(Icons.fiber_manual_record),
-                    label: const ButtonLabel('Start Pull'),
-                    style: FilledButton.styleFrom(minimumSize: tall),
-                  ),
-          ),
-          if (!recording.recording && recording.elapsedSeconds > 0 && !pulled)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Text(
-                'Pull more than ${formatKg(minBenchmarkKg)} for at least 5 s.',
-                style: textTheme.bodyMedium?.copyWith(
-                  color: theme.colorScheme.error,
-                ),
-              ),
-            ),
-          if (!recording.recording && pulled) ...[
-            const SizedBox(height: 8),
-            if (tool == null || hand == null)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Text(
-                  'Choose the tool and hand to save.',
-                  style: textTheme.bodyMedium?.copyWith(
-                    color: theme.colorScheme.primary,
-                  ),
-                  textAlign: TextAlign.center,
-                ),
-              ),
-            FilledButton.icon(
-              onPressed: tool == null || hand == null || _saving
-                  ? null
-                  : () async {
-                      if (await _save(tool, hand, bestKg)) recorder.clear();
-                    },
-              icon: const Icon(Icons.emoji_events_outlined),
-              label: const Text('Save Benchmark'),
-              style: FilledButton.styleFrom(minimumSize: tall),
-            ),
-          ],
-          const SizedBox(height: 16),
-          LiveForceGraph(
-            trace: recording.trace,
-            // A stopped measurement's last reading is not the force now.
-            currentKg: measurement.isMeasuring ? measurement.currentKg : null,
-          ),
-        ],
-        const SizedBox(height: 8),
-        ExpansionTile(
-          title: const Text('Enter a held weight instead'),
-          subtitle: Text(
-            'From a hold with weights, without the Crimpdeq',
+    return StopOnLeave(
+      recorder: benchmarkRecorderProvider,
+      starting: _starting,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'Tare the Crimpdeq unloaded, then pull as hard as you can for at '
+            'least 5 s. The recording stops once you release.',
             style: textTheme.bodySmall,
           ),
-          initiallyExpanded: !isConnected,
-          tilePadding: EdgeInsets.zero,
-          childrenPadding: EdgeInsets.zero,
-          expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
-          shape: const Border(),
-          children: [
+          const SizedBox(height: 12),
+          ToolAndHand(
+            tools: trainingTools,
+            tool: tool,
+            onToolChanged: selector.selectTool,
+            hand: hand,
+            onHandChanged: selector.selectHand,
+          ),
+          // Without a device, only a pull recorded before it disconnected.
+          if (isConnected || recording.elapsedSeconds > 0) ...[
+            const SizedBox(height: 16),
+            StatRow([
+              StatTile(
+                label: 'Best 5 s',
+                value: bestKg == null ? '—' : formatKg(bestKg),
+                color: pulled ? theme.colorScheme.primary : null,
+              ),
+              StatTile(
+                label: 'Time',
+                value: '${recording.elapsedSeconds.toStringAsFixed(1)} s',
+              ),
+            ]),
             const SizedBox(height: 8),
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: _weightKg,
-                    keyboardType: const TextInputType.numberWithOptions(
-                      decimal: true,
-                    ),
-                    decoration: const InputDecoration(labelText: 'Weight (kg)'),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: TextField(
-                    controller: _heldSeconds,
-                    keyboardType: const TextInputType.numberWithOptions(
-                      decimal: true,
-                    ),
-                    decoration: const InputDecoration(labelText: 'Held (s)'),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            // Off until a weight is entered, instead of an error after a tap.
-            ListenableBuilder(
-              listenable: _weightKg,
-              builder: (context, _) => OutlinedButton(
-                onPressed: switch ((tool, hand, _weightEnteredKg)) {
-                  (final tool?, final hand?, final weightKg?) when !_saving =>
-                    () => _saveHold(tool, hand, weightKg, minBenchmarkKg),
-                  _ => null,
-                },
-                child: const Text('Save Hold'),
+            // The first 5 s, before which there is no benchmark, in green once
+            // the pull makes one.
+            ClipRRect(
+              borderRadius: BorderRadius.circular(3),
+              child: LinearProgressIndicator(
+                value: (recording.elapsedSeconds / windowSeconds).clamp(0, 1),
+                minHeight: 6,
+                color: pulled ? gainColor(context) : theme.colorScheme.primary,
+                backgroundColor: theme.colorScheme.outlineVariant,
               ),
             ),
+            const SizedBox(height: 12),
+            TareAnd(
+              recording.recording
+                  ? FilledButton.icon(
+                      onPressed: recorder.stop,
+                      icon: const Icon(Icons.stop),
+                      label: const ButtonLabel('Stop'),
+                      style: FilledButton.styleFrom(minimumSize: tall),
+                    )
+                  // Once pulled, saving is the next step.
+                  : pulled
+                  ? OutlinedButton.icon(
+                      onPressed: start,
+                      icon: const Icon(Icons.replay),
+                      label: const ButtonLabel('Pull Again'),
+                      style: OutlinedButton.styleFrom(minimumSize: tall),
+                    )
+                  : FilledButton.icon(
+                      onPressed: start,
+                      icon: const Icon(Icons.fiber_manual_record),
+                      label: const ButtonLabel('Start Pull'),
+                      style: FilledButton.styleFrom(minimumSize: tall),
+                    ),
+            ),
+            if (!recording.recording && recording.elapsedSeconds > 0 && !pulled)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                  'Pull more than ${formatKg(minBenchmarkKg)} for at least 5 s.',
+                  style: textTheme.bodyMedium?.copyWith(
+                    color: theme.colorScheme.error,
+                  ),
+                ),
+              ),
+            if (!recording.recording && pulled) ...[
+              const SizedBox(height: 8),
+              if (tool == null || hand == null)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Text(
+                    'Choose the tool and hand to save.',
+                    style: textTheme.bodyMedium?.copyWith(
+                      color: theme.colorScheme.primary,
+                    ),
+                    textAlign: TextAlign.center,
+                  ),
+                ),
+              FilledButton.icon(
+                onPressed: tool == null || hand == null || _saving
+                    ? null
+                    : () async {
+                        if (await _save(tool, hand, bestKg)) recorder.clear();
+                      },
+                icon: const Icon(Icons.emoji_events_outlined),
+                label: const Text('Save Benchmark'),
+                style: FilledButton.styleFrom(minimumSize: tall),
+              ),
+            ],
+            const SizedBox(height: 16),
+            LiveForceGraph(
+              trace: recording.trace,
+              // A stopped measurement's last reading is not the force now.
+              currentKg: measurement.isMeasuring ? measurement.currentKg : null,
+            ),
           ],
-        ),
-      ],
+          const SizedBox(height: 8),
+          ExpansionTile(
+            title: const Text('Enter a held weight instead'),
+            subtitle: Text(
+              'From a hold with weights, without the Crimpdeq',
+              style: textTheme.bodySmall,
+            ),
+            initiallyExpanded: !isConnected,
+            tilePadding: EdgeInsets.zero,
+            childrenPadding: EdgeInsets.zero,
+            expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+            shape: const Border(),
+            children: [
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _weightKg,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      decoration: const InputDecoration(
+                        labelText: 'Weight (kg)',
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: TextField(
+                      controller: _heldSeconds,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      decoration: const InputDecoration(labelText: 'Held (s)'),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              // Off until a weight is entered, instead of an error after a tap.
+              ListenableBuilder(
+                listenable: _weightKg,
+                builder: (context, _) => OutlinedButton(
+                  onPressed: switch ((tool, hand, _weightEnteredKg)) {
+                    (final tool?, final hand?, final weightKg?) when !_saving =>
+                      () => _saveHold(tool, hand, weightKg, minBenchmarkKg),
+                    _ => null,
+                  },
+                  child: const Text('Save Hold'),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 }
@@ -434,6 +498,10 @@ class _ToolBenchmarks extends ConsumerWidget {
           Text(
             'PERSONAL BEST',
             style: textTheme.labelMedium?.copyWith(letterSpacing: 1.2),
+          ),
+          Text(
+            'The best 5 s of each hand sets its OpenGrips targets.',
+            style: textTheme.bodySmall,
           ),
           const SizedBox(height: 8),
           IntrinsicHeight(

@@ -18,9 +18,9 @@ import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/custom_training.dart';
+import '../support/declining_store.dart';
 import '../support/fake_notifications.dart';
 
 const _deviceId = '00:11:22:33:44:55';
@@ -83,6 +83,9 @@ Map<String, Object> _stored(CustomTraining training) => {
   'custom.sessions': jsonEncode(training.sessions),
 };
 
+/// The storage of the app opened last.
+late DecliningStore _store;
+
 /// Opens the app on a 360 dp phone.
 Future<(_Progressor, ProviderContainer)> _pump(
   WidgetTester tester, {
@@ -94,7 +97,7 @@ Future<(_Progressor, ProviderContainer)> _pump(
   tester.platformDispatcher.textScaleFactorTestValue = textScale;
   addTearDown(tester.view.reset);
   addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-  SharedPreferences.setMockInitialValues(_stored(stored));
+  _store = DecliningStore.install(_stored(stored));
   final progressor = _Progressor();
   final container = ProviderContainer(
     overrides: [
@@ -266,9 +269,8 @@ void main() {
     final (progressor, container) = await _pump(tester, stored: training);
     List<GripMax> maxes() =>
         container.read(customTrainingProvider).requireValue.maxes;
-    await tester.tap(find.widgetWithText(NavigationDestination, 'Benchmarks'));
+    await tester.tap(find.widgetWithText(NavigationDestination, 'Measure'));
     await tester.pumpAndSettle();
-    await _tap(tester, _button('Open My Grips'));
     expect(find.textContaining('Left 40.0 kg · Right —'), findsOne);
     await _tap(tester, find.text('20 mm edge'));
 
@@ -307,8 +309,73 @@ void main() {
     await _tap(tester, _button('Use 38.0 kg'));
     // The latest one counts, though lower.
     expect(find.text('38.0 kg'), findsOne);
+    expect(find.textContaining('Latest peak · '), findsOne);
     expect(maxes().last.source, MaxSource.measured);
     expect(maxes().last.hand, Hand.left);
+  });
+
+  testWidgets('measures a peak without a grip, then saves it as its max', (
+    tester,
+  ) async {
+    final (progressor, container) = await _pump(tester);
+    List<GripMax> maxes() =>
+        container.read(customTrainingProvider).requireValue.maxes;
+    await tester.tap(find.widgetWithText(NavigationDestination, 'Measure'));
+    await tester.pumpAndSettle();
+    await _tap(tester, find.text('Peak force'));
+    expect(find.text('Current max'), findsNothing);
+
+    Future<void> test(double kg) async {
+      await _tap(tester, _button('Start Test'));
+      progressor
+        ..pull(0, 1)
+        ..pull(kg, 1);
+      await tester.pump();
+      await _tap(tester, _button('Stop'));
+    }
+
+    await test(38);
+    expect(find.text('38.0 kg'), findsWidgets);
+    expect(find.textContaining('Use '), findsNothing);
+    await _tap(tester, _button('New Grip'));
+    await tester.enterText(find.byType(TextField), '20 mm edge');
+    await tester.pumpAndSettle();
+    await _tap(tester, _button('Save Grip'));
+
+    // The pull stays; the only grip is chosen, the hand is not.
+    expect(find.text('Choose the grip and hand to save.'), findsOne);
+    final use = _button('Use 38.0 kg');
+    expect(tester.widget<ButtonStyleButton>(use).enabled, isFalse);
+    await _tap(tester, find.text('Right'));
+    expect(
+      find.text(
+        'Sets the targets of 20 mm edge, right hand, in custom workouts.',
+      ),
+      findsOne,
+    );
+    await _tap(tester, use);
+    expect(find.text('Saved: 20 mm edge, right hand 38.0 kg.'), findsOne);
+
+    // Then the other hand, with a new pull.
+    await test(35);
+    // No pull starts while it saves, which clears it once stored.
+    final stored = Completer<void>();
+    _store.ready = stored.future;
+    await _tap(tester, _button('Use 35.0 kg'));
+    final retry = _button('Retry');
+    expect(tester.widget<ButtonStyleButton>(retry).enabled, isFalse);
+    stored.complete();
+    await tester.pumpAndSettle();
+    final start = _button('Start Test');
+    expect(tester.widget<ButtonStyleButton>(start).enabled, isTrue);
+    expect(
+      [for (final max in maxes()) (max.hand, max.kg)],
+      [(Hand.right, 38), (Hand.left, 35)],
+    );
+
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Left 35.0 kg · Right 38.0 kg'), findsOne);
   });
 
   testWidgets('edits, copies and reorders the blocks', (tester) async {
@@ -326,6 +393,7 @@ void main() {
     }
 
     expect(find.text('70% of 40.0 kg = 28.0 kg'), findsOne);
+    expect(find.textContaining(', left hand'), findsOne);
     await act(0, 'Duplicate for other hand');
     expect(find.textContaining('No right hand max yet'), findsOne);
     await act(2, 'Move up');

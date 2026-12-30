@@ -10,11 +10,44 @@ import '../providers/progressor_provider.dart';
 import '../providers/recordings_provider.dart';
 import '../providers/training_provider.dart';
 import '../providers/warmup_provider.dart';
+import 'app_body.dart';
 import 'connection_widgets.dart';
 import 'training_charts.dart';
 import 'training_common.dart';
 
 const _tall = Size.fromHeight(56);
+
+void openLive(BuildContext context) => Navigator.of(context)
+    .push(MaterialPageRoute<void>(builder: (context) => const LiveScreen()));
+
+/// The force as it is applied, recorded to export. A recording keeps the
+/// screen, and cannot be left by a stray tap or the back gesture.
+class LiveScreen extends ConsumerWidget {
+  const LiveScreen({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    // Also while it starts, which would record out of sight.
+    final recording = ref.watch(
+      liveRecorderProvider.select((state) => state.recording || state.starting),
+    );
+    return PopScope(
+      canPop: !recording,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        ScaffoldMessenger.of(context)
+          ..removeCurrentSnackBar()
+          ..showSnackBar(
+            const SnackBar(content: Text('Finish the recording to leave.')),
+          );
+      },
+      child: Scaffold(
+        appBar: AppBar(title: const Text('Live force')),
+        body: const AppBody(child: LiveTab()),
+      ),
+    );
+  }
+}
 
 /// The force as it is applied, with its maximum and attempts, recorded until
 /// finished, then saved to export.
@@ -103,7 +136,7 @@ class _LiveTabState extends ConsumerState<LiveTab> {
       return const TimerLayout(child: _LiveRecordingCard());
     }
     final isConnected = watchConnected(ref);
-    // The app bar opens this page during a workout or warm-up too.
+    // One can start while this page opens.
     final training =
         ref.watch(workoutProvider.select((state) => state.isRunning)) ||
         ref.watch(warmupProvider.select((state) => state.isRunning));

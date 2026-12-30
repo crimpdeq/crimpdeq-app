@@ -13,8 +13,10 @@ import 'package:crimpdeq/providers/training_provider.dart';
 import 'package:crimpdeq/providers/warmup_provider.dart';
 import 'package:crimpdeq/screens/crimpdeq_screen.dart';
 import 'package:crimpdeq/theme.dart';
+import 'package:crimpdeq/widgets/benchmark_widgets.dart';
 import 'package:crimpdeq/widgets/connection_widgets.dart';
 import 'package:crimpdeq/widgets/chart_widgets.dart';
+import 'package:crimpdeq/widgets/live_widgets.dart';
 import 'package:crimpdeq/widgets/training_charts.dart';
 import 'package:crimpdeq/widgets/training_common.dart';
 import 'package:fl_chart/fl_chart.dart';
@@ -257,6 +259,22 @@ class _StartedWorkout extends _FixedWorkout {
   }) async => starts.add((plans: plans, alternating: alternating));
 }
 
+/// A workout that starts once the device answers.
+class _SlowWorkout extends _FixedWorkout {
+  _SlowWorkout() : super(const WorkoutState());
+
+  final started = Completer<void>();
+
+  @override
+  Future<void> start(
+    List<WorkoutPlan> plans, {
+    bool alternating = false,
+  }) async {
+    await started.future;
+    state = WorkoutState(plans: plans, phase: WorkoutPhase.hold);
+  }
+}
+
 /// A workout in a fixed state that records its redone reps.
 class _RedoneWorkout extends _FixedWorkout {
   _RedoneWorkout(super.initialState);
@@ -347,11 +365,17 @@ Future<void> _openPage(WidgetTester tester, String label) async {
   await tester.pumpAndSettle();
 }
 
-/// Opens the live force from the app bar menu.
+/// Opens the live force from the Measure page.
 Future<void> _openLive(WidgetTester tester) async {
-  await tester.tap(find.byTooltip('More'));
-  await tester.pumpAndSettle();
+  await _openPage(tester, 'Measure');
   await tester.tap(find.text('Live force'));
+  await tester.pumpAndSettle();
+}
+
+/// Opens the benchmarks from the Measure page.
+Future<void> _openBenchmarks(WidgetTester tester) async {
+  await _openPage(tester, 'Measure');
+  await tester.tap(find.text('5 s benchmark'));
   await tester.pumpAndSettle();
 }
 
@@ -1130,7 +1154,7 @@ void main() {
       deviceTools: false,
     );
 
-    expect(find.text('Record your first benchmark'), findsOneWidget);
+    expect(find.text('Set up your workouts'), findsOneWidget);
     await _openPage(tester, 'History');
     expect(find.text('No workouts yet'), findsOneWidget);
 
@@ -1140,6 +1164,33 @@ void main() {
     await tester.tap(find.text('Record a Benchmark'));
     await tester.pumpAndSettle();
     expect(find.text('New benchmark'), findsOneWidget);
+    // Back to the page that asked for it.
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Live Force'));
+    await tester.pumpAndSettle();
+    expect(find.byType(LiveScreen), findsOneWidget);
+  });
+
+  testWidgets('asks to connect before anything else', (tester) async {
+    await _pumpScreen(
+      tester,
+      const ProgressorState(connection: DeviceConnection(bluetoothReady: true)),
+      deviceTools: false,
+    );
+    await tester.pumpAndSettle();
+    // The only main action: a benchmark can still be entered by hand.
+    expect(find.bySubtype<FilledButton>(), findsOne);
+    expect(find.widgetWithText(FilledButton, 'Scan'), findsOne);
+    expect(find.widgetWithText(OutlinedButton, 'Record a Benchmark'), findsOne);
+    expect(find.text('Live Force'), findsNothing);
+
+    await _openPage(tester, 'Measure');
+    expect(find.bySubtype<FilledButton>(), findsOne);
+    for (final title in ['Live force', 'Peak force', '5 s benchmark']) {
+      expect(find.widgetWithText(ListTile, title), findsOne);
+    }
+    expect(find.textContaining('No grips yet.'), findsOne);
   });
 
   testWidgets('unlocks the workout with the latest benchmark', (tester) async {
@@ -1178,7 +1229,7 @@ void main() {
           benchmarkRecorderProvider.overrideWith(() => _Recorded(bestKg)),
         ],
       );
-      await _openPage(tester, 'Benchmarks');
+      await _openBenchmarks(tester);
       await _select(tester, 'Photon');
       await _select(tester, 'Right');
 
@@ -1239,12 +1290,14 @@ void main() {
       ProgressorState(connection: _connected),
       deviceTools: false,
     );
-    await _openPage(tester, 'Benchmarks');
+    await _openBenchmarks(tester);
     await _select(tester, 'Spark');
     await _select(tester, 'Left');
 
     // A pull recorded here saves under them after a visit to the workout
     // and the device tools.
+    await tester.pageBack();
+    await tester.pumpAndSettle();
     await _openPage(tester, 'Workout');
     await tester.tap(find.byTooltip('More'));
     await tester.pumpAndSettle();
@@ -1252,7 +1305,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.pageBack();
     await tester.pumpAndSettle();
-    await _openPage(tester, 'Benchmarks');
+    await _openBenchmarks(tester);
     final tool = tester.widget<SegmentedButton<String?>>(
       find.byType(SegmentedButton<String?>).first,
     );
@@ -1417,7 +1470,7 @@ void main() {
         ProgressorState(connection: _connected),
         deviceTools: false,
       );
-      await _openPage(tester, 'Benchmarks');
+      await _openBenchmarks(tester);
       expect(
         tester
             .widget<SegmentedButton<String?>>(
@@ -1443,6 +1496,19 @@ void main() {
       store.ready = stored.future;
       await tester.tap(button);
       await tester.tap(button);
+      await tester.pump();
+      // Nor a pull, which the save clears once stored.
+      expect(
+        tester
+            .widget<ButtonStyleButton>(
+              find.ancestor(
+                of: find.textContaining(RegExp(r'^(Pull Again|Start Pull)$')),
+                matching: find.bySubtype<ButtonStyleButton>(),
+              ),
+            )
+            .onPressed,
+        isNull,
+      );
       stored.complete();
     }
 
@@ -1452,11 +1518,11 @@ void main() {
       deviceTools: false,
       overrides: [benchmarkRecorderProvider.overrideWith(() => _Recorded(30))],
     );
-    await _openPage(tester, 'Benchmarks');
+    await _openBenchmarks(tester);
     await _select(tester, 'Photon');
     await _select(tester, 'Right');
     final log = ProviderScope.containerOf(
-      tester.element(find.byType(CrimpdeqScreen)),
+      tester.element(find.byType(BenchmarkScreen)),
     );
     Future<List<Benchmark>> benchmarks() async =>
         (await log.read(trainingLogProvider.future)).benchmarks;
@@ -1495,7 +1561,7 @@ void main() {
       ProgressorState(connection: _connected),
       deviceTools: false,
     );
-    await _openPage(tester, 'Benchmarks');
+    await _openBenchmarks(tester);
     // Photon's right hand is missing first.
     await tester.ensureVisible(find.text('Enter a held weight instead'));
     await tester.tap(find.text('Enter a held weight instead'));
@@ -1533,7 +1599,7 @@ void main() {
       ProgressorState(connection: _connected),
       deviceTools: false,
     );
-    await _openPage(tester, 'Benchmarks');
+    await _openBenchmarks(tester);
     await _select(tester, 'Spark');
     await _select(tester, 'Left');
     // Folded while a device is connected.
@@ -1593,7 +1659,7 @@ void main() {
       const ProgressorState(connection: DeviceConnection(bluetoothReady: true)),
       deviceTools: false,
     );
-    await _openPage(tester, 'Benchmarks');
+    await _openBenchmarks(tester);
     await _select(tester, 'Photon');
     await _select(tester, 'Right');
     await tester.enterText(find.widgetWithText(TextField, 'Weight (kg)'), '30');
@@ -1626,7 +1692,7 @@ void main() {
       ProgressorState(connection: _connected),
       deviceTools: false,
     );
-    await _openPage(tester, 'Benchmarks');
+    await _openBenchmarks(tester);
     // The right hand's best, its latest and none for the left hand.
     expect(find.text('30.0 kg'), findsOne);
     expect(find.text('26 Oct 2026'), findsOne);
@@ -2064,7 +2130,7 @@ void main() {
     expect(find.text('Connect your Crimpdeq to start.'), findsOne);
 
     // Without a device, a held weight, and the way to connect one.
-    await _openPage(tester, 'Benchmarks');
+    await _openBenchmarks(tester);
     expect(find.text('Connect your Crimpdeq'), findsOneWidget);
     expect(find.text('Start Pull'), findsNothing);
     expect(find.text('Save Hold'), findsOneWidget);
@@ -2102,7 +2168,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(_chipSelected(tester, 'Power'), isTrue);
 
-    await _openPage(tester, 'Benchmarks');
+    await _openBenchmarks(tester);
     await tester.ensureVisible(find.text('Enter a held weight instead'));
     await tester.tap(find.text('Enter a held weight instead'));
     await tester.pumpAndSettle();
@@ -2113,6 +2179,8 @@ void main() {
     await tester.ensureVisible(save);
     expect(tester.widget<OutlinedButton>(save).onPressed, isNotNull);
 
+    await tester.pageBack();
+    await tester.pumpAndSettle();
     await _openPage(tester, 'Workout');
     expect(_chipSelected(tester, 'Power'), isTrue);
   });
@@ -2605,19 +2673,16 @@ void main() {
   });
 
   testWidgets('blocks a live recording during a workout', (tester) async {
+    final workout = _FixedWorkout(const WorkoutState());
     await _pumpScreen(
       tester,
       ProgressorState(connection: _connected),
       deviceTools: false,
-      overrides: [
-        workoutProvider.overrideWith(
-          () => _FixedWorkout(
-            WorkoutState(plans: [strength], phase: WorkoutPhase.hold),
-          ),
-        ),
-      ],
+      overrides: [workoutProvider.overrideWith(() => workout)],
     );
     await _openLive(tester);
+    workout.set(WorkoutState(plans: [strength], phase: WorkoutPhase.hold));
+    await tester.pumpAndSettle();
     expect(find.text('Finish the workout or warm-up to start.'), findsOne);
     expect(
       tester
@@ -2948,7 +3013,7 @@ void main() {
   }
 
   testWidgets('shows the workout that starts on another page', (tester) async {
-    final workout = _FixedWorkout(const WorkoutState());
+    final workout = _SlowWorkout();
     SharedPreferences.setMockInitialValues({
       'training.benchmarks': '[$_benchmark]',
     });
@@ -2958,11 +3023,14 @@ void main() {
       deviceTools: false,
       overrides: [workoutProvider.overrideWith(() => workout)],
     );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Start Workout'));
     // The start awaits the device, meanwhile the user opens another page.
-    await _openPage(tester, 'Benchmarks');
-    workout.set(WorkoutState(plans: [strength], phase: WorkoutPhase.hold));
-    await tester.pump();
+    await _openBenchmarks(tester);
+    workout.started.complete();
+    await tester.pumpAndSettle();
 
+    expect(find.byType(BenchmarkScreen), findsNothing);
     expect(find.byType(NavigationBar), findsNothing);
     expect(find.text('HOLD'), findsOneWidget);
   });
@@ -3227,7 +3295,7 @@ void main() {
     expect(find.text('6.8 kg'), findsOne);
     expect(find.text('4.5 kg'), findsOne);
     expect(
-      find.text('23% of your Right 30.0 kg and Left 20.0 kg benchmarks.'),
+      find.text('23% of your best 5 s: right 30.0 kg, left 20.0 kg.'),
       findsOne,
     );
 
