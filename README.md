@@ -68,12 +68,12 @@ A Flutter app for calibrating, testing and communicating with [Crimpdeq](https:/
   - 5 s benchmark, from the Measure page: 5-second-max pulls, with the same live graph, which stop once released, or held
     weights; each tool shows the personal best of each hand, their progress over time and the
     history
-  - History: workouts on each tool's force curve, and a log like Frez's: each workout with both
-    hands together, its time, time under load, effort, workload (force × time held) and place in
-    its month; each hand's force, holds and change since its previous workout of the same type;
-    and in its details,
-    every rep's target, time held and force, stored on the device. Custom workouts have their own
-    filter, and stay out of the force curves and the workout suggestions
+  - History: the latest workout first, with both hands together, each hand's force, holds and
+    change since its previous workout of the same type. Its details have the time, time under
+    load, effort, workload (force × time held), and every rep's target, time held and force,
+    stored on the device. The force curve of each tool, with its workouts, opens from the same
+    page. Custom workouts have their own filter, and stay out of the force curves and the workout
+    suggestions
 - Schedule, in the app bar menu: the rest between gripper workouts (1 h by default, as HoG
   Academy sets for the first 30 sessions on each gripper), which the Workout page counts down
   before a workout with the other gripper, optionally with a notification when it is over; and

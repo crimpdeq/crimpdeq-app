@@ -116,19 +116,22 @@ class _HistoryTabState extends ConsumerState<HistoryTab> {
               tool: tool,
               onToolChanged: (tool) => setState(() => _selected = tool),
             ),
-            for (final tool in curveTools) ...[
-              const SizedBox(height: 16),
-              _ToolForceCurve(
-                tool: tool,
-                benchmarks: log.benchmarks,
-                workouts: [
-                  for (final (:session, monthNumber: _) in shown)
-                    if (session.first.tool == tool) ...session,
-                ],
+            const SizedBox(height: 8),
+            if (curveTools.isNotEmpty)
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton.icon(
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (context) => _ForceCurvesPage(tools: curveTools),
+                    ),
+                  ),
+                  icon: const Icon(Icons.show_chart),
+                  label: Text(
+                    curveTools.length == 1 ? 'Force curve' : 'Force curves',
+                  ),
+                ),
               ),
-            ],
-            const SizedBox(height: 16),
-            Text('Workouts', style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 8),
             if (entries.isEmpty) Text('No workouts with $tool yet.'),
           ],
@@ -153,6 +156,35 @@ class _HistoryTabState extends ConsumerState<HistoryTab> {
           ifAbsent: () => 1,
         ),
     ];
+  }
+}
+
+/// The force curve of each of [tools], with its workouts.
+class _ForceCurvesPage extends ConsumerWidget {
+  const _ForceCurvesPage({required this.tools});
+
+  final List<String> tools;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final log = ref.watch(trainingLogProvider).value;
+    return DetailPage(
+      title: tools.length == 1 ? 'Force curve' : 'Force curves',
+      children: [
+        if (log != null)
+          for (final tool in tools) ...[
+            _ToolForceCurve(
+              tool: tool,
+              benchmarks: log.benchmarks,
+              workouts: [
+                for (final workout in log.workouts)
+                  if (workout.tool == tool) workout,
+              ],
+            ),
+            const SizedBox(height: 16),
+          ],
+      ],
+    );
   }
 }
 
@@ -275,10 +307,8 @@ class _SessionCard extends StatelessWidget {
             ],
           ),
           Text(_sessionLabel(session, monthNumber), style: textTheme.bodySmall),
-          const SizedBox(height: 12),
-          _SessionStats(session: session),
           for (final workout in session) ...[
-            const SizedBox(height: 14),
+            const SizedBox(height: 12),
             _HandSummary(workout: workout, previous: previous[workout]),
           ],
           if (first.notes.isNotEmpty) ...[
@@ -342,19 +372,7 @@ class _HandSummary extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                '${workout.hand.label} hand',
-                style: textTheme.titleSmall,
-              ),
-            ),
-            if (previous case final previous?)
-              if (workout.deltaChangeSince(previous) case final seconds?)
-                _Trend(seconds: seconds),
-          ],
-        ),
+        Text('${workout.hand.label} hand', style: textTheme.titleSmall),
         const SizedBox(height: 6),
         StatRow([
           StatTile(
@@ -368,54 +386,56 @@ class _HandSummary extends StatelessWidget {
                 ' / ${workout.meanTargetSeconds.round()} s',
           ),
           StatTile(
-            label: 'Avg Δ',
+            label: 'vs target',
             value: formatDelta(workout.meanDeltaSeconds, 's'),
             color: holdDeltaColor(context, workout.meanDeltaSeconds),
           ),
-          StatTile(
-            label: 'Reps held',
-            value: '${workout.repsHeld}/${workout.actualSeconds.length}',
-          ),
         ]),
-        const SizedBox(height: 8),
-        RepBars(
-          targets: workout.targetSeconds
-              .take(workout.actualSeconds.length)
-              .toList(),
-          actual: workout.actualSeconds,
-          color: sectionColors[workout.section]!,
-        ),
+        if (previous != null) ...[
+          const SizedBox(height: 4),
+          _Trend(workout: workout, previous: previous),
+        ],
       ],
     );
   }
 }
 
-/// Change of the mean Δ since the previous workout with the tool and hand.
+/// Change of the force, and of the holds against their targets, since the
+/// previous workout of the same type.
 class _Trend extends StatelessWidget {
-  const _Trend({required this.seconds});
+  const _Trend({required this.workout, required this.previous});
 
-  final double seconds;
+  final WorkoutRecord workout;
+  final WorkoutRecord previous;
 
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
-    final color = deltaColor(context, seconds) ?? textTheme.bodySmall?.color;
+    final kg = switch ((workout.forceKg, previous.forceKg)) {
+      (final now?, final before?) => now - before,
+      _ => null,
+    };
+    final seconds = workout.deltaChangeSince(previous);
+    final change = seconds ?? kg;
+    if (change == null) return const SizedBox.shrink();
+    final color = deltaColor(context, change) ?? textTheme.bodySmall?.color;
     return Row(
-      mainAxisSize: MainAxisSize.min,
       children: [
         Icon(
-          seconds > 0
+          change > 0
               ? Icons.trending_up
-              : seconds < 0
+              : change < 0
               ? Icons.trending_down
               : Icons.trending_flat,
           size: 16,
           color: color,
         ),
         const SizedBox(width: 4),
-        Text(
-          '${formatDelta(seconds, 's')} vs previous',
-          style: textTheme.bodySmall?.copyWith(color: color),
+        Expanded(
+          child: Text(
+            '${[if (kg != null) formatDelta(kg, 'kg'), if (seconds != null) 'holds ${formatDelta(seconds, 's')}'].join(', ')} vs previous',
+            style: textTheme.bodySmall?.copyWith(color: color),
+          ),
         ),
       ],
     );
@@ -561,7 +581,7 @@ class _HandDetails extends StatelessWidget {
           ),
           StatTile(label: 'Target', value: formatKg(workout.targetForceKg)),
           StatTile(
-            label: 'Avg Δ',
+            label: 'vs target',
             value: formatDelta(workout.meanDeltaSeconds, 's'),
             color: holdDeltaColor(context, workout.meanDeltaSeconds),
           ),
@@ -583,7 +603,7 @@ class _HandDetails extends StatelessWidget {
         ),
         if (previous != null)
           Text(
-            'vs ${formatDate(previous.date)}: ${[if (forceKg != null && previousKg != null) 'force ${formatDelta(forceKg - previousKg, 'kg')}', if (workout.deltaChangeSince(previous) case final seconds?) 'Avg Δ ${formatDelta(seconds, 's')}', 'workload ${formatDelta(workout.workloadKgS - previous.workloadKgS, 'kg·s', digits: 0)}'].join(', ')}',
+            'vs ${formatDate(previous.date)}: ${[if (forceKg != null && previousKg != null) 'force ${formatDelta(forceKg - previousKg, 'kg')}', if (workout.deltaChangeSince(previous) case final seconds?) 'holds ${formatDelta(seconds, 's')}', 'workload ${formatDelta(workout.workloadKgS - previous.workloadKgS, 'kg·s', digits: 0)}'].join(', ')}',
             style: textTheme.bodySmall,
           ),
         if (forceKg != null)

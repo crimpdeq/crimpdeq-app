@@ -257,6 +257,7 @@ void main() {
 
     expect(find.text('Pockets'), findsOne);
     expect(find.textContaining('1/2 reps'), findsOne);
+    expect(find.text('Workload'), findsNothing);
     await _tap(tester, find.text('Pockets'));
     expect(find.text('60% of 25.5 kg = 15.3 kg'), findsOne);
     await _tap(tester, find.byTooltip('Delete'));

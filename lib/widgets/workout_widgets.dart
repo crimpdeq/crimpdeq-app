@@ -1331,7 +1331,7 @@ class _HandResults extends StatelessWidget {
             value: '${meanActual.round()} / ${meanTarget.round()} s',
           ),
           StatTile(
-            label: 'Avg Δ',
+            label: 'vs target',
             value: formatDelta(meanDelta, 's'),
             color: holdDeltaColor(context, meanDelta),
           ),
