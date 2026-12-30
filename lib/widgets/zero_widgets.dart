@@ -31,10 +31,13 @@ class _ZeroDialogState extends ConsumerState<_ZeroDialog> {
   static const _zeroKg = 0.05;
 
   late final ProgressorNotifier _device = ref.read(progressorProvider.notifier);
-  final _detector = SteadyLoadDetector();
+  SteadyLoadDetector _detector = SteadyLoadDetector();
   StreamSubscription<List<WeightMeasurement>>? _samples;
   late final bool _startedMeasurement;
   bool _zeroing = false;
+
+  /// The tare did not reach the device.
+  bool _failed = false;
   bool _closed = false;
 
   @override
@@ -59,9 +62,20 @@ class _ZeroDialogState extends ConsumerState<_ZeroDialog> {
     if (_zeroing || _closed || !_detector.add(samples)) return;
     if (_detector.steadyLoadKg!.abs() > _zeroKg) {
       setState(() => _zeroing = true);
-      await _device.tareScale();
+      final zeroed = await _device.tareScale();
+      if (!mounted) return;
+      if (!zeroed) {
+        // Waits for the user, instead of a loop of failing tares.
+        setState(() => _failed = true);
+        return;
+      }
     }
     await _close(true);
+  }
+
+  void _retry() {
+    _detector = SteadyLoadDetector();
+    setState(() => _zeroing = _failed = false);
   }
 
   Future<void> _close(bool goOn) async {
@@ -83,39 +97,48 @@ class _ZeroDialogState extends ConsumerState<_ZeroDialog> {
     final currentKg = ref.watch(
       progressorProvider.select((state) => state.measurement.currentKg),
     );
-    final textTheme = Theme.of(context).textTheme;
+    final theme = Theme.of(context);
+    final busy = _zeroing && !_failed;
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && !_zeroing) _close(false);
+        if (!didPop && !busy) _close(false);
       },
       child: AlertDialog(
-        title: Text(_zeroing ? 'Zeroing…' : 'Let go of the Crimpdeq'),
+        title: Text(busy ? 'Zeroing…' : 'Let go of the Crimpdeq'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Text(
-              'Leave the strap or grip hanging. It starts from zero once the '
-              'reading holds still for a second.',
-            ),
+            if (_failed)
+              Text(
+                'The Crimpdeq did not zero. Try again, or skip it.',
+                style: TextStyle(color: theme.colorScheme.error),
+              )
+            else
+              const Text(
+                'Leave the strap or grip hanging. It starts from zero once the '
+                'reading holds still for a second.',
+              ),
             const SizedBox(height: 16),
             Text(
               currentKg == null ? '—' : formatKg(currentKg),
-              style: textTheme.headlineMedium,
+              style: theme.textTheme.headlineMedium,
               textAlign: TextAlign.center,
             ),
           ],
         ),
         actions: [
           TextButton(
-            onPressed: _zeroing ? null : () => _close(false),
+            onPressed: busy ? null : () => _close(false),
             child: const Text('Cancel'),
           ),
           TextButton(
-            onPressed: _zeroing ? null : () => _close(true),
+            onPressed: busy ? null : () => _close(true),
             child: const Text('Skip'),
           ),
+          if (_failed)
+            TextButton(onPressed: _retry, child: const Text('Try Again')),
         ],
       ),
     );

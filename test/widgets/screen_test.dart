@@ -62,7 +62,10 @@ class _FakeProgressor extends ProgressorNotifier {
   Future<void> startMeasurement() async => calls.add('start');
 
   @override
-  Future<void> tareScale() async => calls.add('tare');
+  Future<bool> tareScale() async {
+    calls.add('tare');
+    return true;
+  }
 
   @override
   Future<void> defaultCalibration() async => calls.add('defaultCalibration');

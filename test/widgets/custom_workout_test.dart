@@ -59,9 +59,14 @@ class _Progressor extends ProgressorNotifier {
       state = state.copyWith.measurement(isMeasuring: false);
 
   int tares = 0;
+  bool tareFails = false;
 
   @override
-  Future<void> tareScale() async => tares++;
+  Future<bool> tareScale() async {
+    if (tareFails) return false;
+    tares++;
+    return true;
+  }
 
   /// Samples of [kg] every 100 ms.
   void pull(double kg, double seconds) {
@@ -352,6 +357,22 @@ void main() {
     await _tap(tester, _button('Stop'));
     expect(measuring(), isFalse);
 
+    // A tare that fails waits for the user, without starting.
+    progressor.tareFails = true;
+    await _tap(tester, _button('Start Test'));
+    progressor.pull(0.4, 1.2);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('did not zero'), findsOne);
+    expect(recording().recording, isFalse);
+    progressor.tareFails = false;
+    await tester.tap(find.text('Try Again'));
+    await tester.pump();
+    progressor.pull(0.4, 1.2);
+    await tester.pumpAndSettle();
+    expect(progressor.tares, 2);
+    expect(recording().recording, isTrue);
+    await _tap(tester, _button('Stop'));
+
     // Not while the load moves, which the user can skip or cancel.
     await _tap(tester, _button('Start Test'));
     for (var i = 0; i < 20; i++) {
@@ -374,7 +395,7 @@ void main() {
     await tester.tap(find.text('Skip'));
     await tester.pumpAndSettle();
     expect(recording().recording, isTrue);
-    expect(progressor.tares, 1);
+    expect(progressor.tares, 2);
   });
 
   testWidgets('measures a peak without a grip, then saves it as its max', (
