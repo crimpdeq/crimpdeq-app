@@ -274,6 +274,31 @@ void main() {
     await dispose(tester, container);
   });
 
+  testWidgets('sends no status read once a measurement starts meanwhile', (
+    tester,
+  ) async {
+    ble.unanswered.addAll([
+      ControlOpCode.getSampleRate,
+      ControlOpCode.getBatteryStatus,
+      ControlOpCode.sampleBattery,
+    ]);
+    final container = await connect(tester);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(ble.writeCount(ControlOpCode.sampleBattery), 1);
+    unawaited(container.read(progressorProvider.notifier).startMeasurement());
+    await tester.pump();
+
+    // The voltage, 3900 mV, once it already measures.
+    ble.notify([0, 4, 0x3c, 0x0f, 0, 0]);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(
+      container.read(progressorProvider).deviceInfo.batteryMillivolts,
+      3900,
+    );
+    expect(ble.writeCount(ControlOpCode.getBatteryStatus), 0);
+    await dispose(tester, container);
+  });
+
   // The second previous measurement passed half the u32 range, where the jump
   // back after the start looks like a wrap.
   for (final staleMs in [5000, 2400000]) {

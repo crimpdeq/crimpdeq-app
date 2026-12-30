@@ -803,15 +803,8 @@ class ProgressorNotifier extends _$ProgressorNotifier {
   Future<void> _readBattery() async {
     // A Tindeq Progressor must stop measuring before it samples the battery.
     // The Crimpdeq fuel gauge status needs no sample, so long workouts keep
-    // it current. The status command came with the sample rate one, which the
-    // connection asks for: a Tindeq Progressor knows neither, and stops
-    // streaming after the status command (issue #47).
-    if (state.measurement.isMeasuring) {
-      if (state.deviceInfo.sampleRate != null) {
-        await _send(ControlOpCode.getBatteryStatus);
-      }
-      return;
-    }
+    // it current.
+    if (state.measurement.isMeasuring) return _readBatteryStatus();
     final connectionId = _connectionId;
     final payload = await _request(ControlOpCode.sampleBattery);
     if (payload == null || connectionId != _connectionId) return;
@@ -823,6 +816,18 @@ class ProgressorNotifier extends _$ProgressorNotifier {
       );
     } on FormatException catch (e) {
       _log('Invalid battery response: ${e.message}');
+    }
+    // A measurement can have started while the device sampled the battery.
+    await _readBatteryStatus();
+  }
+
+  /// Asks for the fuel gauge status, unless it could stop the measurement.
+  /// The command came with the sample rate one, which the connection asks
+  /// for: a Tindeq Progressor knows neither, and stops streaming after the
+  /// status command (issue #47).
+  Future<void> _readBatteryStatus() async {
+    if (state.measurement.isMeasuring && state.deviceInfo.sampleRate == null) {
+      return;
     }
     await _send(ControlOpCode.getBatteryStatus);
   }
