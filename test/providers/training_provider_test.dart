@@ -383,6 +383,36 @@ void main() {
     await workout.stop();
   });
 
+  testWidgets('keeps the pull of a workout stopped during it', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final container = _measuring();
+    addTearDown(container.dispose);
+    final workout = container.read(workoutProvider.notifier);
+    WorkoutState state() => container.read(workoutProvider);
+
+    // Not before a pull.
+    await workout.start([plan]);
+    workout.addSamples(_pull(0, 1, 0));
+    await workout.stopKeepingReps();
+    expect(state().phase, WorkoutPhase.hold);
+
+    workout.addSamples(_pull(12, 10, 1000));
+    await workout.stopKeepingReps();
+    expect(state().phase, WorkoutPhase.done);
+    expect(state().endedEarly, WorkoutEnd.stopped);
+    expect(state().actualSeconds.single, closeTo(9.9, 1e-9));
+    expect(state().repForcesKg.single, closeTo(12, 1e-9));
+
+    // A pull that starts as the user skips the rep is kept.
+    workout.reset();
+    await workout.start([plan]);
+    workout
+      ..addSamples([..._pull(0, 1, 20000), ..._pull(12, 1, 21000)])
+      ..skip();
+    expect(state().actualSeconds.single, closeTo(0.9, 1e-9));
+    await workout.stop();
+  });
+
   testWidgets('keeps the reps done of a stopped workout until saved', (
     tester,
   ) async {

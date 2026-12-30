@@ -276,13 +276,16 @@ class TargetWorkoutGraph extends StatelessWidget {
 /// Share of the target force a pull can miss it by and still be on target.
 const targetBandRatio = 0.05;
 
+bool isOnTarget(double kg, double targetKg) =>
+    (kg - targetKg).abs() <= targetKg * targetBandRatio;
+
 /// Lowest height of a filling live graph, with its legend, to show it.
 const _minFillChartHeight = 120.0;
 
 /// The force of the latest [ForceTrace.windowSeconds] over the time since
 /// the start, the newest at the right, under the current force, centered. With
 /// a [target], also its force, in green when on
-/// target, its band and the threshold the hold counts above. With a [peak],
+/// target, its band and the threshold that starts the hold. With a [peak],
 /// also the highest force. While the device sends no samples, it says so
 /// instead: the force now is unknown.
 class LiveForceGraph extends ConsumerWidget {
@@ -299,7 +302,9 @@ class LiveForceGraph extends ConsumerWidget {
 
   /// Null without a reading.
   final double? currentKg;
-  final ({double kg, double thresholdKg, CurveSection section})? target;
+
+  /// Its threshold is null when a pull does not have to pass it.
+  final ({double kg, double? thresholdKg, CurveSection section})? target;
 
   /// The highest force and when, which may be before the window.
   final FlSpot? peak;
@@ -331,20 +336,20 @@ class LiveForceGraph extends ConsumerWidget {
       peak?.y ?? 0.0,
       (highest, spot) => max(highest, spot.y),
     );
+    final thresholdKg = target?.thresholdKg;
     final legend = target == null
         ? null
         : _Legend([
             (colorScheme.primary, 'Force'),
             (targetColor!, 'Target ${formatKg(target.kg)}'),
-            (
-              targetColor.withValues(alpha: 0.7),
-              '${formatKg(target.thresholdKg)}: hold counts',
-            ),
+            if (thresholdKg != null)
+              (
+                targetColor.withValues(alpha: 0.7),
+                '${formatKg(thresholdKg)}: timer starts',
+              ),
           ]);
     final onTarget =
-        target != null &&
-        currentKg != null &&
-        (currentKg - target.kg).abs() <= target.kg * targetBandRatio;
+        target != null && currentKg != null && isOnTarget(currentKg, target.kg);
     final maxY = max((target?.kg ?? 8) * 1.25, peakKg * 1.1);
     final minY = _forceMinY(trace, maxY);
     final chart = LineChart(
@@ -381,15 +386,15 @@ class LiveForceGraph extends ConsumerWidget {
         extraLinesData: ExtraLinesData(
           horizontalLines: [
             if (peak != null) _peakLine(context, peak),
-            if (target != null) ...[
+            if (target != null)
               HorizontalLine(y: target.kg, color: targetColor, strokeWidth: 2),
+            if (thresholdKg != null)
               HorizontalLine(
-                y: target.thresholdKg,
+                y: thresholdKg,
                 color: targetColor!.withValues(alpha: 0.7),
                 strokeWidth: 1.5,
                 dashArray: [6, 4],
               ),
-            ],
           ],
         ),
         lineTouchData: const LineTouchData(enabled: false),

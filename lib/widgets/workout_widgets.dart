@@ -732,7 +732,7 @@ TimerView _openGripsTimerView(WorkoutState workout) {
   final targetKg = formatKg(plan.targetForceKg);
   final targets = workout.targetsOf(workout.current.plan);
   final bothHands = workout.plans.length > 1;
-  final hand = bothHands ? '${plan.hand.label} hand' : null;
+  final hand = '${plan.hand.label} hand';
   final planned = plan.targets()[rep - 1];
 
   // A rep well short of its target may be a pull ended by accident, and a
@@ -753,14 +753,12 @@ TimerView _openGripsTimerView(WorkoutState workout) {
     }
   }
   return (
-    position:
-        '${hand == null ? '' : '$hand · '}'
-        '${workout.phase == WorkoutPhase.hold ? 'Rep $rep of ${plan.reps}' : 'Rep ${rep - 1} of ${plan.reps} done'}',
+    position: workout.phase == WorkoutPhase.hold
+        ? '$hand · Rep $rep of ${plan.reps}'
+        : '${bothHands ? '$hand · ' : ''}Rep ${rep - 1} of ${plan.reps} done',
     grip: null,
-    puller: hand,
-    holding: 'Hold ${formatClock(target)} at $targetKg',
     next:
-        'Next: ${hand == null ? '' : '$hand, '}'
+        'Next: ${bothHands ? '$hand, ' : ''}'
         'rep $rep, ${formatClock(target)} at $targetKg'
         '${target == planned ? '' : ' (planned ${formatClock(planned)})'}',
     redo: redo,
@@ -769,6 +767,38 @@ TimerView _openGripsTimerView(WorkoutState workout) {
     targets: targets,
     actual: workout.actualSecondsOf(workout.current.plan),
   );
+}
+
+/// The force against its target, such as "0.4 kg above 8.0 kg", in green
+/// within the target band.
+class _ForceVsTarget extends ConsumerWidget {
+  const _ForceVsTarget({required this.targetKg});
+
+  /// Null without a target.
+  final double? targetKg;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final targetKg = this.targetKg;
+    final currentKg = _watchCurrentKg(ref);
+    final off = targetKg == null || currentKg == null
+        ? null
+        : currentKg - targetKg;
+    final onTarget = off != null && isOnTarget(currentKg!, targetKg!);
+    return Text(
+      targetKg == null
+          ? 'Keep pulling'
+          : off == null || onTarget
+          ? '${onTarget ? 'On target' : 'Target'}: ${formatKg(targetKg)}'
+          : '${formatKg(off.abs())} ${off > 0 ? 'above' : 'below'} '
+                '${formatKg(targetKg)}',
+      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+        color: onTarget ? gainColor(context) : null,
+        fontFeatures: const [FontFeature.tabularFigures()],
+      ),
+      textAlign: TextAlign.center,
+    );
+  }
 }
 
 /// Readable from the hangboard: the phase in its color, a large clock and
@@ -793,7 +823,8 @@ class _WorkoutTimer extends ConsumerWidget {
     final isConnected = watchConnected(ref);
     final notifier = ref.read(workoutProvider.notifier);
     final holdPhase = workout.phase == WorkoutPhase.hold;
-    final phaseColor = holdPhase ? gainColor(context) : colorScheme.primary;
+    final pulling = holdPhase && workout.holding;
+    final phaseColor = timerColor(context, workout.phase, pulling: pulling);
     final view = workout.custom == null
         ? _openGripsTimerView(workout)
         : customTimerView(workout);
@@ -810,21 +841,17 @@ class _WorkoutTimer extends ConsumerWidget {
           ? formatClock(remaining.ceil())
           : '+${formatClock((-remaining).floor())}';
       progress = (workout.heldSeconds / target).clamp(0, 1);
-      final pull = 'pull more than ${formatKg(thresholdKg)} to start the timer';
-      instruction = Text(
-        workout.holding
-            ? view.holding
-            : workout.waitingForRelease
-            ? 'Release the Crimpdeq, then pull to start the timer'
-            : switch (view.puller) {
-                final puller? => '$puller: $pull',
-                null => pull.replaceFirst('p', 'P'),
-              },
-        style: workout.holding
-            ? textTheme.bodyLarge
-            : textTheme.titleMedium?.copyWith(color: colorScheme.primary),
-        textAlign: TextAlign.center,
-      );
+      instruction = pulling
+          ? _ForceVsTarget(targetKg: view.targetKg)
+          : Text(
+              workout.waitingForRelease
+                  ? 'Release the Crimpdeq, then pull to start'
+                  : 'Pull more than ${formatKg(thresholdKg)} to start',
+              style: textTheme.titleMedium?.copyWith(
+                color: colorScheme.primary,
+              ),
+              textAlign: TextAlign.center,
+            );
       warning = null;
     } else {
       clock = formatClock(workout.restRemainingSeconds);
@@ -882,7 +909,7 @@ class _WorkoutTimer extends ConsumerWidget {
         target: switch (view.targetKg) {
           final kg? => (
             kg: kg,
-            thresholdKg: thresholdKg,
+            thresholdKg: holdPhase && !pulling ? thresholdKg : null,
             section: view.section,
           ),
           null => null,
@@ -899,7 +926,7 @@ class _WorkoutTimer extends ConsumerWidget {
             Row(
               children: [
                 PhasePill(
-                  label: holdPhase ? 'Hold' : 'Rest',
+                  label: timerLabel(workout.phase, pulling: pulling),
                   color: phaseColor,
                 ),
                 const SizedBox(width: 12),
@@ -960,21 +987,7 @@ class _WorkoutTimer extends ConsumerWidget {
               color: sectionColors[view.section]!,
             ),
             const SizedBox(height: 16),
-            // Before the pull, ending the rep is the same as skipping it. A
-            // release ends the hold too, so the button is a secondary one.
-            if (holdPhase && workout.holding)
-              OutlinedButton(
-                onPressed: notifier.finishRep,
-                style: OutlinedButton.styleFrom(
-                  minimumSize: const Size.fromHeight(48),
-                ),
-                child: Text(
-                  workout.heldSeconds < workout.target
-                      ? 'Failed Early'
-                      : 'Finished Now',
-                ),
-              )
-            else if (!holdPhase)
+            if (!holdPhase) ...[
               Row(
                 children: [
                   Expanded(
@@ -990,7 +1003,8 @@ class _WorkoutTimer extends ConsumerWidget {
                   if (redo != null) ...[const SizedBox(width: 8), redo],
                 ],
               ),
-            const SizedBox(height: 8),
+              const SizedBox(height: 8),
+            ],
             Row(
               children: [
                 Expanded(
@@ -998,8 +1012,9 @@ class _WorkoutTimer extends ConsumerWidget {
                     onPressed: () => _confirmStop(
                       context,
                       notifier,
-                      workout.actualSeconds.length,
+                      repsDone: workout.actualSeconds.length,
                       held: workout.anyRepHeld,
+                      pulling: workout.heldSeconds > 0,
                     ),
                     icon: const Icon(Icons.stop),
                     label: const Text('Stop'),
@@ -1007,11 +1022,19 @@ class _WorkoutTimer extends ConsumerWidget {
                 ),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: notifier.skip,
-                    icon: const Icon(Icons.skip_next),
-                    label: Text(holdPhase ? 'Skip Rep' : 'Skip Rest'),
-                  ),
+                  // A release ends the rep too, so its button is a secondary
+                  // one. Skipping it would lose the pull.
+                  child: pulling
+                      ? OutlinedButton.icon(
+                          onPressed: notifier.finishRep,
+                          icon: const Icon(Icons.check),
+                          label: const Text('End Rep'),
+                        )
+                      : OutlinedButton.icon(
+                          onPressed: notifier.skip,
+                          icon: const Icon(Icons.skip_next),
+                          label: Text(holdPhase ? 'Skip Rep' : 'Skip Rest'),
+                        ),
                 ),
               ],
             ),
@@ -1021,21 +1044,28 @@ class _WorkoutTimer extends ConsumerWidget {
     );
   }
 
+  /// Offers to keep the reps done, of which some [held], and the current pull.
   Future<void> _confirmStop(
     BuildContext context,
-    WorkoutNotifier notifier,
-    int repsDone, {
+    WorkoutNotifier notifier, {
+    required int repsDone,
     required bool held,
+    required bool pulling,
   }) async {
+    final done = '$repsDone rep${repsDone == 1 ? '' : 's'} done';
+    final toKeep = !held
+        ? 'this pull'
+        : pulling
+        ? 'the $done and this pull'
+        : 'the $done';
     final stop = await showDialog<_Stop>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Stop the workout?'),
         content: Text(
-          !held
-              ? 'No rep is held yet, so there is nothing to save.'
-              : 'Save the $repsDone rep${repsDone == 1 ? '' : 's'} done, or '
-                    'discard the workout.',
+          held || pulling
+              ? 'Save $toKeep, or discard the workout.'
+              : 'No rep is held yet, so there is nothing to save.',
         ),
         actions: [
           TextButton(
@@ -1044,12 +1074,12 @@ class _WorkoutTimer extends ConsumerWidget {
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, _Stop.discard),
-            child: Text(held ? 'Discard' : 'Stop'),
+            child: Text(held || pulling ? 'Discard' : 'Stop'),
           ),
-          if (held)
+          if (held || pulling)
             TextButton(
               onPressed: () => Navigator.pop(context, _Stop.keep),
-              child: const Text('Save Reps'),
+              child: Text(held ? 'Save Reps' : 'Save Pull'),
             ),
         ],
       ),

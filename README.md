@@ -51,7 +51,7 @@ A Flutter app for calibrating, testing and communicating with [Crimpdeq](https:/
     target, such as a pull ended by accident, can be redone during the rest after it, so a
     short first hold does not scale down the later targets. A lost connection does not end a
     workout or warm-up: its rests go on, and its holds count again once the Crimpdeq
-    reconnects. Stopping a workout saves or discards the reps done, if any was held, and
+    reconnects. Stopping a workout saves or discards the reps done and the current pull, if any was held, and
     results not saved yet, with their effort and notes, are still there when the app reopens.
     So are the reps done when the system closed the app during a workout, to save or discard
   - Custom workouts, beside the OpenGrips ones on the Workout page: ordered blocks, each with a

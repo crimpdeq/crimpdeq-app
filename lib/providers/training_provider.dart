@@ -854,10 +854,11 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
   void finishRep() => _endRep(_hold?.heldSeconds ?? 0, _hold?.meanKg);
 
   /// Skips the current hold, which counts as not held, or the current rest.
+  /// A pull that started meanwhile ends with its time held.
   void skip() {
     switch (state.phase) {
       case WorkoutPhase.hold:
-        _endRep(0, null);
+        finishRep();
       case WorkoutPhase.rest:
         _startHold(afterRest: true);
       case WorkoutPhase.idle || WorkoutPhase.done:
@@ -894,13 +895,24 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
     await _release();
   }
 
-  /// Ends the workout with the reps done so far, to save.
+  /// Ends the workout with the reps done so far, and the current pull, to
+  /// save.
   Future<void> stopKeepingReps() async {
-    if (!state.isRunning || state.actualSeconds.isEmpty) return;
+    final hold = _hold;
+    final pulled = hold != null && hold.heldUs > 0;
+    if (!state.isRunning || (state.actualSeconds.isEmpty && !pulled)) return;
+    final actualSeconds = [
+      ...state.actualSeconds,
+      if (pulled) hold.heldSeconds,
+    ];
     // Done first, so stopping the measurement does not restart it.
     state = state.copyWith(
       phase: WorkoutPhase.done,
-      endedEarly: WorkoutEnd.stopped,
+      actualSeconds: actualSeconds,
+      repForcesKg: [...state.repForcesKg, if (pulled) hold.meanKg],
+      endedEarly: actualSeconds.length == state.totalReps
+          ? null
+          : WorkoutEnd.stopped,
       endedAt: DateTime.now(),
     );
     await _release();
