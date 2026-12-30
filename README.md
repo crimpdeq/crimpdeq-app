@@ -55,8 +55,10 @@ A Flutter app for calibrating, testing and communicating with [Crimpdeq](https:/
     results not saved yet, with their effort and notes, are still there when the app reopens.
     So are the reps done when the system closed the app during a workout, to save or discard
   - Custom workouts, beside the OpenGrips ones on the Workout page: ordered blocks, each with a
-    grip, a hand, its sets, reps, hold and rest times, and a target as a percentage of that
-    hand's max on that grip, or none. The targets follow a new max from the next workout on. The
+    grip, a hand, its sets, reps, hold and rest times, and a target: a percentage of that hand's
+    max on that grip, a force in kg, or none, as one value or a range. After each set, the timer
+    shows how much of the time was in range. The percentages follow a new max from the next
+    workout on. The
     same timer runs them, with fixed times: a hold ends at its time or a second after you let go,
     and the next one waits for a release. Results keep the grips, maxes and targets the workout
     ran with. Without a Crimpdeq, a custom workout can run on its timer only, with a countdown

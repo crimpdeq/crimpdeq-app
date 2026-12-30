@@ -714,6 +714,10 @@ sealed class WorkoutState with _$WorkoutState {
     /// Mean force of each rep done, null for a rep not held.
     @Default([]) List<double?> repForcesKg,
 
+    /// Time held on the target in each rep done of a [custom] workout, null
+    /// without a target.
+    @Default([]) List<double?> repInRangeSeconds,
+
     /// The effort rated for the results, 1 (easy) to 10 (extreme), null until
     /// rated.
     int? perceivedExertion,

@@ -978,7 +978,8 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
   }
 
   /// Ends the current hold with the time held so far.
-  void finishRep() => _endRep(_heldSeconds, _hold?.meanKg);
+  void finishRep() =>
+      _endRep(_heldSeconds, _hold?.meanKg, _hold?.inRangeSeconds);
 
   /// The time held so far in the current hold.
   double get _heldSeconds =>
@@ -1023,6 +1024,7 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
     state = state.copyWith(
       actualSeconds: state.actualSeconds.sublist(0, done),
       repForcesKg: state.repForcesKg.sublist(0, done),
+      repInRangeSeconds: state.repInRangeSeconds.sublist(0, done),
     );
     if (state.measured) {
       _startHold(afterRest: false);
@@ -1057,6 +1059,10 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
       phase: WorkoutPhase.done,
       actualSeconds: actualSeconds,
       repForcesKg: [...state.repForcesKg, if (pulled) _hold?.meanKg],
+      repInRangeSeconds: [
+        ...state.repInRangeSeconds,
+        if (pulled) _hold?.inRangeSeconds,
+      ],
       endedEarly: actualSeconds.length == state.totalReps
           ? null
           : WorkoutEnd.stopped,
@@ -1087,6 +1093,7 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
       'custom': workout.custom,
       'actualSeconds': workout.actualSeconds,
       'repForcesKg': workout.repForcesKg,
+      'repInRangeSeconds': workout.repInRangeSeconds,
       'endedEarly':
           (workout.isRunning ? WorkoutEnd.appClosed : workout.endedEarly)?.name,
       'startedAt': workout.startedAt!.toIso8601String(),
@@ -1126,6 +1133,16 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
       ],
       repForcesKg: [
         for (final kg in json['repForcesKg']! as List) (kg as num?)?.toDouble(),
+      ],
+      repInRangeSeconds: [
+        // Not kept up to app 4.2.
+        for (final seconds
+            in json['repInRangeSeconds'] as List? ??
+                List<Object?>.filled(
+                  (json['repForcesKg']! as List).length,
+                  null,
+                ))
+          (seconds as num?)?.toDouble(),
       ],
       endedEarly: switch (json['endedEarly'] as String?) {
         final name? => WorkoutEnd.values.byName(name),
@@ -1230,6 +1247,7 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
                     : workout.endedEarly,
                 heldSeconds: workout.actualSeconds,
                 forcesKg: workout.repForcesKg,
+                inRangeSeconds: workout.repInRangeSeconds,
                 perceivedExertion: perceivedExertion,
                 notes: notes,
               ),
@@ -1348,6 +1366,10 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
       _hold = HoldTracker(
         thresholdKg: _thresholdKg,
         waitForRelease: !afterRest || leftOn || !released,
+        target: switch (state.custom) {
+          final run? => run.blockOf(state.customHold).target,
+          null => null,
+        },
       );
     } else {
       // Its seconds count from now.
@@ -1364,7 +1386,7 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
     if (cue) _cue(WorkoutCue.go);
   }
 
-  void _endRep(double heldSeconds, double? forceKg) {
+  void _endRep(double heldSeconds, double? forceKg, double? inRangeSeconds) {
     if (state.phase != WorkoutPhase.hold) return;
     if (state.custom == null) {
       _restedSeconds[state.plan.hand] = 0;
@@ -1380,6 +1402,7 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
       phase: last ? WorkoutPhase.done : WorkoutPhase.hold,
       actualSeconds: [...state.actualSeconds, heldSeconds],
       repForcesKg: [...state.repForcesKg, forceKg],
+      repInRangeSeconds: [...state.repInRangeSeconds, inRangeSeconds],
       endedAt: last ? DateTime.now() : null,
     );
     if (!last) {

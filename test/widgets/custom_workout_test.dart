@@ -233,7 +233,7 @@ void main() {
     expect(find.text('1 to 3600'), findsOne);
     await _type(tester, _field('Hold (s)'), '5');
     await _type(tester, _field('Rep rest (s)'), '10');
-    await _type(tester, _field('Intensity (% of max)'), '60');
+    await _type(tester, _field('Target (% of max)'), '60');
     expect(find.text('20 s'), findsOne);
 
     await _tap(tester, _button('Save Workout'));
@@ -556,6 +556,56 @@ void main() {
     await _tap(tester, find.text('Archived (1)'));
     await _tap(tester, _button('Restore'));
     expect(now().grips.first.archived, isFalse);
+  });
+
+  testWidgets('trains in a range of kg without a max', (tester) async {
+    final (progressor, container) = await _pump(
+      tester,
+      stored: (
+        grips: const [edge],
+        maxes: const [],
+        templates: const [
+          WorkoutTemplate(id: 'a', name: 'Edges', blocks: [edgeBlock]),
+        ],
+        sessions: const [],
+      ),
+    );
+    await _openCustom(tester);
+    await _tap(tester, find.byTooltip('Workout actions'));
+    await _tap(tester, find.text('Edit'));
+    await _type(tester, _field('Up to (% of max)'), '60');
+    expect(find.text('71 to 100'), findsOne);
+    await _tap(tester, find.text('kg'));
+    await _tap(tester, _button('Save Workout'));
+    expect(find.text('Over 0, up to 500'), findsOne);
+    await _type(tester, _field('Target (kg)'), '10');
+    await _type(tester, _field('Up to (kg)'), '9');
+    expect(find.text('Over 10, up to 500'), findsOne);
+    await _type(tester, _field('Up to (kg)'), '12,5');
+    await _type(tester, _field('Reps'), '1');
+    // Past the message over the button.
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    await _tap(tester, _button('Save Workout'));
+
+    await _tap(tester, find.text('Edges'));
+    expect(find.text('10.0–12.5 kg'), findsOne);
+    await _tap(tester, _button('Start Workout'));
+    progressor
+      ..pull(0, 0.3)
+      ..pull(12, 3);
+    await tester.pump();
+    expect(find.text('On target: 10.0–12.5 kg'), findsOne);
+    progressor.pull(9, 1);
+    await tester.pump();
+    expect(find.text('1.0 kg below 10.0 kg'), findsOne);
+    progressor.pull(14, 4);
+    await tester.pump();
+    expect(find.textContaining('Last set: 2.9 s of 7.0 s in range'), findsOne);
+    await _tap(tester, _button('Stop'));
+    await _tap(tester, _button('Save Reps'));
+    expect(find.text('In range'), findsOne);
+    expect(container.read(customTrainingProvider).requireValue.maxes, isEmpty);
   });
 
   testWidgets('shows a shared workout and matches its grips', (tester) async {
