@@ -33,6 +33,12 @@ String formatClock(int seconds) =>
 /// as "0 s", and one precision keeps a column of holds alike.
 double shownHeldSeconds(double seconds) => (seconds * 10).round() / 10;
 
+/// What the force curve expects of a first hold at the mean force of a
+/// workout, beside its planned target.
+String formatExpectedHold(double forceKg, int seconds) =>
+    'At ${formatKg(forceKg)}, the force curve expects a first hold of '
+    '$seconds s.';
+
 /// "0.4 s", "7.5 s" or "46.3 s".
 String formatHeld(double seconds) =>
     '${shownHeldSeconds(seconds).toStringAsFixed(1)} s';
@@ -903,15 +909,15 @@ String formatFileDate(DateTime date) =>
 
 /// Shares [bytes] as the file [name] through the share sheet, or downloads it
 /// in a browser that cannot share files. [context] is where the sheet points
-/// on a tablet.
-Future<void> shareFile(
+/// on a tablet. Returns false when the user closed the sheet instead.
+Future<bool> shareFile(
   BuildContext context,
   Uint8List bytes, {
   required String name,
   required String mimeType,
-}) {
+}) async {
   final box = context.findRenderObject() as RenderBox?;
-  return SharePlus.instance.share(
+  final result = await SharePlus.instance.share(
     ShareParams(
       files: [XFile.fromData(bytes, mimeType: mimeType, name: name)],
       fileNameOverrides: [name],
@@ -920,6 +926,8 @@ Future<void> shareFile(
           : box.localToGlobal(Offset.zero) & box.size,
     ),
   );
+  // Where the choice is unknown, such as for a download, it counts as shared.
+  return result.status != ShareResultStatus.dismissed;
 }
 
 /// Whether a device is connected, which measuring needs.

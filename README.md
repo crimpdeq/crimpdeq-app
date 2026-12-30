@@ -23,7 +23,8 @@ A Flutter app for calibrating, testing and communicating with [Crimpdeq](https:/
   highest force so the peaks stay, and its attempts with the best and average, and exports every
   sample as CSV (`time_s,force_kg`) through the share sheet, or as a download in a browser that
   cannot share files. Finished recordings are kept on the device, to open, export or delete
-  later; the web keeps only the latest, until the page closes
+  later; the web keeps only the latest, until the page closes, and asks before a new one
+  replaces it unless it was exported
 - Training, following [OpenGrips](https://opengrips.xyz) with the Crimpdeq as the weight, on the
   navigation bar:
   - Warm-up: before climbing (Spark, then Photon) or before gripper training (a ramp on one

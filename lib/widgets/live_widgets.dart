@@ -18,11 +18,86 @@ const _tall = Size.fromHeight(56);
 
 /// The force as it is applied, with its maximum and attempts, recorded until
 /// finished, then saved to export.
-class LiveTab extends ConsumerWidget {
+class LiveTab extends ConsumerStatefulWidget {
   const LiveTab({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<LiveTab> createState() => _LiveTabState();
+}
+
+class _LiveTabState extends ConsumerState<LiveTab> {
+  final _exportKey = GlobalKey();
+
+  // A long recording takes a moment, in which a second tap would share twice.
+  bool _exporting = false;
+
+  /// Starts a recording, null when it cannot start.
+  VoidCallback? _start;
+
+  /// Shares the samples of the finished recording as a CSV file, or downloads
+  /// it on the web. Returns whether it did, and says why when it fails.
+  Future<bool> _export() async {
+    final messenger = ScaffoldMessenger.of(context);
+    final notifier = ref.read(liveRecorderProvider.notifier);
+    final recording = ref.read(liveRecorderProvider).current!;
+    final started = recording.startedAt;
+    String two(int value) => value.toString().padLeft(2, '0');
+    setState(() => _exporting = true);
+    try {
+      final csv = await forceCsvBytes(recording.samples);
+      final button = _exportKey.currentContext;
+      if (button == null || !button.mounted) return false;
+      // The share sheet of a tablet points at the button, which may be out of
+      // sight when a saved recording is opened.
+      await Scrollable.ensureVisible(button);
+      if (!button.mounted) return false;
+      final exported = await shareFile(
+        button,
+        csv,
+        name:
+            'crimpdeq-${formatFileDate(started)}-'
+            '${two(started.hour)}${two(started.minute)}${two(started.second)}'
+            '.csv',
+        mimeType: 'text/csv',
+      );
+      if (exported) notifier.markExported(recording);
+      return exported;
+    } catch (e) {
+      messenger
+        ..removeCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(content: Text('Could not export the recording: $e')),
+        );
+      return false;
+    } finally {
+      if (mounted) setState(() => _exporting = false);
+    }
+  }
+
+  /// Runs [replace], which replaces the recording shown. Asks first when it
+  /// is neither saved nor exported.
+  Future<void> _replace(VoidCallback replace) async {
+    final live = ref.read(liveRecorderProvider);
+    final current = live.current;
+    final unsaved =
+        current != null &&
+        current.samples.isNotEmpty &&
+        current.id == null &&
+        !live.exported &&
+        // Otherwise it is still being saved.
+        (live.saveError != null ||
+            _isTemporary(ref.read(recordingsDirectoryProvider)));
+    if (unsaved) {
+      final choice = await _askToReplace(context);
+      if (choice == null || !mounted) return;
+      if (choice == _Replaced.export && !await _export()) return;
+      if (!mounted) return;
+    }
+    replace();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final live = ref.watch(liveRecorderProvider);
     if (live.recording) {
       return const TimerLayout(child: _LiveRecordingCard());
@@ -35,11 +110,12 @@ class LiveTab extends ConsumerWidget {
     final blocked = training
         ? 'Finish the workout or warm-up to start.'
         : watchStartBlocked(ref);
-    final start = blocked == null
+    final start = _start = blocked == null
         ? ref.read(liveRecorderProvider.notifier).start
         : null;
     final current = live.current;
     final saveError = live.saveError;
+    final temporary = _isTemporary(ref.watch(recordingsDirectoryProvider));
     final theme = Theme.of(context);
     return ScrollingPage(
       child: Column(
@@ -50,7 +126,15 @@ class LiveTab extends ConsumerWidget {
             const SizedBox(height: 16),
           ],
           if (current != null && current.samples.isNotEmpty)
-            _RecordingResult(recording: current, onNewRecording: start)
+            _RecordingResult(
+              recording: current,
+              exportKey: _exportKey,
+              onExport: _exporting ? null : _export,
+              // The device can disconnect while it asks.
+              onNewRecording: _exporting || start == null
+                  ? null
+                  : () => _replace(() => _start?.call()),
+            )
           else
             TitledCard(
               title: 'Live force',
@@ -61,7 +145,9 @@ class LiveTab extends ConsumerWidget {
                     'See the force as you pull, with the highest one marked. '
                     'Each pull above ${formatKg(watchHoldThreshold(ref))} '
                     'counts as an attempt. Once started, tare the Crimpdeq '
-                    'unloaded. Once finished, export every sample as CSV.',
+                    'unloaded. Once finished, export every sample as CSV.'
+                    '${temporary ? ' Only the latest recording is kept, until '
+                              'you close this page.' : ''}',
                     style: theme.textTheme.bodySmall,
                   ),
                   const SizedBox(height: 16),
@@ -84,17 +170,28 @@ class LiveTab extends ConsumerWidget {
                 ],
               ),
             ),
+          if (temporary &&
+              current != null &&
+              current.samples.isNotEmpty &&
+              !live.exported) ...[
+            const SizedBox(height: 8),
+            Text(
+              'Export the recording to keep it: it is lost once you close '
+              'this page.',
+              style: theme.textTheme.bodyMedium,
+            ),
+          ],
           if (saveError != null) ...[
             const SizedBox(height: 8),
             Text(
-              'Could not save the recording: $saveError. Export it to keep '
-              'it.',
+              'Could not save the recording: $saveError.'
+              '${live.exported ? '' : ' Export it to keep it.'}',
               style: theme.textTheme.bodyMedium?.copyWith(
                 color: theme.colorScheme.error,
               ),
             ),
           ],
-          const _SavedRecordings(),
+          _SavedRecordings(onReplace: _exporting ? null : _replace),
         ],
       ),
     );
@@ -197,11 +294,19 @@ class _LiveRecordingCard extends ConsumerWidget {
 class _RecordingResult extends StatelessWidget {
   const _RecordingResult({
     required this.recording,
+    required this.exportKey,
+    required this.onExport,
     required this.onNewRecording,
   });
 
   /// Finished, with samples.
   final LiveRecording recording;
+
+  /// Of the export button, where the share sheet points on a tablet.
+  final Key exportKey;
+
+  /// Null while it exports.
+  final VoidCallback? onExport;
 
   /// Null when a recording cannot start.
   final VoidCallback? onNewRecording;
@@ -240,7 +345,13 @@ class _RecordingResult extends StatelessWidget {
             ),
           ],
           const SizedBox(height: 16),
-          _ExportButton(recording: recording),
+          FilledButton.icon(
+            key: exportKey,
+            onPressed: onExport,
+            icon: const Icon(Icons.ios_share),
+            label: const Text('Export CSV'),
+            style: FilledButton.styleFrom(minimumSize: _tall),
+          ),
           const SizedBox(height: 8),
           OutlinedButton.icon(
             onPressed: onNewRecording,
@@ -254,57 +365,39 @@ class _RecordingResult extends StatelessWidget {
   }
 }
 
-/// Shares the samples as a CSV file, or downloads it on the web. The share
-/// sheet points at it on a tablet.
-class _ExportButton extends StatefulWidget {
-  const _ExportButton({required this.recording});
+/// Whether finished recordings stay only until the page closes, as on the
+/// web, which does not save them.
+bool _isTemporary(AsyncValue<Object?> directory) =>
+    directory is AsyncData && directory.value == null;
 
-  final LiveRecording recording;
+/// What to do with a recording that another one would replace.
+enum _Replaced { export, discard }
 
-  @override
-  State<_ExportButton> createState() => _ExportButtonState();
-}
-
-class _ExportButtonState extends State<_ExportButton> {
-  // A long recording takes a moment, in which a second tap would share twice.
-  bool _exporting = false;
-
-  @override
-  Widget build(BuildContext context) => FilledButton.icon(
-    onPressed: _exporting ? null : _export,
-    icon: const Icon(Icons.ios_share),
-    label: const Text('Export CSV'),
-    style: FilledButton.styleFrom(minimumSize: _tall),
-  );
-
-  Future<void> _export() async {
-    final messenger = ScaffoldMessenger.of(context);
-    final started = widget.recording.startedAt;
-    String two(int value) => value.toString().padLeft(2, '0');
-    setState(() => _exporting = true);
-    try {
-      final csv = await forceCsvBytes(widget.recording.samples);
-      if (!mounted) return;
-      await shareFile(
-        context,
-        csv,
-        name:
-            'crimpdeq-${formatFileDate(started)}-'
-            '${two(started.hour)}${two(started.minute)}${two(started.second)}'
-            '.csv',
-        mimeType: 'text/csv',
-      );
-    } catch (e) {
-      messenger
-        ..removeCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(content: Text('Could not export the recording: $e')),
-        );
-    } finally {
-      if (mounted) setState(() => _exporting = false);
-    }
-  }
-}
+/// Asks what to do with a recording that is not saved or exported before
+/// another one replaces it. Null keeps it.
+Future<_Replaced?> _askToReplace(BuildContext context) => showDialog<_Replaced>(
+  context: context,
+  builder: (context) => AlertDialog(
+    title: const Text('Replace the recording?'),
+    content: const Text(
+      'It is not saved or exported, so its samples would be lost.',
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancel'),
+      ),
+      TextButton(
+        onPressed: () => Navigator.pop(context, _Replaced.discard),
+        child: const Text('Discard'),
+      ),
+      TextButton(
+        onPressed: () => Navigator.pop(context, _Replaced.export),
+        child: const Text('Export CSV'),
+      ),
+    ],
+  ),
+);
 
 /// Each attempt's start, time above the threshold and highest force, with
 /// the best and average of them.
@@ -378,13 +471,18 @@ class _AttemptsTable extends StatelessWidget {
 /// The recordings kept on the device, to open or delete. Nothing on the
 /// web, which does not keep them.
 class _SavedRecordings extends ConsumerWidget {
-  const _SavedRecordings();
+  const _SavedRecordings({required this.onReplace});
+
+  /// Runs what replaces the recording shown, once it may. Null while that one
+  /// exports.
+  final void Function(VoidCallback replace)? onReplace;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final saved = ref.watch(savedRecordingsProvider);
     final live = ref.watch(liveRecorderProvider);
     final notifier = ref.read(liveRecorderProvider.notifier);
+    final onReplace = this.onReplace;
     final textTheme = Theme.of(context).textTheme;
     final unreadable = saved.hasValue
         ? ref.read(savedRecordingsProvider.notifier).unreadable
@@ -419,9 +517,11 @@ class _SavedRecordings extends ConsumerWidget {
                         null => '—',
                       }}',
                     ),
-                    onTap: live.starting
+                    onTap: live.starting || onReplace == null
                         ? null
-                        : () => _open(context, notifier, recording),
+                        : () => onReplace(
+                            () => _open(context, notifier, recording),
+                          ),
                     trailing: IconButton(
                       tooltip: 'Delete recording',
                       icon: const Icon(Icons.delete_outline),

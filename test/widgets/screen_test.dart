@@ -120,6 +120,9 @@ class _FixedLive extends LiveRecorder {
   void set(LiveState live) => state = live;
 
   @override
+  Future<void> start() async => calls.add('start');
+
+  @override
   void resetPeak() => calls.add('resetPeak');
 
   @override
@@ -145,6 +148,74 @@ class _FixedSavedRecordings extends SavedRecordingsNotifier {
 
   @override
   Future<List<SavedRecording>> build() async => saved;
+}
+
+/// A finished live recording, neither saved nor exported.
+final _finishedRecording = LiveRecording(
+  startedAt: DateTime(2026, 10, 27, 7, 20, 5),
+  thresholdKg: 2,
+  trace: const [FlSpot(0, 1), FlSpot(64.9, 22.4)],
+  peak: const FlSpot(64.9, 22.45),
+  attempts: const [
+    (startSeconds: 3.2, seconds: 7.5, peakKg: 18),
+    (startSeconds: 61.6, seconds: 3.3, peakKg: 22.45),
+  ],
+  samples: const [
+    WeightMeasurement(weightKg: 1, timestampUs: 0),
+    WeightMeasurement(weightKg: 22.45, timestampUs: 64900000),
+  ],
+);
+
+/// The files handed to the share sheet, which answers with [results] in turn,
+/// then that it does not know.
+List<Map<Object?, Object?>> _mockShare(
+  WidgetTester tester, [
+  List<String> results = const [],
+]) {
+  final shared = <Map<Object?, Object?>>[];
+  final messenger = tester.binding.defaultBinaryMessenger;
+  final temp = Directory.systemTemp.createTempSync('crimpdeq_test');
+  addTearDown(() => temp.deleteSync(recursive: true));
+  messenger.setMockMethodCallHandler(
+    const MethodChannel('plugins.flutter.io/path_provider'),
+    (call) async => temp.path,
+  );
+  messenger.setMockMethodCallHandler(
+    const MethodChannel('dev.fluttercommunity.plus/share'),
+    (call) async {
+      shared.add(call.arguments as Map<Object?, Object?>);
+      return results.elementAtOrNull(shared.length - 1) ??
+          'dev.fluttercommunity.plus/share/unavailable';
+    },
+  );
+  addTearDown(() {
+    for (final channel in [
+      'plugins.flutter.io/path_provider',
+      'dev.fluttercommunity.plus/share',
+    ]) {
+      messenger.setMockMethodCallHandler(MethodChannel(channel), null);
+    }
+  });
+  return shared;
+}
+
+/// Taps the last Export CSV button, and waits for its file to be shared. It is
+/// written outside the fake async zone, like the question that led to it.
+Future<void> _tapExport(
+  WidgetTester tester,
+  List<Map<Object?, Object?>> shared,
+) async {
+  final before = shared.length;
+  await tester.runAsync(() async {
+    await tester.tap(find.text('Export CSV').last);
+    for (var i = 0; i < 50 && shared.length == before; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    // For its answer to arrive.
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+  });
+  await tester.pumpAndSettle();
+  expect(shared, hasLength(before + 1));
 }
 
 const _deviceId = '00:11:22:33:44:55';
@@ -239,6 +310,7 @@ Future<_FakeProgressor> _pumpScreen(
   bool deviceTools = true,
   List<Override> overrides = const [],
   FakeNotifications? notifications,
+  Directory? recordings,
 }) async {
   notifications ??= FakeNotifications();
   final fake = _FakeProgressor(state);
@@ -247,8 +319,8 @@ Future<_FakeProgressor> _pumpScreen(
       overrides: [
         progressorProvider.overrideWith(() => fake),
         trainingNotificationsProvider.overrideWithValue(notifications),
-        // Without saved live recordings, as on the web.
-        recordingsDirectoryProvider.overrideWith((ref) async => null),
+        // Without one, live recordings are not saved, as on the web.
+        recordingsDirectoryProvider.overrideWith((ref) async => recordings),
         ...overrides,
       ],
       child: MaterialApp(theme: buildDarkTheme(), home: const CrimpdeqScreen()),
@@ -1705,6 +1777,52 @@ void main() {
     expect(find.text('Left hand'), findsNothing);
   });
 
+  testWidgets('shows the planned first target of a saved workout', (
+    tester,
+  ) async {
+    String workout(int day, String planned) =>
+        '{"date":"2026-10-${day}T10:00:00.000","tool":"Photon",'
+        '"hand":"right","section":"strength","targetForceKg":12,'
+        '"forceKg":12,"restSeconds":20,"targetSeconds":[56,36],$planned'
+        '"actualSeconds":[50,36],"perceivedExertion":7,"notes":""}';
+    SharedPreferences.setMockInitialValues({
+      'training.benchmarks': '[$_benchmark]',
+      // The first one is from app 4.2, which did not keep the planned target.
+      'training.workouts':
+          '[${workout(26, '')},${workout(27, '"plannedFirstSeconds":50,')}]',
+    });
+    tester.view.physicalSize = const Size(2400, 4200);
+    addTearDown(tester.view.reset);
+    await _pumpScreen(
+      tester,
+      ProgressorState(connection: _connected),
+      deviceTools: false,
+    );
+    await _openPage(tester, 'History');
+    // 50 and 36 s held of 50 and 36 s planned; of 56 and 36 s expected.
+    expect(find.text('0.0 s'), findsOne);
+    expect(find.text('-3.0 s'), findsOne);
+    // Their deltas are against different targets.
+    expect(find.textContaining('vs previous'), findsNothing);
+
+    await tester.tap(find.text('Tue 27 Oct · 10:00'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('At 12.0 kg, the force curve expects a first hold of 56 s.'),
+      findsOne,
+    );
+    expect(
+      find.text('vs Mon 26 Oct · 10:00: force 0.0 kg, workload 0 kg·s'),
+      findsOne,
+    );
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Mon 26 Oct · 10:00'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('the planned one was not kept'), findsOne);
+  });
+
   testWidgets('draws each tool on the curve of its own benchmark', (
     tester,
   ) async {
@@ -2241,6 +2359,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('You can still save the reps done.'), findsOne);
     expect(find.text('Rate the effort to save.'), findsOne);
+    // Beside the planned target, as the history shows it once saved.
+    expect(
+      find.textContaining('At 12.0 kg, the force curve expects a first hold'),
+      findsOne,
+    );
     expect(save().onPressed, isNull);
   });
 
@@ -2512,53 +2635,14 @@ void main() {
   });
 
   testWidgets('exports a finished live recording as CSV', (tester) async {
-    final shared = <Map<Object?, Object?>>[];
-    final messenger = tester.binding.defaultBinaryMessenger;
-    final temp = Directory.systemTemp.createTempSync('crimpdeq_test');
-    addTearDown(() => temp.deleteSync(recursive: true));
-    messenger.setMockMethodCallHandler(
-      const MethodChannel('plugins.flutter.io/path_provider'),
-      (call) async => temp.path,
-    );
-    messenger.setMockMethodCallHandler(
-      const MethodChannel('dev.fluttercommunity.plus/share'),
-      (call) async {
-        shared.add(call.arguments as Map<Object?, Object?>);
-        return 'dev.fluttercommunity.plus/share/unavailable';
-      },
-    );
-    addTearDown(() {
-      for (final channel in [
-        'plugins.flutter.io/path_provider',
-        'dev.fluttercommunity.plus/share',
-      ]) {
-        messenger.setMockMethodCallHandler(MethodChannel(channel), null);
-      }
-    });
+    final shared = _mockShare(tester);
     await _pumpScreen(
       tester,
       ProgressorState(connection: _connected),
       deviceTools: false,
       overrides: [
         liveRecorderProvider.overrideWith(
-          () => _FixedLive(
-            LiveState(
-              current: LiveRecording(
-                startedAt: DateTime(2026, 10, 27, 7, 20, 5),
-                thresholdKg: 2,
-                trace: const [FlSpot(0, 1), FlSpot(64.9, 22.4)],
-                peak: const FlSpot(64.9, 22.45),
-                attempts: const [
-                  (startSeconds: 3.2, seconds: 7.5, peakKg: 18),
-                  (startSeconds: 61.6, seconds: 3.3, peakKg: 22.45),
-                ],
-                samples: const [
-                  WeightMeasurement(weightKg: 1, timestampUs: 0),
-                  WeightMeasurement(weightKg: 22.45, timestampUs: 64900000),
-                ],
-              ),
-            ),
-          ),
+          () => _FixedLive(LiveState(current: _finishedRecording)),
         ),
       ],
     );
@@ -2581,13 +2665,7 @@ void main() {
 
     await tester.ensureVisible(find.text('Export CSV'));
     await tester.pumpAndSettle();
-    // The file is written outside the fake async zone.
-    await tester.runAsync(() async {
-      await tester.tap(find.text('Export CSV'));
-      for (var i = 0; i < 50 && shared.isEmpty; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-      }
-    });
+    await _tapExport(tester, shared);
     final path = (shared.single['paths']! as List).single as String;
     expect(path, endsWith('/crimpdeq-2026-10-27-072005.csv'));
     expect(shared.single['mimeTypes'], ['text/csv']);
@@ -2595,6 +2673,117 @@ void main() {
       File(path).readAsStringSync(),
       'time_s,force_kg\n0.000000,1.000\n64.900000,22.450\n',
     );
+  });
+
+  testWidgets('asks before a recording that is not exported is replaced', (
+    tester,
+  ) async {
+    final shared = _mockShare(tester, ['']);
+    final live = _FixedLive(LiveState(current: _finishedRecording));
+    // Without saved recordings, as on the web.
+    await _pumpScreen(
+      tester,
+      ProgressorState(connection: _connected),
+      deviceTools: false,
+      overrides: [liveRecorderProvider.overrideWith(() => live)],
+    );
+    await _openLive(tester);
+    final notice = find.textContaining('Export the recording to keep it');
+    final question = find.text('Replace the recording?');
+    Future<void> startNew({bool toExport = false}) async {
+      await tester.ensureVisible(find.text('New Recording'));
+      await tester.pumpAndSettle();
+      Future<void> tap() => tester.tap(find.text('New Recording'));
+      await (toExport ? tester.runAsync(tap) : tap());
+      await tester.pumpAndSettle();
+    }
+
+    expect(notice, findsOne);
+    await startNew();
+    expect(question, findsOne);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(live.calls, isEmpty);
+
+    // Closing the share sheet keeps the recording.
+    await startNew(toExport: true);
+    await _tapExport(tester, shared);
+    expect(live.calls, isEmpty);
+    expect(notice, findsOne);
+
+    await startNew(toExport: true);
+    await _tapExport(tester, shared);
+    expect(live.calls, ['start']);
+    expect(notice, findsNothing);
+
+    // Exported, it starts without asking.
+    await startNew();
+    expect(question, findsNothing);
+    expect(live.calls, ['start', 'start']);
+
+    live.set(LiveState(current: _finishedRecording));
+    await tester.pumpAndSettle();
+    await startNew();
+    await tester.tap(find.text('Discard'));
+    await tester.pumpAndSettle();
+    expect(live.calls, ['start', 'start', 'start']);
+
+    live.set(const LiveState());
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Only the latest recording is kept'), findsOne);
+  });
+
+  testWidgets('asks before a recording that could not be saved is replaced', (
+    tester,
+  ) async {
+    final live = _FixedLive(LiveState(current: _finishedRecording));
+    await _pumpScreen(
+      tester,
+      ProgressorState(connection: _connected),
+      deviceTools: false,
+      recordings: Directory.systemTemp,
+      overrides: [
+        liveRecorderProvider.overrideWith(() => live),
+        savedRecordingsProvider.overrideWith(
+          () => _FixedSavedRecordings([
+            (
+              id: '1',
+              startedAt: DateTime(2026, 10, 26, 18, 5),
+              thresholdKg: 2,
+              seconds: 42,
+              peak: null,
+            ),
+          ]),
+        ),
+      ],
+    );
+    await _openLive(tester);
+    expect(
+      find.textContaining('Export the recording to keep it'),
+      findsNothing,
+    );
+    final saved = find.text('Mon 26 Oct · 18:05');
+    Future<void> open() async {
+      await tester.ensureVisible(saved);
+      await tester.pumpAndSettle();
+      await tester.tap(saved);
+      await tester.pumpAndSettle();
+    }
+
+    live.set(LiveState(current: _finishedRecording, saveError: 'Full'));
+    await tester.pumpAndSettle();
+    await open();
+    expect(find.text('Replace the recording?'), findsOne);
+    expect(live.calls, isEmpty);
+    await tester.tap(find.text('Discard'));
+    await tester.pumpAndSettle();
+    expect(live.calls, ['open 1']);
+
+    // A saved one is in the list, so nothing is lost.
+    live.set(LiveState(current: _finishedRecording.copyWith(id: '2')));
+    await tester.pumpAndSettle();
+    await open();
+    expect(live.calls, ['open 1', 'open 1']);
   });
 
   testWidgets('says that a damaged live recording is not listed', (

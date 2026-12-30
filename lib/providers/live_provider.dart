@@ -192,6 +192,14 @@ class LiveRecorder extends Notifier<LiveState> {
     }
   }
 
+  /// Notes that [recording] was exported, unless another one replaced it
+  /// meanwhile.
+  void markExported(LiveRecording recording) {
+    if (state.current?.startedAt == recording.startedAt) {
+      state = state.copyWith(exported: true);
+    }
+  }
+
   /// Shows a saved recording, with its samples, attempts and highest force.
   Future<void> open(SavedRecording saved) async {
     if (state.recording || state.starting) return;

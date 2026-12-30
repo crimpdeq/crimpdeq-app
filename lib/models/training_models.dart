@@ -175,6 +175,7 @@ class WorkoutRecord {
     required this.forceKg,
     required this.restSeconds,
     required this.targetSeconds,
+    required this.expectedFirstSeconds,
     required this.actualSeconds,
     required this.repForcesKg,
     required this.durationSeconds,
@@ -190,7 +191,13 @@ class WorkoutRecord {
       targetForceKg = (json['targetForceKg']! as num).toDouble(),
       forceKg = (json['forceKg'] as num?)?.toDouble(),
       restSeconds = json['restSeconds']! as int,
-      targetSeconds = (json['targetSeconds']! as List).cast<int>(),
+      targetSeconds = [
+        for (final (rep, seconds) in (json['targetSeconds']! as List).indexed)
+          (rep == 0 ? json[_plannedFirst] ?? seconds : seconds) as int,
+      ],
+      expectedFirstSeconds = json[_plannedFirst] == null
+          ? null
+          : (json['targetSeconds']! as List).first as int,
       actualSeconds = [
         for (final seconds in json['actualSeconds']! as List)
           (seconds as num).toDouble(),
@@ -213,8 +220,14 @@ class WorkoutRecord {
   final double? forceKg;
   final int restSeconds;
 
-  /// The first target is the one the ideal force curve predicts at [forceKg].
+  /// As trained: the first one planned, the later ones scaled to the first
+  /// hang. Without [expectedFirstSeconds], that is the first one instead.
   final List<int> targetSeconds;
+
+  /// The first hang the ideal force curve expects at [forceKg], which
+  /// OpenGrips takes as the first target. Null for the workouts saved up to
+  /// app 4.2, which kept it in place of the planned one.
+  final int? expectedFirstSeconds;
   final List<double> actualSeconds;
 
   /// Mean force of each rep, null for a rep not held. Null for the workouts
@@ -241,11 +254,16 @@ class WorkoutRecord {
       actualSeconds.every((seconds) => seconds >= 0 && seconds.isFinite) &&
       targetSeconds.length >= actualSeconds.length &&
       targetSeconds.every((seconds) => seconds >= 0) &&
+      (expectedFirstSeconds ?? 0) >= 0 &&
       (repForcesKg == null ||
           repForcesKg!.length == actualSeconds.length &&
               repForcesKg!.every((kg) => (kg ?? 0).isFinite)) &&
       perceivedExertion >= 1 &&
       perceivedExertion <= 10;
+
+  // Apart from the targets, whose first one stays the expected one, so the
+  // apps up to 4.2 read these workouts like their own.
+  static const _plannedFirst = 'plannedFirstSeconds';
 
   Map<String, Object?> toJson() => {
     'date': date.toIso8601String(),
@@ -255,7 +273,11 @@ class WorkoutRecord {
     'targetForceKg': targetForceKg,
     'forceKg': forceKg,
     'restSeconds': restSeconds,
-    'targetSeconds': targetSeconds,
+    'targetSeconds': switch (expectedFirstSeconds) {
+      final expected? => [expected, ...targetSeconds.skip(1)],
+      null => targetSeconds,
+    },
+    if (expectedFirstSeconds != null) _plannedFirst: targetSeconds.first,
     'actualSeconds': actualSeconds,
     'repForcesKg': repForcesKg,
     'durationSeconds': durationSeconds,
@@ -282,6 +304,13 @@ class WorkoutRecord {
 
   /// Mean of each rep's actual minus target hang.
   double get meanDeltaSeconds => meanActualSeconds - meanTargetSeconds;
+
+  /// Change of [meanDeltaSeconds] since [previous], null when only one of
+  /// them kept its planned first target: their deltas do not compare.
+  double? deltaChangeSince(WorkoutRecord previous) =>
+      (expectedFirstSeconds == null) == (previous.expectedFirstSeconds == null)
+      ? meanDeltaSeconds - previous.meanDeltaSeconds
+      : null;
 
   int get repsHeld => actualSeconds.where((seconds) => seconds > 0).length;
 
@@ -754,6 +783,13 @@ sealed class WorkoutState with _$WorkoutState {
   /// Targets of plan [plan], adapted to its first hang once it is over.
   List<int> targetsOf(int plan) =>
       plans[plan].targets(actualSecondsOf(plan).firstOrNull);
+
+  /// The first hang of plan [plan] that the ideal force curve expects at its
+  /// mean force, null without one.
+  int? expectedFirstSecondsOf(int plan) => switch (meanForceKgOf(plan)) {
+    final kg? when kg > 0 => idealFirstHangSeconds(kg, plans[plan].benchmarkKg),
+    _ => null,
+  };
 
   /// Mean force over the hangs of plan [plan], weighted by their duration.
   double? meanForceKgOf(int plan) {
