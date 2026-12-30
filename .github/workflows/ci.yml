@@ -7,6 +7,11 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# Outside pull requests each run gets its own group, so nothing on main is cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   check:
     name: Format, analyze and test

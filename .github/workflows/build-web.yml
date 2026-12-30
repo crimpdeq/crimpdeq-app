@@ -1,0 +1,62 @@
+name: Build web
+
+on:
+  push:
+    branches: [main]
+    # Lists what cannot affect this build, so an unknown path runs it.
+    paths: &build_inputs
+      - "**"
+      - "!android/**"
+      - "!ios/**"
+      - "!macos/**"
+      - "!windows/**"
+      - "!linux/**"
+      - "!test/**"
+      - "!integration_test/**"
+      - "!scripts/check-apk.sh"
+      - "!Makefile"
+      - "!LICENSE-*"
+      - "!**.md"
+      - "!.github/workflows/**"
+      - ".github/workflows/build-web.yml"
+  pull_request:
+    branches: [main]
+    paths: *build_inputs
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  web:
+    name: Web
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v7
+
+      - name: Install Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.3
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build release web
+        run: flutter build web --release
+
+      - name: Upload Web as artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: web
+          path: build/web
+          if-no-files-found: error
+          retention-days: 7

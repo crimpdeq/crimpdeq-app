@@ -1,17 +1,23 @@
-name: Build
+name: Build Android
 
 on:
   push:
     branches: [main]
+    # Lists what cannot affect this build, so an unknown path runs it.
     paths: &build_inputs
-      - "lib/**"
-      - "assets/**"
-      - "android/**"
-      - "web/**"
-      - "pubspec.yaml"
-      - "pubspec.lock"
-      - "scripts/check-apk.sh"
-      - ".github/workflows/build.yml"
+      - "**"
+      - "!web/**"
+      - "!ios/**"
+      - "!macos/**"
+      - "!windows/**"
+      - "!linux/**"
+      - "!test/**"
+      - "!integration_test/**"
+      - "!Makefile"
+      - "!LICENSE-*"
+      - "!**.md"
+      - "!.github/workflows/**"
+      - ".github/workflows/build-android.yml"
   pull_request:
     branches: [main]
     paths: *build_inputs
@@ -65,32 +71,3 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
-
-  web:
-    name: Web
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout source code
-        uses: actions/checkout@v7
-
-      - name: Install Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          flutter-version: 3.50.3
-          cache: true
-
-      - name: Install dependencies
-        run: flutter pub get
-
-      - name: Build release web
-        run: flutter build web --release
-
-      - name: Upload Web as artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: web
-          path: build/web
-          if-no-files-found: error
-          retention-days: 7
