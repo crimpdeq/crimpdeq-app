@@ -17,6 +17,7 @@ import 'package:crimpdeq/widgets/benchmark_widgets.dart';
 import 'package:crimpdeq/widgets/connection_widgets.dart';
 import 'package:crimpdeq/widgets/chart_widgets.dart';
 import 'package:crimpdeq/widgets/live_widgets.dart';
+import 'package:crimpdeq/widgets/measurement_widgets.dart';
 import 'package:crimpdeq/widgets/training_charts.dart';
 import 'package:crimpdeq/widgets/training_common.dart';
 import 'package:fl_chart/fl_chart.dart';
@@ -719,6 +720,19 @@ void main() {
       of: find.byType(NotifyIntervalCard),
       matching: find.byType(LineChart),
     );
+    // Not built out of view.
+    expect(chart, findsNothing);
+    await tester.scrollUntilVisible(
+      find.byType(NotifyIntervalCard),
+      200,
+      scrollable: find.descendant(
+        of: find.byType(MeasurementTab),
+        matching: find.byWidgetPredicate(
+          (widget) => widget is Scrollable && widget.axis == Axis.vertical,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
     expect(chart, findsOne);
 
     // An animation would draw every frame, up to the next reading.
