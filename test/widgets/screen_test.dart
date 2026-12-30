@@ -1328,6 +1328,45 @@ void main() {
     });
   }
 
+  testWidgets('saves a benchmark once for a second tap', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await _pumpScreen(
+      tester,
+      ProgressorState(connection: _connected),
+      deviceTools: false,
+      overrides: [benchmarkRecorderProvider.overrideWith(() => _Recorded(30))],
+    );
+    await _openPage(tester, 'Benchmarks');
+    await _select(tester, 'Photon');
+    await _select(tester, 'Right');
+    final log = ProviderScope.containerOf(
+      tester.element(find.byType(CrimpdeqScreen)),
+    );
+    Future<List<Benchmark>> benchmarks() async =>
+        (await log.read(trainingLogProvider.future)).benchmarks;
+
+    final pull = find.widgetWithText(FilledButton, 'Save Benchmark');
+    await tester.ensureVisible(pull);
+    // Both before the first one is stored and shown.
+    await tester.tap(pull);
+    await tester.tap(pull);
+    await tester.pumpAndSettle(const Duration(seconds: 5));
+    expect(await benchmarks(), hasLength(1));
+
+    await tester.ensureVisible(find.text('Enter a held weight instead'));
+    await tester.tap(find.text('Enter a held weight instead'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'Weight (kg)'), '30');
+    await tester.pumpAndSettle();
+    final hold = find.widgetWithText(OutlinedButton, 'Save Hold');
+    await tester.ensureVisible(hold);
+    await tester.pumpAndSettle();
+    await tester.tap(hold);
+    await tester.tap(hold);
+    await tester.pumpAndSettle();
+    expect(await benchmarks(), hasLength(2));
+  });
+
   testWidgets('moves to the next missing benchmark after a save', (
     tester,
   ) async {
