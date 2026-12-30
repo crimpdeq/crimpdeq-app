@@ -124,6 +124,138 @@ class _FirstSteps extends ConsumerWidget {
   }
 }
 
+/// The workout that starts next, from the choices of the user and their
+/// defaults.
+class _NextWorkout {
+  _NextWorkout._({
+    required this.tools,
+    required this.tool,
+    required this.hand,
+    required this.hands,
+    required this.benchmark,
+    required this.otherBenchmark,
+    required this.suggested,
+    required this.section,
+    required this.plan,
+    required this.defaults,
+  });
+
+  /// Null without a benchmark.
+  static _NextWorkout? of(TrainingLog log, WorkoutSetup setup) {
+    final tools = [
+      for (final tool in trainingTools)
+        if (log.benchmarks.any((benchmark) => benchmark.tool == tool)) tool,
+    ];
+    if (tools.isEmpty) return null;
+
+    // Repeats the last workout, unless a later benchmark unlocked another.
+    // Deleting the last benchmark of the selected tool removes it.
+    final latest = log.benchmarks.last;
+    final session = workoutSessions(log.workouts).lastOrNull;
+    final repeats =
+        session != null &&
+        session.first.date.isAfter(latest.date) &&
+        tools.contains(session.first.tool);
+    final tool = tools.contains(setup.tool)
+        ? setup.tool!
+        : repeats
+        ? session.first.tool
+        : latest.tool;
+    final hand = setup.hand ?? (repeats ? session.first.hand : latest.hand);
+    final otherHand = Hand.values.firstWhere((other) => other != hand);
+    final benchmark = bestBenchmark(log.benchmarks, tool, hand);
+    final otherBenchmark = bestBenchmark(log.benchmarks, tool, otherHand);
+    final suggested = benchmark == null
+        ? null
+        : suggestedSection(log.benchmarks, log.workouts, tool, hand);
+    final section = setup.section ?? suggested ?? CurveSection.endurance;
+    // An edited plan follows the current best benchmark. A new benchmark or
+    // workout can move the default tool, hand or section away from it.
+    final edited = setup.plan;
+    final defaults = WorkoutPlan.forSection(
+      tool: tool,
+      hand: hand,
+      section: section,
+      benchmarkKg: benchmark?.forceKg ?? 0,
+    );
+    return _NextWorkout._(
+      tools: tools,
+      tool: tool,
+      hand: hand,
+      hands:
+          setup.hands ??
+          (repeats && session.length > 1 && otherBenchmark != null
+              ? WorkoutHands.inTurn
+              : WorkoutHands.one),
+      benchmark: benchmark,
+      otherBenchmark: otherBenchmark,
+      suggested: suggested,
+      section: section,
+      plan:
+          edited != null &&
+              edited.tool == tool &&
+              edited.hand == hand &&
+              edited.section == section
+          ? edited.copyWith(benchmarkKg: defaults.benchmarkKg)
+          : defaults,
+      defaults: defaults,
+    );
+  }
+
+  /// Those with a benchmark of any hand.
+  final List<String> tools;
+  final String tool;
+  final Hand hand;
+  final WorkoutHands hands;
+
+  /// Null when [hand] has none on [tool], so there is nothing to start.
+  final Benchmark? benchmark;
+  final Benchmark? otherBenchmark;
+  final CurveSection? suggested;
+  final CurveSection section;
+  final WorkoutPlan plan;
+
+  /// The [plan] without the changes of the user.
+  final WorkoutPlan defaults;
+
+  Hand get otherHand => Hand.values.firstWhere((other) => other != hand);
+
+  bool get bothHands => hands != WorkoutHands.one;
+  bool get alternating => hands == WorkoutHands.alternating;
+  bool get missesOtherHand => bothHands && otherBenchmark == null;
+
+  /// Both hands train the plan, each at its own benchmark.
+  late final List<WorkoutPlan> plans = [
+    plan,
+    if (bothHands)
+      if (otherBenchmark case final benchmark?)
+        plan.copyWith(hand: otherHand, benchmarkKg: benchmark.forceKg),
+  ];
+
+  /// Both hands share the targets and the rest.
+  late final int alternateRest = alternateRestSeconds(plan);
+  bool get canAlternate => plan.restSeconds >= alternateRest;
+
+  double get lightestKg =>
+      plans.map((plan) => plan.targetForceKg).reduce((a, b) => a < b ? a : b);
+}
+
+_NextWorkout? _watchNextWorkout(WidgetRef ref, TrainingLog log) =>
+    _NextWorkout.of(log, ref.watch(workoutSetupProvider));
+
+ToolAndHand _toolAndHand(WidgetRef ref, _NextWorkout next) {
+  final notifier = ref.read(workoutSetupProvider.notifier);
+  return ToolAndHand(
+    tools: next.tools,
+    tool: next.tool,
+    hand: next.hand,
+    onToolChanged: notifier.selectTool,
+    onHandChanged: notifier.selectHand,
+  );
+}
+
+/// The next workout with its numbers, ready to start. What else it could be
+/// is in [_ChangeWorkoutPage].
 class _WorkoutSetup extends ConsumerWidget {
   const _WorkoutSetup({required this.log});
 
@@ -132,114 +264,37 @@ class _WorkoutSetup extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final textTheme = Theme.of(context).textTheme;
-    final setup = ref.watch(workoutSetupProvider);
-    final setupNotifier = ref.read(workoutSetupProvider.notifier);
-    final tools = [
-      for (final tool in trainingTools)
-        if (log.benchmarks.any((benchmark) => benchmark.tool == tool)) tool,
-    ];
-    if (tools.isEmpty) {
-      return const _SetupPage(child: _FirstSteps());
-    }
+    final next = _watchNextWorkout(ref, log);
+    if (next == null) return const _SetupPage(child: _FirstSteps());
 
-    // The latest benchmark by default, so a new benchmark unlocks workouts.
-    // Deleting the last benchmark of the selected tool removes it.
-    final latest = log.benchmarks.last;
-    final tool = tools.contains(setup.tool) ? setup.tool! : latest.tool;
-    final hand = setup.hand ?? latest.hand;
-    final benchmark = bestBenchmark(log.benchmarks, tool, hand);
+    final _NextWorkout(:tool, :hand, :otherHand, :section, :plan, :plans) =
+        next;
     final thresholdKg = watchHoldThreshold(ref);
-    final toolAndHand = ToolAndHand(
-      tools: tools,
-      tool: tool,
-      hand: hand,
-      onToolChanged: setupNotifier.selectTool,
-      onHandChanged: setupNotifier.selectHand,
-    );
     final info = InfoButton(
       title: 'How workouts work',
       content: _howWorkoutsWork(thresholdKg),
     );
+    final benchmark = next.benchmark;
     if (benchmark == null) {
       return _SetupPage(
         child: TitledCard(
           title: 'Next workout',
           trailing: info,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              toolAndHand,
-              const SizedBox(height: 16),
-              RecordBenchmark(
-                message:
-                    'Record a benchmark for $tool with the ${hand.label} '
-                    'hand to unlock its workouts.',
-              ),
-            ],
-          ),
+          child: _MissingBenchmark(next: next),
         ),
       );
     }
 
-    final workouts = [
-      for (final workout in log.workouts)
-        if (workout.tool == tool && workout.hand == hand) ?workout.withPoint,
-    ];
-    final suggested = suggestedSection(
-      log.benchmarks,
-      log.workouts,
-      tool,
-      hand,
-    )!;
-    final section = setup.section ?? suggested;
-    // An edited plan follows the current best benchmark. A new benchmark or
-    // workout can move the default tool, hand or section away from it.
-    final edited = setup.plan;
-    final defaults = WorkoutPlan.forSection(
-      tool: tool,
-      hand: hand,
-      section: section,
-      benchmarkKg: benchmark.forceKg,
-    );
-    final plan =
-        edited != null &&
-            edited.tool == tool &&
-            edited.hand == hand &&
-            edited.section == section
-        ? edited.copyWith(benchmarkKg: benchmark.forceKg)
-        : defaults;
-    final sessions = [
-      for (final (workout, point) in workouts.reversed)
-        if (CurveSection.of(point.forceKg, benchmark.forceKg) == section)
-          workout,
-    ];
-    final otherHand = Hand.values.firstWhere((other) => other != hand);
-    final otherBenchmark = bestBenchmark(log.benchmarks, tool, otherHand);
-    final bothHands = setup.hands != WorkoutHands.one;
-    final alternating = setup.hands == WorkoutHands.alternating;
-    // Both hands train the plan, each at its own benchmark.
-    final plans = [
-      plan,
-      if (bothHands && otherBenchmark != null)
-        plan.copyWith(hand: otherHand, benchmarkKg: otherBenchmark.forceKg),
-    ];
-    final missingOtherHand = bothHands && otherBenchmark == null;
-    // Both hands share the targets and the rest.
-    final alternateRest = alternateRestSeconds(plan);
-    final canAlternate = plan.restSeconds >= alternateRest;
-    final alternateBlocked = alternating && !canAlternate;
+    final alternateBlocked = next.alternating && !next.canAlternate;
     final best = plans.length == 1
         ? 'best 5 s, ${hand.label.toLowerCase()} hand: '
               '${formatKg(benchmark.forceKg)}'
         : 'best 5 s: ${[for (final plan in plans) '${plan.hand.label.toLowerCase()} ${formatKg(plan.benchmarkKg)}'].join(', ')}';
     // A hold only counts above the threshold, which a light target is not.
-    final lightestKg = plans
-        .map((plan) => plan.targetForceKg)
-        .reduce((a, b) => a < b ? a : b);
-    final holdsCount = lightestKg > thresholdKg;
+    final holdsCount = next.lightestKg > thresholdKg;
     final blocked =
         watchStartBlocked(ref) ??
-        (missingOtherHand
+        (next.missesOtherHand
             ? 'Record the ${otherHand.label} benchmark to start.'
             : alternateBlocked
             ? 'Alternate needs a longer rest to start.'
@@ -255,7 +310,7 @@ class _WorkoutSetup extends ConsumerWidget {
           context,
           () => ref
               .read(workoutProvider.notifier)
-              .start(plans, alternating: alternating),
+              .start(plans, alternating: next.alternating),
         ),
       ),
       child: Column(
@@ -268,51 +323,6 @@ class _WorkoutSetup extends ConsumerWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                toolAndHand,
-                const SizedBox(height: 12),
-                ChoiceSegments<WorkoutHands>(
-                  options: WorkoutHands.values,
-                  label: (hands) => hands.label,
-                  enabled: (hands) =>
-                      hands != WorkoutHands.alternating || canAlternate,
-                  selected: setup.hands,
-                  onSelected: setupNotifier.selectHands,
-                ),
-                if (bothHands) ...[
-                  const SizedBox(height: 4),
-                  Text(
-                    alternating
-                        ? 'Each rep with the ${hand.label} hand, then the '
-                              '${otherHand.label}: the other hand holds during '
-                              'each rest.'
-                        : 'Every rep with the ${hand.label} hand, then with '
-                              'the ${otherHand.label}.',
-                    style: textTheme.bodySmall,
-                  ),
-                  if (!canAlternate) ...[
-                    const SizedBox(height: 4),
-                    Text(
-                      'Alternate needs at least $alternateRest s of rest '
-                      'between reps: the other hand\'s longest hold, '
-                      '${formatDuration(alternateRest - alternateMarginSeconds)}, '
-                      'and ${alternateMarginSeconds ~/ 2} s to change hands '
-                      'each way. Raise the rest or shorten the first hold in '
-                      'Customize.',
-                      style: alternateBlocked
-                          ? textTheme.bodyMedium?.copyWith(
-                              color: Theme.of(context).colorScheme.error,
-                            )
-                          : textTheme.bodySmall,
-                    ),
-                  ],
-                ],
-                const SizedBox(height: 16),
-                _SectionChips(
-                  section: section,
-                  suggested: suggested,
-                  onSelected: setupNotifier.selectSection,
-                ),
-                const SizedBox(height: 20),
                 Row(
                   children: [
                     Expanded(
@@ -323,11 +333,20 @@ class _WorkoutSetup extends ConsumerWidget {
                         ),
                       ),
                     ),
-                    if (section == suggested)
+                    if (section == next.suggested)
                       Text('Suggested', style: textTheme.bodySmall),
                   ],
                 ),
-                const SizedBox(height: 8),
+                Text(switch (next.hands) {
+                  WorkoutHands.one => '$tool · ${hand.label} hand',
+                  WorkoutHands.inTurn =>
+                    '$tool · ${hand.label} hand, then '
+                        '${otherHand.label.toLowerCase()}',
+                  WorkoutHands.alternating =>
+                    '$tool · Alternating hands, '
+                        '${hand.label.toLowerCase()} first',
+                }, style: textTheme.titleSmall),
+                const SizedBox(height: 12),
                 StatRow([
                   for (final plan in plans)
                     StatTile(
@@ -349,7 +368,7 @@ class _WorkoutSetup extends ConsumerWidget {
                   StatTile(
                     label: 'Total',
                     value: formatClock(
-                      workoutSeconds(plans, alternating: alternating),
+                      workoutSeconds(plans, alternating: next.alternating),
                     ),
                   ),
                 ]),
@@ -359,7 +378,7 @@ class _WorkoutSetup extends ConsumerWidget {
                   'of your $best.',
                   style: textTheme.bodySmall,
                 ),
-                if (missingOtherHand) ...[
+                if (next.missesOtherHand) ...[
                   const SizedBox(height: 12),
                   RecordBenchmark(
                     message:
@@ -370,7 +389,7 @@ class _WorkoutSetup extends ConsumerWidget {
                 if (!holdsCount) ...[
                   const SizedBox(height: 8),
                   Text(
-                    'The ${formatKg(lightestKg)} target is too light to '
+                    'The ${formatKg(next.lightestKg)} target is too light to '
                     'start a hold above ${formatKg(thresholdKg)}. Choose a '
                     'heavier workout type or a lower threshold.',
                     style: textTheme.bodyMedium?.copyWith(
@@ -378,6 +397,19 @@ class _WorkoutSetup extends ConsumerWidget {
                     ),
                   ),
                 ],
+                const SizedBox(height: 16),
+                OutlinedButton.icon(
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (context) => const _ChangeWorkoutPage(),
+                    ),
+                  ),
+                  icon: const Icon(Icons.tune),
+                  label: const Text('Change Workout'),
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size.fromHeight(48),
+                  ),
+                ),
                 const SizedBox(height: 12),
                 Text(
                   'Tare it unloaded first. Each hold starts when you pull more '
@@ -388,163 +420,228 @@ class _WorkoutSetup extends ConsumerWidget {
               ],
             ),
           ),
-          const SizedBox(height: 16),
-          TitledCard(
-            title: 'Rep targets',
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                TargetWorkoutGraph(targets: plan.targets(), section: section),
-                _PlanSettings(
-                  plan: plan,
-                  section: section,
-                  edited: plan != defaults,
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 16),
-          TitledCard(
-            title: 'Force curve',
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                ForceCurveGraph(
-                  benchmarkKg: benchmark.forceKg,
-                  section: section,
-                  targetForceKg: plan.targetForceKg,
-                  workouts: [for (final (_, point) in workouts) point],
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  sessions.isEmpty
-                      ? 'No ${section.label} workouts yet.'
-                      : 'Latest ${section.label} workouts',
-                  style: textTheme.titleSmall,
-                ),
-                for (final workout in sessions.take(3))
-                  Text(
-                    '${formatDate(workout.date)} · '
-                    '${formatKg(workout.forceKg!)} · '
-                    '${formatDuration(workout.meanHangSeconds.round())} '
-                    'average hold',
-                    style: textTheme.bodySmall,
-                  ),
-              ],
-            ),
-          ),
         ],
       ),
     );
   }
 }
 
-/// The sections in one scrolling row, so the plan below stays near the top,
-/// with the selected one scrolled into view.
-class _SectionChips extends StatefulWidget {
-  const _SectionChips({
-    required this.section,
+/// The tool and hand to choose while the selected ones have no benchmark.
+class _MissingBenchmark extends ConsumerWidget {
+  const _MissingBenchmark({required this.next});
+
+  final _NextWorkout next;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      _toolAndHand(ref, next),
+      const SizedBox(height: 16),
+      RecordBenchmark(
+        message:
+            'Record a benchmark for ${next.tool} with the ${next.hand.label} '
+            'hand to unlock its workouts.',
+      ),
+    ],
+  );
+}
+
+/// The choices of the next workout: its tool, hands, type and targets.
+class _ChangeWorkoutPage extends ConsumerWidget {
+  const _ChangeWorkoutPage();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final log = ref.watch(trainingLogProvider).value;
+    final next = log == null ? null : _watchNextWorkout(ref, log);
+    return DetailPage(
+      title: 'Change workout',
+      children: [
+        if (next != null)
+          if (next.benchmark case final benchmark?)
+            ..._choices(context, ref, log!, next, benchmark)
+          else
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: _MissingBenchmark(next: next),
+              ),
+            ),
+        const SizedBox(height: 16),
+        FilledButton(
+          onPressed: () => Navigator.pop(context),
+          style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+          child: const Text('Done'),
+        ),
+      ],
+    );
+  }
+
+  List<Widget> _choices(
+    BuildContext context,
+    WidgetRef ref,
+    TrainingLog log,
+    _NextWorkout next,
+    Benchmark benchmark,
+  ) {
+    final theme = Theme.of(context);
+    final textTheme = theme.textTheme;
+    final setupNotifier = ref.read(workoutSetupProvider.notifier);
+    final _NextWorkout(:tool, :hand, :otherHand, :section, :plan) = next;
+    final workouts = [
+      for (final workout in log.workouts)
+        if (workout.tool == tool && workout.hand == hand) ?workout.withPoint,
+    ];
+    final sessions = [
+      for (final (workout, point) in workouts.reversed)
+        if (CurveSection.of(point.forceKg, benchmark.forceKg) == section)
+          workout,
+    ];
+    return [
+      TitledCard(
+        title: 'Tool and hands',
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _toolAndHand(ref, next),
+            const SizedBox(height: 12),
+            ChoiceSegments<WorkoutHands>(
+              options: WorkoutHands.values,
+              label: (hands) => hands.label,
+              enabled: (hands) =>
+                  hands != WorkoutHands.alternating || next.canAlternate,
+              selected: next.hands,
+              onSelected: setupNotifier.selectHands,
+            ),
+            if (next.bothHands) ...[
+              const SizedBox(height: 4),
+              Text(
+                next.alternating
+                    ? 'Each rep with the ${hand.label} hand, then the '
+                          '${otherHand.label}: the other hand holds during '
+                          'each rest.'
+                    : 'Every rep with the ${hand.label} hand, then with '
+                          'the ${otherHand.label}.',
+                style: textTheme.bodySmall,
+              ),
+              if (!next.canAlternate) ...[
+                const SizedBox(height: 4),
+                Text(
+                  'Alternate needs at least ${next.alternateRest} s of rest '
+                  'between reps: the other hand\'s longest hold, '
+                  '${formatDuration(next.alternateRest - alternateMarginSeconds)}, '
+                  'and ${alternateMarginSeconds ~/ 2} s to change hands '
+                  'each way. Raise the rest or shorten the first hold in '
+                  'Customize.',
+                  style: next.alternating
+                      ? textTheme.bodyMedium?.copyWith(
+                          color: theme.colorScheme.error,
+                        )
+                      : textTheme.bodySmall,
+                ),
+              ],
+            ],
+          ],
+        ),
+      ),
+      const SizedBox(height: 16),
+      TitledCard(
+        title: 'Type',
+        child: Column(
+          children: [
+            for (final option in CurveSection.values)
+              _SectionTile(
+                plan: WorkoutPlan.forSection(
+                  tool: tool,
+                  hand: hand,
+                  section: option,
+                  benchmarkKg: benchmark.forceKg,
+                ),
+                selected: option == section,
+                suggested: option == next.suggested,
+                onTap: () => setupNotifier.selectSection(option),
+              ),
+          ],
+        ),
+      ),
+      const SizedBox(height: 16),
+      TitledCard(
+        title: 'Rep targets',
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TargetWorkoutGraph(targets: plan.targets(), section: section),
+            _PlanSettings(
+              plan: plan,
+              section: section,
+              edited: plan != next.defaults,
+            ),
+          ],
+        ),
+      ),
+      const SizedBox(height: 16),
+      TitledCard(
+        title: 'Force curve',
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ForceCurveGraph(
+              benchmarkKg: benchmark.forceKg,
+              section: section,
+              targetForceKg: plan.targetForceKg,
+              workouts: [for (final (_, point) in workouts) point],
+            ),
+            const SizedBox(height: 12),
+            Text(
+              sessions.isEmpty
+                  ? 'No ${section.label} workouts yet.'
+                  : 'Latest ${section.label} workouts',
+              style: textTheme.titleSmall,
+            ),
+            for (final workout in sessions.take(3))
+              Text(
+                '${formatDate(workout.date)} · '
+                '${formatKg(workout.forceKg!)} · '
+                '${formatDuration(workout.meanHangSeconds.round())} '
+                'average hold',
+                style: textTheme.bodySmall,
+              ),
+          ],
+        ),
+      ),
+    ];
+  }
+}
+
+/// A workout type to choose, with its [plan] at the current benchmark.
+class _SectionTile extends StatelessWidget {
+  const _SectionTile({
+    required this.plan,
+    required this.selected,
     required this.suggested,
-    required this.onSelected,
+    required this.onTap,
   });
 
-  final CurveSection section;
-  final CurveSection suggested;
-  final ValueChanged<CurveSection> onSelected;
+  final WorkoutPlan plan;
+  final bool selected;
+  final bool suggested;
+  final VoidCallback onTap;
 
   @override
-  State<_SectionChips> createState() => _SectionChipsState();
-}
-
-class _SectionChipsState extends State<_SectionChips> {
-  final _scroll = ScrollController();
-  final _row = GlobalKey();
-  final _chips = {
-    for (final section in CurveSection.values) section: GlobalKey(),
-  };
-
-  @override
-  void initState() {
-    super.initState();
-    _reveal(animate: false);
-  }
-
-  @override
-  void didUpdateWidget(_SectionChips old) {
-    super.didUpdateWidget(old);
-    if (old.section != widget.section) _reveal(animate: true);
-  }
-
-  @override
-  void dispose() {
-    _scroll.dispose();
-    super.dispose();
-  }
-
-  /// Centers the selected chip in the row, after its layout.
-  void _reveal({required bool animate}) =>
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        final chip = _chips[widget.section]!.currentContext?.findRenderObject();
-        final row = _row.currentContext?.findRenderObject();
-        if (!mounted || chip is! RenderBox || row is! RenderBox) return;
-        if (!_scroll.hasClients) return;
-        final center =
-            chip.localToGlobal(Offset.zero, ancestor: row).dx +
-            chip.size.width / 2;
-        final position = _scroll.position;
-        final offset = (center - position.viewportDimension / 2).clamp(
-          0.0,
-          position.maxScrollExtent,
-        );
-        if (animate) {
-          _scroll.animateTo(
-            offset,
-            duration: const Duration(milliseconds: 200),
-            curve: Curves.easeOut,
-          );
-        } else {
-          _scroll.jumpTo(offset);
-        }
-      });
-
-  @override
-  Widget build(BuildContext context) {
-    return SingleChildScrollView(
-      controller: _scroll,
-      scrollDirection: Axis.horizontal,
-      child: Row(
-        key: _row,
-        children: [
-          for (final option in CurveSection.values)
-            Padding(
-              padding: EdgeInsets.only(
-                right: option == CurveSection.values.last ? 0 : 8,
-              ),
-              child: ChoiceChip(
-                key: _chips[option],
-                avatar: Icon(Icons.circle, color: sectionColors[option]),
-                label: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(option.label),
-                    if (option == widget.suggested) ...[
-                      const SizedBox(width: 4),
-                      const Icon(Icons.auto_awesome, size: 14),
-                    ],
-                  ],
-                ),
-                tooltip: option == widget.suggested
-                    ? 'Suggested from your history'
-                    : null,
-                selected: option == widget.section,
-                showCheckmark: false,
-                onSelected: (_) => widget.onSelected(option),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
+  Widget build(BuildContext context) => ListTile(
+    contentPadding: EdgeInsets.zero,
+    leading: Icon(Icons.circle, color: sectionColors[plan.section]),
+    title: Text('${plan.section.label}${suggested ? ' · suggested' : ''}'),
+    subtitle: Text(
+      '${formatKg(plan.targetForceKg)} · '
+      '${formatDuration(plan.firstHangSeconds)} first hold · '
+      '${plan.reps} reps',
+    ),
+    trailing: Icon(selected ? Icons.check : null),
+    selected: selected,
+    onTap: onTap,
+  );
 }
 
 /// The reps, rest and rep target shape, which few change.

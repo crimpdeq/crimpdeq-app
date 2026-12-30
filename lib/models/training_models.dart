@@ -582,14 +582,14 @@ int holdsSeconds(List<TimedHold> holds) {
 }
 
 /// The workout setup choices, kept while switching tabs. Null follows the
-/// default: the latest benchmark's tool and hand, the suggested section and
-/// its template.
+/// default: the tool and hands of the last workout or benchmark, the suggested
+/// section and its template.
 @freezed
 sealed class WorkoutSetup with _$WorkoutSetup {
   const factory WorkoutSetup({
     String? tool,
     Hand? hand,
-    @Default(WorkoutHands.one) WorkoutHands hands,
+    WorkoutHands? hands,
     CurveSection? section,
     WorkoutPlan? plan,
   }) = _WorkoutSetup;
