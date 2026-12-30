@@ -1,0 +1,84 @@
+name: Build Android
+
+on:
+  push:
+    branches: [main]
+    # Lists what cannot affect this build, so an unknown path runs it.
+    paths: &build_inputs
+      - "**"
+      - "!web/**"
+      - "!ios/**"
+      - "!macos/**"
+      - "!windows/**"
+      - "!linux/**"
+      - "!test/**"
+      - "!integration_test/**"
+      - "!Makefile"
+      - "!LICENSE-*"
+      - "!**.md"
+      - "!.github/workflows/**"
+      - ".github/workflows/build-android.yml"
+  pull_request:
+    branches: [main]
+    paths: *build_inputs
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    name: Android APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v7
+
+      # Only one of these can be a composite action (Install Flutter): two of them race in the
+      # runner. See https://github.com/actions/runner/issues/4789.
+      - parallel:
+          - name: Set up Java (required for Android tooling)
+            uses: actions/setup-java@v6
+            with:
+              distribution: "temurin"
+              java-version: "17"
+              cache: gradle
+
+          - name: Install Flutter
+            uses: subosito/flutter-action@v2
+            with:
+              channel: stable
+              flutter-version: 3.50.3
+              cache: true
+
+          # The runner image has neither version, so Gradle would download them mid-build. They
+          # are flutter.ndkVersion of the Flutter above and the CMake default of the Android
+          # Gradle Plugin. If they fall behind, Gradle downloads the right ones itself.
+          - name: Install Android NDK and CMake
+            run: |
+              "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+                "ndk;28.2.13676358" "cmake;3.22.1" > /dev/null
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build release APK
+        run: flutter build apk --release
+
+      # Pull requests have no release key, so this APK carries the runner's debug key.
+      - name: Check APK
+        run: scripts/check-apk.sh build/app/outputs/flutter-apk/app-release.apk
+
+      - name: Upload APK as artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0

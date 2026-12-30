@@ -282,8 +282,8 @@ keytool -list -v -keystore crimpdeq-release.jks -alias crimpdeq | grep SHA256
 ```
 
 `scripts/check-apk.sh` checks an APK: zip integrity, 16 KB alignment, a verified signature,
-the package name and the native libraries of each ABI. The Build workflow runs it on every
-Android build; the release workflow also checks the release key and that the versionName
+the package name and the native libraries of each ABI. The Build Android workflow runs it on
+every build; the release workflow also checks the release key and that the versionName
 matches the tag before it uploads the APK. To run it locally (needs Java and `ANDROID_HOME`):
 
 ```bash
