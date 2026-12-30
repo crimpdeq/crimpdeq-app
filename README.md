@@ -350,4 +350,15 @@ Contributions are welcome. Feel free to:
 
 ## License
 
-Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE2) or [MIT license](LICENSE-MIT), at your option.
+The app code is licensed under either of [Apache License, Version 2.0](LICENSE-APACHE2) or [MIT license](LICENSE-MIT), at your option.
+
+This README and its code examples keep the software licenses. The
+[Crimpdeq book](https://github.com/crimpdeq/crimpdeq-book#license) and
+original project media use [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/).
+Third-party material retains its own terms.
+
+The [PCB](https://github.com/crimpdeq/crimpdeq-pcb/blob/main/LICENSE) and
+[case](https://github.com/crimpdeq/crimpdeq-case/blob/main/LICENSE) have separate
+hardware licenses. You can build your own for non-commercial personal use,
+teaching or research, including through a paid fabrication service. Selling
+boards, cases, kits or devices requires prior written permission.
