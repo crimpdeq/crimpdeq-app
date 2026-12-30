@@ -763,7 +763,7 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
   final _restedSeconds = {for (final hand in Hand.values) hand: 0};
   StreamSubscription<List<WeightMeasurement>>? _samples;
   HoldTracker? _hold;
-  // Null without a target, or with the target sounds off.
+  // Null without a target.
   TargetAlert? _alert;
   ForceTrace _trace = ForceTrace();
   double _thresholdKg = HoldTracker.defaultThresholdKg;
@@ -955,13 +955,13 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
     for (final (index, sample) in samples.indexed) {
       hold.add(sample);
       if (hold.started && sample.weightKg > _thresholdKg) {
-        switch (_alert?.add(sample.weightKg, hold.heldUs)) {
-          case TargetSide.above:
-            _cue(WorkoutCue.aboveTarget);
-          case TargetSide.below:
-            _cue(WorkoutCue.belowTarget);
-          case null:
-            break;
+        final side = _alert?.add(sample.weightKg, hold.heldUs);
+        // Can be turned on or off during the hold.
+        if (side != null && (ref.read(targetSoundsProvider).value ?? false)) {
+          _cue(switch (side) {
+            TargetSide.above => WorkoutCue.aboveTarget,
+            TargetSide.below => WorkoutCue.belowTarget,
+          });
         }
       }
       if (endsAtTarget && (hold.failed || hold.heldSeconds >= target)) {
@@ -1390,10 +1390,7 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
       final alertTarget = state.custom == null
           ? ForceTarget(state.plan.targetForceKg)
           : target;
-      _alert =
-          alertTarget != null && (ref.read(targetSoundsProvider).value ?? false)
-          ? TargetAlert(alertTarget)
-          : null;
+      _alert = alertTarget == null ? null : TargetAlert(alertTarget);
     } else {
       // Its seconds count from now.
       _ticker.start();

@@ -618,6 +618,21 @@ void main() {
       WorkoutCue.belowTarget,
       WorkoutCue.go,
     ]);
+
+    // Turned off, then on, during a hold.
+    feedback.cues.clear();
+    await workout.startCustom(run);
+    device
+      ..pull(0, 0.2)
+      ..pull(34, 1);
+    await container.read(targetSoundsProvider.notifier).set(false);
+    device.pull(34, 3);
+    expect(feedback.cues, [WorkoutCue.go]);
+    await container.read(targetSoundsProvider.notifier).set(true);
+    device.pull(34, 2);
+    expect(feedback.cues, [WorkoutCue.go, WorkoutCue.aboveTarget]);
+    await workout.stop();
+
     await container.read(soundsMutedProvider.notifier).toggle();
     expect(await hold(), isEmpty);
   });
