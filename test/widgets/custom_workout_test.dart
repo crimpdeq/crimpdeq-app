@@ -608,6 +608,49 @@ void main() {
     expect(container.read(customTrainingProvider).requireValue.maxes, isEmpty);
   });
 
+  testWidgets('compares the hands on a grip', (tester) async {
+    final (_, container) = await _pump(
+      tester,
+      stored: (
+        grips: const [edge],
+        maxes: [
+          gripMax('edge', Hand.left, 40),
+          gripMax('edge', Hand.right, 50, day: 2),
+        ],
+        templates: const [],
+        sessions: const [],
+      ),
+      textScale: 1.6,
+    );
+    await _openCustom(tester);
+    await _tap(tester, _button('My Grips'));
+    await _tap(tester, find.text(edge.name));
+    expect(find.text('Left hand: 80% of the right'), findsOne);
+    expect(find.textContaining('days apart'), findsNothing);
+
+    // One of long ago, then one typed in.
+    final notifier = container.read(customTrainingProvider.notifier);
+    Future<void> add(MaxSource source, DateTime date) async {
+      await notifier.addMax(
+        GripMax(
+          id: '$date',
+          gripId: 'edge',
+          hand: Hand.right,
+          kg: 32,
+          source: source,
+          date: date,
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await add(MaxSource.measured, DateTime(2027, 2));
+    expect(find.text('Right hand: 80% of the left'), findsOne);
+    expect(find.textContaining('Measured 62 days apart'), findsOne);
+    await add(MaxSource.entered, DateTime(2027, 2, 2));
+    expect(find.textContaining('cannot be compared'), findsOne);
+  });
+
   testWidgets('shows a shared workout and matches its grips', (tester) async {
     final (_, container) = await _pump(
       tester,

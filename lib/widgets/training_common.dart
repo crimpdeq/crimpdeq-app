@@ -600,6 +600,25 @@ class StatRow extends StatelessWidget {
   );
 }
 
+/// A small note under each tile of a [StatRow] of two.
+class StatRowNotes extends StatelessWidget {
+  const StatRowNotes(this.notes, {super.key});
+
+  final List<String> notes;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    spacing: StatRow._spacing,
+    children: [
+      for (final note in notes)
+        Expanded(
+          child: Text(note, style: Theme.of(context).textTheme.bodySmall),
+        ),
+    ],
+  );
+}
+
 /// One bar per rep target, filled by the share of it held: in [color], green
 /// once the target is reached. Reps without a time yet stay empty.
 class RepBars extends StatelessWidget {
@@ -951,6 +970,42 @@ Future<String?> openJsonFile(String label) async {
     ],
   );
   return file?.readAsString();
+}
+
+/// The weaker hand as a share of the stronger one, such as "Left hand: 82% of
+/// the right", and how far apart they were measured when that is long.
+class ComparedHands extends StatelessWidget {
+  const ComparedHands({super.key, required this.left, required this.right});
+
+  final HandForce left;
+  final HandForce right;
+
+  /// The strength of a hand can change in more days than these.
+  static const _farApartDays = 28;
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    final (:weaker, :percent, :daysApart) = compareHands(left, right);
+    final other = weaker == Hand.left ? Hand.right : Hand.left;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          percent == 100
+              ? 'Both hands pull the same.'
+              : '${weaker.label} hand: $percent% of the '
+                    '${other.label.toLowerCase()}',
+          style: textTheme.titleSmall,
+        ),
+        if (daysApart > _farApartDays)
+          Text(
+            'Measured $daysApart days apart, so they may not compare.',
+            style: textTheme.bodySmall,
+          ),
+      ],
+    );
+  }
 }
 
 /// Warns that the device extrapolated a result: it is outside the calibrated

@@ -3727,6 +3727,33 @@ void main() {
     expect(container.read(workoutSetupProvider).tool, 'Spark');
   });
 
+  testWidgets('compares the best benchmark of each hand', (tester) async {
+    SharedPreferences.setMockInitialValues({
+      'training.benchmarks': '[$_allBenchmarks]',
+    });
+    await _pumpScreen(
+      tester,
+      ProgressorState(connection: _connected),
+      deviceTools: false,
+    );
+    final context = tester.element(find.byType(CrimpdeqScreen));
+    openBenchmark(context);
+    await tester.pumpAndSettle();
+    // Photon at 20 and 30 kg, Spark at 40 and 50 kg.
+    for (final percent in [67, 80]) {
+      await tester.scrollUntilVisible(
+        find.text('Left hand: $percent% of the right'),
+        200,
+        scrollable: find
+            .descendant(
+              of: find.byType(BenchmarkScreen),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+    }
+  });
+
   for (final tool in trainingTools) {
     testWidgets('warms up for a repeated workout with $tool', (tester) async {
       SharedPreferences.setMockInitialValues({
