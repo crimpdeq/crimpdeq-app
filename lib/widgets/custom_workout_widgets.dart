@@ -1145,8 +1145,6 @@ class CustomSessionCard extends StatelessWidget {
             '${session.endedEarly == null ? '' : ' · ended early'}',
             style: textTheme.bodySmall,
           ),
-          const SizedBox(height: 12),
-          _SessionStats(session),
           const SizedBox(height: 8),
           for (final (index, block) in session.run.blocks.indexed)
             Text(
@@ -1154,7 +1152,6 @@ class CustomSessionCard extends StatelessWidget {
                 for (final rep in session.reps)
                   if (rep.hold.block == index) rep,
               ]),
-              style: textTheme.bodySmall,
             ),
         ],
       ),
