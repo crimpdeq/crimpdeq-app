@@ -1,0 +1,31 @@
+namespace crimpdeq.bench
+
+/// Best of a few runs of both benchmarks. Usage: bench [MINUTES]
+pub fn main() needs { std.sys.Env, std.sys.Stdio } fails { std.sys.IoError } {
+    let args = std.os.args()
+    let minutes: u64 = if args.len() > 0 { std.num.parse_u64(args[0]) ?? 10 } else { 10 }
+    let stream = crimpdeq.bench_stream(minutes)
+    report("live  ", stream, { s => crimpdeq.bench_live(s) })?
+    report("steady", stream, { s => crimpdeq.bench_steady(s) })?
+}
+
+priv fn report(
+    name: str,
+    stream: [u8],
+    run: [u8] -> f64 from { run },
+) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let best: u64 = std.u64.MAX
+    let result: f64 = 0.0
+    for _ in 0..5 {
+        let start = std.perf.now_ns()
+        result = run(stream)
+        best = std.num.min(best, std.perf.now_ns() - start)
+    }
+    let line = name.clone()
+    line.push(" ")
+    std.text.push_f64(mut line, best.to_f64() / 1000000.0, 2)
+    line.push(" ms, result ")
+    std.text.push_f64(mut line, result, 6)
+    line.push("\n")
+    std.sys.Stdio.write_out(line)?
+}

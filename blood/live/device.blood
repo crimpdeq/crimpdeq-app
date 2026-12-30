@@ -1,0 +1,225 @@
+/// The Crimpdeq over Bluetooth, on the window's thread: Blood does not let `bleed` run on another,
+/// as its system calls are not marked thread-safe. Notifications wake the window, which then reads
+/// what arrived without waiting. Connecting and commands do wait, and the window with them.
+namespace live
+
+const SECOND: u64 = 1_000_000_000
+const OPEN_TIME: u64 = 5 * SECOND
+/// Enough for macOS to show its prompt, which the window does not wait for.
+const ASK_TIME: u64 = SECOND / 5
+/// `CBManagerAuthorization.notDetermined`: the user has not answered the prompt.
+const UNDECIDED: i64 = 0
+const SCAN_TIME: u64 = 10 * SECOND
+const CONNECT_TIME: u64 = 5 * SECOND
+const COMMAND_TIME: u64 = 2 * SECOND
+/// Firmware before 2.1 stops measuring after a tare, and ignores a start that comes too soon.
+const TARE_RESUME_TIME: u64 = SECOND
+const TARE_RESUMES: u64 = 3
+/// Samples taken before a tare still arrive for a while, and do not show that it measures again.
+const TARE_SETTLE_TIME: u64 = 3 * SECOND / 10
+const SCAN_HINT: str = "Turn on the Crimpdeq, then scan for it."
+
+pub struct Radio {
+    /// Empty until the first scan, which is when macOS asks for the permission, then one, kept.
+    priv ble: Vec<bleed.Ble> = []
+    /// Whether the prompt was shown. Each try leaves a Bluetooth manager behind, so there is one.
+    priv asked: bool = false
+    /// The scan starts once the user answers the prompt.
+    priv waiting: bool = false
+    /// Readable when a notification arrived.
+    fd: Option<i32> = .None
+    priv devices: Vec<bleed.Device> = []
+    priv names: Vec<str> = []
+    priv scan_until: Option<u64> = .None
+    priv device: Option<bleed.Device> = .None
+    priv control: Option<bleed.Characteristic> = .None
+    priv measuring: bool = false
+    priv resume_at: Option<u64> = .None
+    priv resumes: u64 = 0
+}
+
+/// Does what the screen asks, and adds what came of it to `out`.
+pub fn Radio.ask(mut r: Radio, request: Request, mut out: Vec<Update>) needs { bleed.System } {
+    try {
+        match request {
+            .Scan => r.scan(mut out)?
+            .StopScan => {
+                r.waiting = false
+                r.stop_scan()
+                out.push(.Idle { why: SCAN_HINT })
+            }
+            .Connect { index } => r.connect(index, mut out)?
+            .Disconnect => {
+                r.drop_connection()
+                out.push(.Idle { why: "Disconnected" })
+            }
+            .Start => if r.command(.StartMeasurement, mut out) {
+                r.measuring = true
+                out.push(.Started)
+            }
+            .Stop => {
+                r.measuring = false
+                r.resume_at = .None
+                let _ = r.command(.StopMeasurement, mut out)
+            }
+            .Tare => if r.command(.TareScale, mut out) && r.measuring {
+                r.resume_at = .Some(std.sys.Clock.now() + TARE_RESUME_TIME)
+                r.resumes = 0
+            }
+        }
+    } catch { e => r.fail_with(e, mut out) }
+}
+
+/// Reads everything that arrived, without waiting.
+pub fn Radio.poll(mut r: Radio, mut out: Vec<Update>) needs { bleed.System } {
+    try {
+        if r.waiting && !undecided() {
+            r.waiting = false
+            out.push(.Scanning)
+            r.scan(mut out)?
+        }
+        while r.next()? is .Some(event) {
+            match move event {
+                .Notified { value, .. } => {
+                    if r.resume_at is .Some(at) && shows_resumed(value, std.sys.Clock.now(), at) { r.resume_at = .None }
+                    out.push(.Notification { bytes: move value })
+                }
+                .Found(ad) => r.found(ad, mut out)
+                .Disconnected { .. } => {
+                    r.forget()
+                    out.push(.Idle { why: "The Crimpdeq disconnected." })
+                }
+                .Off => {
+                    r.stop_scan()
+                    r.forget()
+                    out.push(.Idle { why: "Bluetooth is off." })
+                }
+            }
+        }
+    } catch { e => r.fail_with(e, mut out) }
+    let now = std.sys.Clock.now()
+    // The devices found stay on the screen, to connect to one.
+    if r.scan_until is .Some(until) && now >= until && r.devices.is_empty() {
+        r.stop_scan()
+        out.push(.Idle { why: "No Crimpdeq found. Turn it on, keep it near this Mac, and disconnect it from other phones and apps, then scan again." })
+    }
+    if r.resume_at is .Some(at) && now >= at {
+        if r.command(.StartMeasurement, mut out) { out.push(.Restarted) }
+        r.resumes += 1
+        r.resume_at = if r.resumes < TARE_RESUMES { .Some(now + TARE_RESUME_TIME) } else { .None }
+    }
+}
+
+/// Whether a notification shows that the device measures after a tare, `resume_at` being when to
+/// start it again.
+pub fn shows_resumed(bytes: [u8], now: u64, resume_at: u64) -> bool {
+    bytes.len > 0 && bytes[0] == crimpdeq.WEIGHT_CODE && now + TARE_RESUME_TIME >= resume_at + TARE_SETTLE_TIME
+}
+
+/// Stops measuring and disconnects, before the app ends.
+pub fn Radio.close(mut r: Radio) needs { bleed.System } {
+    let out: Vec<Update> = []
+    if r.measuring { let _ = r.command(.StopMeasurement, mut out) }
+    r.stop_scan()
+    r.drop_connection()
+}
+
+priv fn Radio.next(mut r: Radio) -> Option<bleed.Event> needs { bleed.System } fails { bleed.BleError } {
+    if r.ble.is_empty() { return .None }
+    r.ble[0].next(.Some(0))?
+}
+
+priv fn undecided() -> bool needs { bleed.System } {
+    bleed.Cb.authorization(bleed.Cb.manager_class()) == UNDECIDED
+}
+
+/// Opens the Bluetooth. False while macOS asks the user, whose answer `poll` looks for.
+priv fn Radio.open(mut r: Radio) -> bool needs { bleed.System } fails { bleed.BleError } {
+    if !r.ble.is_empty() { return true }
+    let asking = undecided()
+    if asking && r.asked { return false }
+    r.asked = asking
+    let ble = bleed.Ble.open(.None, if asking { ASK_TIME } else { OPEN_TIME }) catch {
+        e => {
+            if asking && e is .TimedOut { return false }
+            fail e
+        }
+    }
+    r.fd = .Some(ble.fd())
+    r.ble.push(move ble)
+    true
+}
+
+priv fn Radio.scan(mut r: Radio, mut out: Vec<Update>) needs { bleed.System } fails { bleed.BleError } {
+    if !r.open()? {
+        r.waiting = true
+        out.push(.Asking)
+        return
+    }
+    r.devices.clear()
+    r.names.clear()
+    r.ble[0].scan([crimpdeq.SERVICE_UUID])?
+    r.scan_until = .Some(std.sys.Clock.now() + SCAN_TIME)
+}
+
+priv fn Radio.stop_scan(mut r: Radio) needs { bleed.System } {
+    if r.scan_until is .None { return }
+    r.scan_until = .None
+    r.ble[0].stop_scan()
+}
+
+/// Reports a device the first time that it is found.
+priv fn Radio.found(mut r: Radio, ad: bleed.Advertisement, mut out: Vec<Update>) {
+    for d in r.devices { if d == ad.device { return } }
+    let name = ad.name.trim()
+    if name.is_empty() { name = "Unknown device" }
+    out.push(.Found { index: r.devices.len(), name: name.clone() })
+    r.devices.push(ad.device)
+    r.names.push(move name)
+}
+
+priv fn Radio.connect(mut r: Radio, index: u64, mut out: Vec<Update>) needs { bleed.System } fails { bleed.BleError } {
+    if index >= r.devices.len() { return }
+    r.stop_scan()
+    let device = r.devices[index]
+    // Core Bluetooth sometimes drops the first try.
+    try { r.ble[0].connect_for(device, [crimpdeq.SERVICE_UUID], CONNECT_TIME)? } catch {
+        _ => r.ble[0].connect_for(device, [crimpdeq.SERVICE_UUID], CONNECT_TIME)?
+    }
+    r.device = .Some(device)
+    r.control = .Some(r.ble[0].characteristic(device, crimpdeq.WRITE_UUID)?)
+    let notify = r.ble[0].characteristic(device, crimpdeq.NOTIFY_UUID)?
+    r.ble[0].subscribe(notify, COMMAND_TIME)?
+    out.push(.Connected { name: r.names[index].clone() })
+}
+
+priv fn Radio.forget(mut r: Radio) {
+    r.device = .None
+    r.control = .None
+    r.measuring = false
+    r.resume_at = .None
+}
+
+priv fn Radio.drop_connection(mut r: Radio) needs { bleed.System } {
+    if r.device is .Some(device) { r.ble[0].disconnect(device) }
+    r.forget()
+}
+
+/// Bluetooth failed: starts over from the scan.
+priv fn Radio.fail_with(mut r: Radio, e: bleed.BleError, mut out: Vec<Update>) needs { bleed.System } {
+    r.stop_scan()
+    r.drop_connection()
+    out.push(.Idle { why: "Bluetooth failed: ${e.text()}." })
+}
+
+/// Writes a command, and reports a failure without ending the connection.
+priv fn Radio.command(mut r: Radio, c: crimpdeq.Command, mut out: Vec<Update>) -> bool needs { bleed.System } {
+    let .Some(control) = r.control.clone() else { return false }
+    try {
+        r.ble[0].write(control, [c.op_code()], COMMAND_TIME)?
+        true
+    } catch { e => {
+        out.push(.Failed { what: "The Crimpdeq did not take the command: ${e.text()}." })
+        false
+    } }
+}

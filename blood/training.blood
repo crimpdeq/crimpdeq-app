@@ -1,0 +1,486 @@
+namespace crimpdeq
+
+// The OpenGrips (opengrips.xyz) workout model. A workout trains one section of
+// the force-time curve: low forces held for long hangs (endurance) to high
+// forces held for short ones (power). The forces are fractions of the
+// "balanced" force, two thirds of the benchmark: the highest force held for
+// 5 s.
+
+pub const BALANCED_RATIO: f64 = 2.0 / 3.0
+pub const DEFAULT_REST_SECONDS: i64 = 20
+
+@derive(Copy, Eq, Show)
+pub enum Section { Endurance, StrengthEndurance, Strength, PowerStrength, Power }
+
+pub const SECTIONS: [Section; 5] = [
+    .Endurance, .StrengthEndurance, .Strength, .PowerStrength, .Power,
+]
+
+/// The advanced configuration: how the targets after the first hang fall. The
+/// second rep lasts `power` of the first; the later reps approach an asymptote
+/// set by `power_endurance` and `endurance`.
+@derive(Copy, Eq, Show)
+pub struct EnergySystems { power: f64, power_endurance: f64, endurance: f64 }
+
+@derive(Copy, Eq, Show)
+pub struct SectionInfo {
+    /// Target force over the balanced force.
+    force_ratio: f64
+    /// Range of forces over the balanced force that belong to the section.
+    bottom_ratio: f64
+    top_ratio: f64
+    first_rep_seconds: i64
+    /// Each rep's target over the first hang, for the default rest. The last
+    /// ratio repeats for further reps.
+    reps: u64
+    rep_ratios: [f64; 6]
+    /// Starting point of the advanced configuration.
+    energy_systems: EnergySystems
+}
+
+const SECTION_INFO: [SectionInfo; 5] = [
+    SectionInfo {
+        force_ratio: 0.3409091,
+        bottom_ratio: 0.0,
+        top_ratio: 0.3901515,
+        first_rep_seconds: 193,
+        reps: 4,
+        rep_ratios: [1.0, 0.285, 0.223, 0.202, 0.202, 0.202],
+        energy_systems: EnergySystems { power: 0.74, power_endurance: 0.37, endurance: 0.2 },
+    },
+    SectionInfo {
+        force_ratio: 0.4393939,
+        bottom_ratio: 0.3901515,
+        top_ratio: 0.51893935,
+        first_rep_seconds: 146,
+        reps: 4,
+        rep_ratios: [1.0, 0.342, 0.295, 0.24, 0.24, 0.24],
+        energy_systems: EnergySystems { power: 0.62, power_endurance: 0.31, endurance: 0.17 },
+    },
+    SectionInfo {
+        force_ratio: 0.5984848,
+        bottom_ratio: 0.51893935,
+        top_ratio: 0.7310606,
+        first_rep_seconds: 101,
+        reps: 5,
+        rep_ratios: [1.0, 0.356, 0.287, 0.257, 0.228, 0.228],
+        energy_systems: EnergySystems { power: 0.52, power_endurance: 0.27, endurance: 0.15 },
+    },
+    SectionInfo {
+        force_ratio: 0.8636364,
+        bottom_ratio: 0.7310606,
+        top_ratio: 0.9318182,
+        first_rep_seconds: 56,
+        reps: 5,
+        rep_ratios: [1.0, 0.357, 0.232, 0.214, 0.196, 0.196],
+        energy_systems: EnergySystems { power: 0.41, power_endurance: 0.22, endurance: 0.12 },
+    },
+    SectionInfo {
+        force_ratio: 1.0,
+        bottom_ratio: 0.9318182,
+        top_ratio: std.f64.INFINITY,
+        first_rep_seconds: 40,
+        reps: 6,
+        rep_ratios: [1.0, 0.375, 0.25, 0.225, 0.2, 0.2],
+        energy_systems: EnergySystems { power: 0.3, power_endurance: 0.17, endurance: 0.05 },
+    },
+]
+
+pub fn Section.index(s: Section) -> u64 {
+    match s {
+        .Endurance => 0
+        .StrengthEndurance => 1
+        .Strength => 2
+        .PowerStrength => 3
+        .Power => 4
+    }
+}
+
+pub fn Section.label(s: Section) -> str {
+    match s {
+        .Endurance => "Endurance"
+        .StrengthEndurance => "Strength/Endurance"
+        .Strength => "Strength"
+        .PowerStrength => "Power/Strength"
+        .Power => "Power"
+    }
+}
+
+pub fn Section.info(s: Section) -> SectionInfo { SECTION_INFO[s.index()] }
+
+@inline
+priv fn round2(value: f64) -> f64 { (value * 100.0).round() / 100.0 }
+
+/// Target force for a benchmark, rounded to 10 g.
+pub fn Section.target_kg(s: Section, benchmark_kg: f64) -> f64 {
+    round2(benchmark_kg * BALANCED_RATIO * s.info().force_ratio)
+}
+
+/// Forces that belong to the section for a benchmark, bounded by the curve:
+/// from its floor to the benchmark.
+pub fn Section.range_kg(s: Section, benchmark_kg: f64) -> Range {
+    let floor = curve_floor_kg(benchmark_kg)
+    let balanced = benchmark_kg * BALANCED_RATIO
+    let info = s.info()
+    Range {
+        min: if s == .Endurance { floor } else { clamp(balanced * info.bottom_ratio, floor, benchmark_kg) },
+        max: if s == .Power { benchmark_kg } else { clamp(balanced * info.top_ratio, floor, benchmark_kg) },
+    }
+}
+
+/// Section that a workout at `force_kg` trained. Without a benchmark, any
+/// force is Power, as in OpenGrips.
+pub fn section_of(force_kg: f64, benchmark_kg: f64) -> Section {
+    if benchmark_kg <= 0.0 { return .Power }
+    let ratio = force_kg / (benchmark_kg * BALANCED_RATIO)
+    for s in SECTIONS { if ratio <= s.info().top_ratio { return s } }
+    .Power
+}
+
+priv fn normalize(value: f64, low: f64, high: f64) -> f64 {
+    (clamp(value, low, high) - low) / (high - low)
+}
+
+pub const ENDURANCE_RANGE: Range = Range { min: 0.05, max: 0.2 }
+
+/// Each energy system bounds the next one.
+pub fn power_endurance_range(endurance: f64) -> Range {
+    Range { min: clamp(round2(0.2 * endurance + 0.16), 0.17, 0.2), max: 0.37 }
+}
+
+pub fn power_range(power_endurance: f64) -> Range {
+    Range {
+        min: clamp(round2(0.22 + 0.18 / 0.17 * (power_endurance - 0.2)), 0.22, 0.4),
+        max: clamp(round2(0.6 * power_endurance + 0.628), 0.73, 0.85),
+    }
+}
+
+/// Rounds the systems to the slider steps and clamps each into the range the
+/// previous one allows.
+pub fn clamp_energy_systems(systems: EnergySystems) -> EnergySystems {
+    let endurance = clamp(round2(systems.endurance), ENDURANCE_RANGE.min, ENDURANCE_RANGE.max)
+    let middle = power_endurance_range(endurance)
+    let power_endurance = clamp(round2(systems.power_endurance), middle.min, middle.max)
+    let top = power_range(power_endurance)
+    EnergySystems {
+        power: clamp(round2(systems.power), top.min, top.max),
+        power_endurance,
+        endurance,
+    }
+}
+
+/// How far a hang can miss its target and still count as on target.
+pub const REP_TOLERANCE_SECONDS: f64 = 3.0
+
+/// Target of each rep. Once the first hang is over, the later targets scale
+/// with it if it missed its target by more than `REP_TOLERANCE_SECONDS`.
+/// Without `systems` the targets follow the section's rep ratios.
+pub fn rep_targets(
+    section: Section,
+    reps: u64,
+    first_hang: i64,
+    actual: Option<f64>,
+    systems: Option<EnergySystems>,
+) -> Vec<i64> {
+    let base = first_hang.to_f64()
+    if actual is .Some(held) && held > 0.0 && (held - base).abs() > REP_TOLERANCE_SECONDS {
+        base = held
+    }
+    let info = section.info()
+    let targets: Vec<i64> = Vec.with_capacity(reps)
+    targets.push(first_hang)
+    for rep in 2..=reps {
+        targets.push(match systems {
+            .Some(s) => energy_target(s, rep, base)
+            .None => {
+                let ratio = info.rep_ratios[std.num.min(rep, info.reps) - 1]
+                std.num.max((base * ratio).round().to_i64(), 1)
+            }
+        })
+    }
+    targets
+}
+
+/// The second rep is `power` of the first hang plus a second, and the later
+/// reps fall geometrically towards the asymptote.
+priv fn energy_target(systems: EnergySystems, rep: u64, first_hang: f64) -> i64 {
+    let second = (first_hang * systems.power).round() + 1.0
+    if rep == 2 { return second.to_i64() }
+    let asymptote = 0.18 + 0.54
+        * normalize(systems.endurance, ENDURANCE_RANGE.min, ENDURANCE_RANGE.max)
+        * normalize(systems.power_endurance, 0.17, 0.37)
+    let decay = clamp(0.5 + (systems.power - 0.45) * 0.1087 / 0.25, 0.4, 0.75)
+    let ratio = asymptote + (second / first_hang - asymptote) * decay.pow((rep - 2).to_f64())
+    // A first hang ended early would leave nothing to hold.
+    std.num.max((first_hang * ratio).round().to_i64(), 1)
+}
+
+/// Lowest force on the ideal force curve, held for the endurance first hang.
+pub fn curve_floor_kg(benchmark_kg: f64) -> f64 {
+    std.f64.maximum(1.0, benchmark_kg * BALANCED_RATIO * SECTION_INFO[0].force_ratio - 10.0)
+}
+
+/// Decay rate of the ideal force curve: from the benchmark at 5 s to the floor
+/// at 193 s.
+priv fn curve_decay(benchmark_kg: f64) -> f64 {
+    let share = curve_floor_kg(benchmark_kg) / std.f64.maximum(benchmark_kg, 0.000001)
+    -std.f64.maximum(share, 0.000001).ln() / 188.0
+}
+
+/// Force the ideal curve holds for `held` seconds.
+pub fn ideal_force_kg(held: f64, benchmark_kg: f64) -> f64 {
+    benchmark_kg * (-curve_decay(benchmark_kg) * (held - 5.0)).exp()
+}
+
+/// Hang the ideal force curve predicts at `force_kg`, unrounded.
+priv fn ideal_seconds(force_kg: f64, benchmark_kg: f64) -> f64 {
+    let decay = curve_decay(benchmark_kg)
+    if decay == 0.0 { return 0.0 }
+    std.f64.maximum(1.0, 5.0 - (force_kg / std.f64.maximum(benchmark_kg, 0.000001)).ln() / decay)
+}
+
+/// First hang the ideal force curve predicts at `force_kg`.
+pub fn ideal_first_hang(force_kg: f64, benchmark_kg: f64) -> i64 {
+    ideal_seconds(force_kg, benchmark_kg).round().to_i64()
+}
+
+/// The 5 s max of a hold of `force_kg` for `held` seconds: the benchmark whose
+/// ideal curve passes through the hold. Holds of 5 s or less are the benchmark
+/// itself.
+pub fn derive_benchmark_kg(force_kg: f64, held: f64) -> f64 {
+    if force_kg <= 0.0 || held <= 5.0 { return force_kg }
+    let low = force_kg
+    let high = std.f64.maximum(100.0 * force_kg, 1000.0)
+    for _ in 0..100 {
+        let middle = (low + high) / 2.0
+        // No number is left between them: further halving changes nothing.
+        let converged = middle == low || middle == high
+        if ideal_seconds(force_kg, middle) > held { high = middle } else { low = middle }
+        if converged { break }
+    }
+    (low + high) / 2.0
+}
+
+/// A past workout on the curve: its mean force and its first hang.
+@derive(Copy, Eq, Show)
+pub struct CurvePoint { force_kg: f64, first_hang_seconds: f64 }
+
+/// Force axis of a curve chart: the whole curve and every workout, even one
+/// outside the curve, such as a lighter tool's under the strongest benchmark.
+pub fn force_axis_kg(benchmark_kg: f64, history: [CurvePoint]) -> Range {
+    let low = curve_floor_kg(benchmark_kg)
+    let high = benchmark_kg
+    for p in history {
+        low = std.f64.minimum(low, p.force_kg)
+        high = std.f64.maximum(high, p.force_kg)
+    }
+    // A benchmark under the 1 kg floor would leave no axis.
+    Range { min: low, max: if high > low { high } else { low + 1.0 } }
+}
+
+/// Section to train next. Until every section has a workout, the one with the
+/// fewest; then the one whose first hangs fall furthest below the ideal curve.
+pub fn suggest_section(history: [CurvePoint], benchmark_kg: f64) -> Section {
+    let counts: [f64; 5] = [0.0, 0.0, 0.0, 0.0, 0.0]
+    let gaps: [f64; 5] = [0.0, 0.0, 0.0, 0.0, 0.0]
+    for p in history {
+        let i = section_of(p.force_kg, benchmark_kg).index()
+        counts[i] += 1.0
+        gaps[i] += p.first_hang_seconds - ideal_first_hang(p.force_kg, benchmark_kg).to_f64()
+    }
+    let covered = true
+    for n in counts { if n == 0.0 { covered = false } }
+    let best: u64 = 0
+    for i in 1..SECTIONS.len() {
+        let better = if covered {
+            gaps[i] / counts[i] < gaps[best] / counts[best]
+        } else {
+            counts[i] < counts[best]
+        }
+        if better { best = i }
+    }
+    SECTIONS[best]
+}
+
+/// Grips the Crimpdeq pulls through: the crimpdeq-grips rebuilds of the
+/// OpenGrips Prometheus and Sisyphus.
+@derive(Copy, Eq, Show)
+pub enum Tool { Photon, Spark }
+
+@derive(Copy, Eq, Show)
+pub enum Hand { Left, Right }
+
+pub const TOOLS: [Tool; 2] = [.Photon, .Spark]
+pub const HANDS: [Hand; 2] = [.Left, .Right]
+
+@derive(Copy, Eq, Show)
+pub struct Benchmark { date_us: i64, tool: Tool, hand: Hand, force_kg: f64 }
+
+/// Highest benchmark for `tool` and `hand`, the latest among equals.
+pub fn best_benchmark(benchmarks: [Benchmark], tool: Tool, hand: Hand) -> Option<Benchmark> {
+    let best: Option<Benchmark> = .None
+    for b in benchmarks {
+        if b.tool != tool || b.hand != hand { continue }
+        if best is .Some(top)
+            && (b.force_kg < top.force_kg || (b.force_kg == top.force_kg && b.date_us <= top.date_us)) {
+            continue
+        }
+        best = .Some(b)
+    }
+    best
+}
+
+@derive(Copy, Eq, Show)
+pub struct NoBenchmark { tool: Tool, hand: Hand }
+
+/// Tools and hands without a benchmark, which a warm-up needs.
+pub fn missing_benchmarks(benchmarks: [Benchmark], tools: [Tool]) -> Vec<NoBenchmark> {
+    let missing: Vec<NoBenchmark> = []
+    for tool in tools {
+        for hand in HANDS {
+            if best_benchmark(benchmarks, tool, hand) is .None {
+                missing.push(NoBenchmark { tool, hand })
+            }
+        }
+    }
+    missing
+}
+
+// Warm-ups as fractions of the benchmarks, alternating the hands, so each hand
+// rests while the other holds. Every hold stays far from failure: the forces
+// climb while the holds shorten. Adapted from the GripGains adaptive warm-up
+// (Hand of God grippers); the values are starting points, not validated ones.
+
+@derive(Copy, Eq, Show)
+pub struct Level { ratio: f64, seconds: i64 }
+
+/// Rest of each hand between its holds, whichever the tool. The other hand's
+/// hold usually covers it.
+pub const WARMUP_REST_SECONDS: i64 = 15
+
+/// Before gripper training: a ramp on the tool to train, with a last level for
+/// a heavy session, such as Power or a benchmark.
+const TRAINING_RAMP: [Level; 4] = [
+    Level { ratio: 0.3, seconds: 20 },
+    Level { ratio: 0.5, seconds: 12 },
+    Level { ratio: 0.7, seconds: 6 },
+    Level { ratio: 0.85, seconds: 3 },
+]
+
+/// Before climbing: Spark warms the larger muscle first, then Photon the
+/// fingertips for small holds.
+const SPARK_LEVELS: [Level; 2] = [Level { ratio: 0.4, seconds: 20 }, Level { ratio: 0.6, seconds: 10 }]
+const PHOTON_LEVELS: [Level; 3] = [
+    Level { ratio: 0.4, seconds: 20 },
+    Level { ratio: 0.6, seconds: 10 },
+    Level { ratio: 0.75, seconds: 5 },
+]
+
+/// A hold pulling more than this share of its target warns to ease off, until
+/// it pulls less than `OVERSHOOT_END_RATIO`, so a force at the limit does not
+/// warn again and again.
+pub const OVERSHOOT_RATIO: f64 = 1.15
+pub const OVERSHOOT_END_RATIO: f64 = 1.1
+
+/// Rest after a training warm-up, before the workout.
+pub const WORKOUT_REST_SECONDS: i64 = 120
+
+/// A readiness check pulls Photon, the tool of small holds, as hard as
+/// possible after a rest from the warm-up, for a full 5 s window.
+const READINESS_REST_SECONDS: i64 = 180
+const READINESS_PULL_SECONDS: i64 = 6
+
+@derive(Copy, Eq, Show)
+pub struct WarmupStep {
+    tool: Tool
+    hand: Hand
+    benchmark_kg: f64
+    /// `None` for a maximal pull.
+    force_kg: Option<f64>
+    seconds: i64
+    rest_seconds: i64
+}
+
+priv fn benchmark_kg(benchmarks: [Benchmark], tool: Tool, hand: Hand) -> f64 fails { NoBenchmark } {
+    let .Some(best) = best_benchmark(benchmarks, tool, hand) else { fail NoBenchmark { tool, hand } }
+    best.force_kg
+}
+
+/// Each level with the left hand, then the right one. `first` is the start of
+/// the warm-up, which the hands have rested for.
+priv fn push_ramp(
+    mut steps: Vec<WarmupStep>,
+    benchmarks: [Benchmark],
+    tool: Tool,
+    levels: [Level],
+    first: bool,
+) fails { NoBenchmark } {
+    for i in 0..levels.len() {
+        for hand in HANDS {
+            let best = benchmark_kg(benchmarks, tool, hand)?
+            steps.push(WarmupStep {
+                tool,
+                hand,
+                benchmark_kg: best,
+                force_kg: .Some(round2(best * levels[i].ratio)),
+                seconds: levels[i].seconds,
+                rest_seconds: if first && i == 0 { 0 } else { WARMUP_REST_SECONDS },
+            })
+        }
+    }
+}
+
+/// Before training with `tool`. `heavy` adds a short hold at 85%, for the
+/// heaviest workouts and benchmarks.
+pub fn training_warmup(benchmarks: [Benchmark], tool: Tool, heavy: bool) -> Vec<WarmupStep> fails { NoBenchmark } {
+    let steps: Vec<WarmupStep> = []
+    let levels: u64 = if heavy { 4 } else { 3 }
+    push_ramp(mut steps, benchmarks, tool, TRAINING_RAMP[0..levels], true)?
+    steps
+}
+
+/// Before climbing, with both tools.
+pub fn climbing_warmup(benchmarks: [Benchmark]) -> Vec<WarmupStep> fails { NoBenchmark } {
+    let steps: Vec<WarmupStep> = []
+    push_ramp(mut steps, benchmarks, .Spark, SPARK_LEVELS, true)?
+    push_ramp(mut steps, benchmarks, .Photon, PHOTON_LEVELS, false)?
+    steps
+}
+
+/// A maximal pull with each hand after a rest from the warm-up: the second
+/// hand rests through the first hand's rest and pull, even a skipped rest.
+pub fn readiness_check(benchmarks: [Benchmark]) -> Vec<WarmupStep> fails { NoBenchmark } {
+    let steps: Vec<WarmupStep> = []
+    for hand in HANDS {
+        steps.push(WarmupStep {
+            tool: .Photon,
+            hand,
+            benchmark_kg: benchmark_kg(benchmarks, .Photon, hand)?,
+            force_kg: .None,
+            seconds: READINESS_PULL_SECONDS,
+            rest_seconds: if hand == .Left { READINESS_REST_SECONDS } else { 0 },
+        })
+    }
+    steps
+}
+
+/// Time to change hands or tools, for the estimated totals: each hold waits
+/// for the pull.
+const HAND_CHANGE_SECONDS: i64 = 5
+
+/// Estimated time of `steps`, with the rests that the other hand's holds do
+/// not cover.
+pub fn warmup_seconds(steps: [WarmupStep]) -> i64 {
+    let total: i64 = 0
+    let left: i64 = 0
+    let right: i64 = 0
+    for i in 0..steps.len() {
+        let step = steps[i]
+        let is_left = step.hand == .Left
+        let ready = (if is_left { left } else { right }) + step.rest_seconds
+        let changed: i64 = if i == 0 { 0 } else { total + HAND_CHANGE_SECONDS }
+        total = std.num.max(changed, ready) + step.seconds
+        if is_left { left = total } else { right = total }
+    }
+    total
+}

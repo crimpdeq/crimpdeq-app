@@ -1,0 +1,149 @@
+namespace crimpdeq
+
+priv fn weights(kg: f64, us: u32) -> Vec<u8> {
+    let frame: Vec<u8> = [WEIGHT_CODE, 8]
+    push_f32(mut frame, kg)
+    frame.push_u32_le(us)
+    frame
+}
+
+priv fn near(a: f64, b: f64) -> bool { (a - b).abs() < 0.0001 }
+
+test "a frame split over notifications is read once complete" {
+    let frame = weights(12.5, 1000)
+    let reader = FrameReader.new()
+    reader.push(frame.view_of()[0..3])
+    assert reader.next() is .None
+    reader.push(frame.view_of()[3..10])
+    let .Some(found) = reader.next() else { fail NotFound {} }
+    assert weight_sample(reader.payload(found), 0) == .Some(RawSample { kg: 12.5, us: 1000 })
+    assert reader.next() is .None
+}
+
+test "a corrupted header drops the buffer, not the next frames" {
+    let reader = FrameReader.new()
+    let corrupted: [u8; 3] = [WEIGHT_CODE, 7, 0]
+    reader.push(corrupted)
+    assert reader.next() is .None
+    reader.push(weights(1.0, 5))
+    assert reader.next() is .Some(_)
+}
+
+test "a non-finite weight is not a reading" {
+    let frame = weights(std.f64.NAN, 5)
+    assert weight_sample(frame.view_of()[2..10], 0) is .None
+}
+
+test "unknown codes and impossible lengths are malformed" {
+    let one: [u8; 1] = [0]
+    assert (try decode(200, one)).is_err()
+    assert (try decode(5, one)).is_err()
+    let unknown_detail: [u8; 1] = [7]
+    assert (try decode(DETAIL_CODE, unknown_detail)).is_err()
+}
+
+test "the clock continues over its wrap, not over a restart" {
+    let clock = Unwrapper {}
+    assert clock.unwrap(4294967000) == 4294967000
+    assert clock.unwrap(704) == 4294968000
+    assert clock.unwrap(300) == 4294967596
+}
+
+test "peak rate of force development over 50 ms" {
+    let stats = Stats.new()
+    for i in 0..11 { stats.add(Sample { kg: i.to_f64(), us: i.to_i64() * 10000 }) }
+    assert stats.peak_kg == .Some(10.0)
+    assert near(stats.peak_rfd ?? 0.0, 100.0)
+}
+
+test "the live graph keeps the latest 15 s" {
+    let trace = Trace.new(.Live)
+    for i in 0..600 { let _ = trace.add(Sample { kg: 1.0, us: i.to_i64() * 100000 }) }
+    let points = trace.points()
+    assert points.len() == 151
+    assert near(points[150].x - points[0].x, 15.0)
+}
+
+test "a recording keeps the extremes and splits the attempts" {
+    let recording = Recording.new(2.0)
+    for i in 0..3000 {
+        let pulling = i % 1000 < 500
+        recording.add(Sample { kg: if pulling { 20.0 } else { 0.0 }, us: i.to_i64() * 1000 })
+    }
+    assert recording.attempts.ended.len() == 3
+    assert near(recording.attempts.ended[1].seconds, 0.499)
+    assert recording.peak == .Some(Point { x: 0.0, y: 20.0 })
+}
+
+test "a steady load needs a whole second without swings" {
+    let steady = SteadyLoad.new()
+    for i in 0..100 { steady.push(Sample { kg: 20.0, us: i.to_i64() * 10000 }) }
+    assert !steady.check()
+    for i in 100..120 { steady.push(Sample { kg: 20.0, us: i.to_i64() * 10000 }) }
+    assert steady.check()
+    assert steady.load_kg == .Some(20.0)
+    for i in 120..140 { steady.push(Sample { kg: 21.0, us: i.to_i64() * 10000 }) }
+    assert !steady.check()
+}
+
+test "a hold ends a second after its release" {
+    let hold = Hold.new(2.0, false)
+    for i in 0..50 { hold.add(Sample { kg: 10.0, us: i.to_i64() * 100000 }) }
+    for i in 50..59 { hold.add(Sample { kg: 0.0, us: i.to_i64() * 100000 }) }
+    assert !hold.failed
+    hold.add(Sample { kg: 0.0, us: 5900000 })
+    assert hold.failed
+    assert near(hold.held_seconds(), 4.9)
+    assert near(hold.mean_kg() ?? 0.0, 10.0)
+}
+
+test "state of charge" {
+    assert state_of_charge(3300) == 0
+    assert state_of_charge(3840) == 50
+    assert state_of_charge(4300) == 100
+}
+
+test "a quadratic curve continues straight past its range" {
+    let curve = Curve {
+        model: .Quadratic,
+        coefficients: Coefficients { a: 1.0, b: 2.0, c: 0.0, d: 0.0 },
+        reference_raw: 0.0,
+        scale: 1.0,
+        x_min: 0.0,
+        x_max: 1.0,
+    }
+    assert near(curve.kg_at(0.5), 1.25)
+    assert near(curve.kg_at(3.0), 11.0)
+    assert near(curve.kg_at(-1.0), -2.0)
+}
+
+// Values of the OpenGripsWebFormulas test vectors, in
+// test/fixtures/opengrips_web_formulas.
+test "OpenGrips curve" {
+    assert near(ideal_force_kg(10.0, 15.0), 13.957647827)
+    assert near(derive_benchmark_kg(40.0, 40.0), 65.03134240219043)
+    assert section_of(50.0, 0.0) == .Power
+    let targets = rep_targets(.Endurance, 4, 193, .None, .None)
+    assert targets[1] == 55 && targets[2] == 43
+}
+
+test "a warm-up needs both hands' benchmarks" {
+    let left = Benchmark { date_us: 0, tool: .Photon, hand: .Left, force_kg: 40.0 }
+    let benchmarks: Vec<Benchmark> = [left]
+    assert (try training_warmup(benchmarks, .Photon, false)).is_err()
+    benchmarks.push(Benchmark { date_us: 0, tool: .Photon, hand: .Right, force_kg: 30.0 })
+    let steps = training_warmup(benchmarks, .Photon, false)?
+    assert steps.len() == 6
+    assert steps[1].force_kg == .Some(9.0)
+}
+
+/// Decoding a notification must not allocate: it runs for every one.
+@budget(max_heap_allocs: 0)
+priv fn decode_without_allocating(payload: [u8]) -> bool {
+    weight_sample(payload, 0) is .Some(_) && (try decode(WEIGHT_CODE, payload)).is_ok()
+}
+
+test "decoding allocates nothing" {
+    let frame = weights(5.0, 1)
+    assert decode_without_allocating(frame.view_of()[2..10])
+}

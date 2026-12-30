@@ -1,0 +1,23 @@
+namespace crimpdeq
+
+/// xorshift32, which both languages compute the same way.
+pub struct Rng { priv state: u32 }
+
+@overflow(wrap)
+pub fn Rng.new(seed: u64) -> Rng { Rng { state: (seed * 2654435761 + 1).to_u32() } }
+
+pub fn Rng.next(mut r: Rng) -> u32 {
+    let x = r.state
+    x ^= x << 13
+    x ^= x >> 17
+    x ^= x << 5
+    r.state = x
+    x
+}
+
+pub fn Rng.below(mut r: Rng, n: u32) -> u32 { r.next() % n }
+
+/// In [low, high), in 2^-16 steps of the range.
+pub fn Rng.between(mut r: Rng, low: f64, high: f64) -> f64 {
+    low + (high - low) * (r.next() >> 16).to_f64() / 65536.0
+}

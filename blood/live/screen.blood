@@ -1,0 +1,223 @@
+/// Draws the live force screen, with the dark colors and the texts of the Flutter app.
+namespace live
+
+@derive(Copy, Eq, Show)
+pub enum Msg {
+    /// The device may have updates.
+    Wake
+    Ask(Request)
+    /// Sends the request. A scan or connection holds the window, so a frame shows it first.
+    Send(Request)
+    ResetMax
+}
+
+pub const WIDTH: f32 = 520.0
+pub const HEIGHT: f32 = 720.0
+const PAD: f32 = 16.0
+
+// lib/theme.dart, dark.
+priv fn background() -> ui.Color { ui.Color.from_rgb(0x0B1118, 1.0) }
+priv fn panel() -> ui.Color { ui.Color.from_rgb(0x162333, 1.0) }
+/// The accent at 12% on the panel.
+priv fn fill_color() -> ui.Color { ui.Color.over_srgb(panel(), accent(), 0.12) }
+priv fn outline() -> ui.Color { ui.Color.from_rgb(0x2B3F53, 1.0) }
+priv fn grid_color() -> ui.Color { ui.Color.from_rgb(0x223447, 1.0) }
+priv fn text_color() -> ui.Color { ui.Color.from_rgb(0xECF2F8, 1.0) }
+priv fn muted() -> ui.Color { ui.Color.from_rgb(0x9EB1C5, 1.0) }
+priv fn accent() -> ui.Color { ui.Color.from_rgb(0x4FC3F7, 1.0) }
+priv fn on_accent() -> ui.Color { ui.Color.from_rgb(0x00111C, 1.0) }
+priv fn error_color() -> ui.Color { ui.Color.from_rgb(0xE57373, 1.0) }
+priv fn gain_color() -> ui.Color { ui.Color.from_rgb(0x10B981, 1.0) }
+// lib/widgets/training_charts.dart.
+priv fn peak_color() -> ui.Color { ui.Color.from_rgb(0xF97316, 1.0) }
+
+pub fn draw(s: Session, mut v: ui.View<Msg>) {
+    let page = v.style(ui.Style { bg: .Some(background()), pad: ui.Insets.all(PAD) })
+    if s.stage is .Recording {
+        v.col("page", ui.Box { h: .Fill, style: page }) { mut v => recording_card(s, mut v) }
+        return
+    }
+    v.scroll("page", ui.Box { h: .Fill, gap: PAD, style: page }) { mut v =>
+        connection_card(s, mut v)
+        if s.stage is .Finished { result_card(s, mut v) } else { start_card(s, mut v) }
+    }
+}
+
+@inline
+priv fn card(mut v: ui.View<Msg>, key: str, h: ui.Sizing, body: |mut ui.View<Msg>| -> ()) {
+    let style = v.style(ui.Style {
+        bg: .Some(panel()), border: .Some(outline()), border_w: 1.0, radius: 20.0, pad: ui.Insets.all(PAD)
+    })
+    v.col(key, ui.Box { h, gap: 12.0, style }) { mut v => body(mut v) }
+}
+
+priv fn write(mut v: ui.View<Msg>, key: str, text: str, size: f32, face: u8, color: ui.Color) {
+    let style = v.style(ui.Style { font: ui.Font.sized(size, face), color: .Some(color) })
+    v.text(key, text, style)
+}
+
+priv fn title(mut v: ui.View<Msg>, text: str) { write(mut v, "title", text, 16.0, ui.FACE_BOLD, text_color()) }
+
+/// Long text, in lines as wide as the card.
+priv fn paragraph(mut v: ui.View<Msg>, key: str, text: str, color: ui.Color) {
+    let style = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(color) })
+    v.text_box(key, text, .Fill, .Hug, style)
+}
+
+@derive(Copy, Eq)
+priv enum Look { Filled, Outlined }
+
+/// A button, or its faint disabled form without a message.
+priv fn button(mut v: ui.View<Msg>, key: str, label: str, look: Look, w: ui.Sizing, h: f32, msg: Option<Msg>) {
+    let filled = look is .Filled
+    let ink = if filled { on_accent() } else { text_color() }
+    let back = if filled { accent() } else { panel() }
+    if msg is .None {
+        ink = text_color().with_alpha(0.38)
+        back = ui.Color.over_srgb(panel(), text_color(), if filled { 0.12 } else { 0.0 })
+    }
+    let style = v.style(ui.Style {
+        font: ui.Font.aligned(14.0, ui.FACE_BOLD, .Center)
+        color: .Some(ink)
+        bg: .Some(back)
+        hover_bg: .Some(if msg is .None { back } else { ui.Color.over_srgb(back, text_color(), 0.12) })
+        pressed_bg: .Some(if msg is .None { back } else { ui.Color.over_srgb(back, text_color(), 0.24) })
+        border: .Some(outline())
+        border_w: if filled { 0.0 } else { 1.0 }
+        radius: 12.0
+        // Centers the line of text, about 17 points high.
+        pad: ui.Insets.xy(16.0, (h - 17.0) / 2.0)
+    })
+    if msg is .Some(m) {
+        v.button_box(key, label, w, .Fixed(h), style, m)
+    } else {
+        v.row(key, ui.Box { w, h: .Fixed(h), style }) { mut v =>
+            v.describe(ui.DISABLED, "")
+            let faint = v.style(ui.Style { font: ui.Font.aligned(14.0, ui.FACE_BOLD, .Center), color: .Some(ink) })
+            v.text_box("label", label, w, .Hug, faint)
+        }
+    }
+}
+
+priv fn problem(s: Session, mut v: ui.View<Msg>) {
+    if !s.problem.is_empty() { paragraph(mut v, "problem", s.problem, error_color()) }
+}
+
+priv fn connection_card(s: Session, mut v: ui.View<Msg>) {
+    card(mut v, "connection", .Hug) { mut v =>
+        v.row("head", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+            v.col("texts", ui.Box { gap: 2.0 }) { mut v =>
+                title(mut v, if s.link is .Connected { "Crimpdeq" } else { "Connect your Crimpdeq" })
+                paragraph(mut v, "status", s.status, muted())
+            }
+            match s.link {
+                .Idle => button(mut v, "scan", "Scan", .Filled, .Hug, 44.0, .Some(.Ask(.Scan)))
+                .Scanning => button(mut v, "stop", "Stop", .Outlined, .Hug, 44.0, .Some(.Ask(.StopScan)))
+                .Connecting => ui.kit.spinner(mut v, "busy", 18.0, accent())
+                .Connected => button(mut v, "disconnect", "Disconnect", .Outlined, .Hug, 44.0, .Some(.Ask(.Disconnect)))
+            }
+        }
+        problem(s, mut v)
+        for i in 0..s.found.len() {
+            v.row_ix(i, ui.Box { gap: 12.0, align: .Center }) { mut v =>
+                v.col("name", ui.Box {}) { mut v => write(mut v, "text", s.found[i], 14.0, ui.FACE_MEDIUM, text_color()) }
+                button(mut v, "connect", "Connect", .Filled, .Hug, 40.0, .Some(.Ask(.Connect(i))))
+            }
+        }
+        if s.low_battery { paragraph(mut v, "battery", "Low battery: charge the Crimpdeq.", error_color()) }
+    }
+}
+
+priv fn start_msg(s: Session) -> Option<Msg> { if s.can_start() { .Some(.Ask(.Start)) } else { .None } }
+
+priv fn start_card(s: Session, mut v: ui.View<Msg>) {
+    card(mut v, "start", .Hug) { mut v =>
+        title(mut v, "Live force")
+        paragraph(mut v, "about", "See the force as you pull, with the highest one marked. Each pull above ${format_kg(s.recording.attempts.threshold_kg)} counts as an attempt. Once started, tare the Crimpdeq unloaded.", muted())
+        button(mut v, "start", if s.stage is .Starting { "Starting..." } else { "Start" }, .Filled, .Fill, 56.0, start_msg(s))
+    }
+}
+
+priv fn stat(mut v: ui.View<Msg>, key: str, label: str, value: str, color: ui.Color) {
+    v.col(key, ui.Box { gap: 2.0 }) { mut v =>
+        write(mut v, "label", label, 12.0, ui.FACE_REGULAR, muted())
+        write(mut v, "value", value, 16.0, ui.FACE_BOLD, color)
+    }
+}
+
+priv fn peak_text(s: Session) -> str { if s.recording.peak is .Some(p) { format_kg(p.y) } else { "—" } }
+
+/// The force of the latest seconds, its maximum and the attempt, readable from the hangboard, then
+/// the controls. Fills the height, the graph taking what is left.
+priv fn recording_card(s: Session, mut v: ui.View<Msg>) {
+    let graph_w = std.f32.maximum(v.width() - 4.0 * PAD, 120.0)
+    // The problem may take two lines.
+    let warnings = (if s.low_battery { 28.0 } else { 0.0 }) + (if s.problem.is_empty() { 0.0 } else { 44.0 })
+    let graph_h = std.f32.maximum(v.height() - 280.0 - warnings, 120.0)
+    let attempts = s.recording.attempts
+    card(mut v, "live", .Fill) { mut v =>
+        v.row("head", ui.Box { align: .Center }) { mut v =>
+            let pill = v.style(ui.Style {
+                bg: .Some(error_color().with_alpha(0.18)), border: .Some(error_color()), border_w: 1.0
+                corners: .Capsule, pad: ui.Insets.xy(12.0, 4.0)
+            })
+            v.row("pill", ui.Box { w: .Hug, style: pill }) { mut v => write(mut v, "text", "LIVE", 13.0, ui.FACE_BOLD, error_color()) }
+            v.space()
+            write(mut v, "clock", format_clock(s.seconds()), 16.0, ui.FACE_TABULAR_MONO, text_color())
+        }
+        v.row("force", ui.Box { align: .Center }) { mut v =>
+            write(mut v, "kg", if s.current_kg is .Some(kg) { format_kg(kg) } else { "—" }, 44.0, ui.FACE_BOLD, text_color())
+            v.space()
+            button(mut v, "tare", "Tare", .Outlined, .Hug, 48.0, .Some(.Ask(.Tare)))
+        }
+        draw_graph(mut v, s.recording.trace.points(), s.recording.peak, graph_w, graph_h)
+        v.row("stats", ui.Box { gap: 12.0 }) { mut v =>
+            stat(mut v, "max", "Max", peak_text(s), text_color())
+            let ended = attempts.ended.len()
+            if attempts.current() is .Some(now) {
+                stat(mut v, "attempt", "Attempt ${ended + 1}", format_attempt(now), gain_color())
+            } else if ended > 0 {
+                stat(mut v, "attempt", "Attempt $ended", format_attempt(attempts.ended[ended - 1]), text_color())
+            } else {
+                stat(mut v, "attempt", "Attempts", "—", text_color())
+            }
+        }
+        if s.low_battery { paragraph(mut v, "battery", "Low battery: charge the Crimpdeq.", error_color()) }
+        problem(s, mut v)
+        v.row("controls", ui.Box { gap: 8.0 }) { mut v =>
+            button(mut v, "reset", "Reset Max", .Outlined, .Fill, 56.0, .Some(.ResetMax))
+            button(mut v, "finish", "Finish", .Filled, .Fill, 56.0, .Some(.Ask(.Stop)))
+        }
+    }
+}
+
+priv fn result_card(s: Session, mut v: ui.View<Msg>) {
+    let attempts: [crimpdeq.Attempt] = s.recording.attempts.ended.view_of()
+    card(mut v, "result", .Hug) { mut v =>
+        title(mut v, "Recording")
+        v.row("stats", ui.Box { gap: 12.0 }) { mut v =>
+            stat(mut v, "max", "Max", peak_text(s), text_color())
+            stat(mut v, "duration", "Duration", format_clock(std.f64.round(s.seconds())), text_color())
+            stat(mut v, "samples", "Samples", "${s.recording.samples.len()}", text_color())
+        }
+        if attempts.len > 0 {
+            let best: f64 = 0.0
+            for a in attempts { best = std.f64.maximum(best, a.peak_kg) }
+            attempt_row(mut v, attempts.len, ["", "Start", "Time", "Max"], muted())
+            for i in 0..attempts.len {
+                let a = attempts[i]
+                let cells = ["#${i + 1}", format_clock(a.start_s), "${tenths(a.seconds)} s", format_kg(a.peak_kg)]
+                attempt_row(mut v, i, cells, if a.peak_kg == best { gain_color() } else { text_color() })
+            }
+        }
+        button(mut v, "start", if s.stage is .Starting { "Starting..." } else { "New Recording" }, .Filled, .Fill, 56.0, start_msg(s))
+    }
+}
+
+priv fn attempt_row(mut v: ui.View<Msg>, i: u64, cells: [str; 4], color: ui.Color) {
+    v.row_ix(i, ui.Box { gap: 8.0 }) { mut v =>
+        for c in 0..4u64 {
+            v.col_ix(c, ui.Box {}) { mut v => write(mut v, "text", cells[c], 14.0, ui.FACE_MEDIUM, color) }
+        }
+    }
+}

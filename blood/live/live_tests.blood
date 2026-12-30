@@ -1,0 +1,196 @@
+/// The session with frames as the firmware sends them, the simulator, the graph's geometry, and the
+/// screen's buttons without a window.
+namespace live.tests
+
+/// A weight notification with one sample for each of `kgs`, 1 ms apart from `us`.
+priv fn frame(us: u32, kgs: [f64]) -> Vec<u8> {
+    let bytes: Vec<u8> = [crimpdeq.WEIGHT_CODE, (kgs.len * 8).to_u8()]
+    for i in 0..kgs.len {
+        crimpdeq.push_f32(mut bytes, kgs[i])
+        bytes.push_u32_le(us + i.to_u32() * 1000)
+    }
+    bytes
+}
+
+priv fn recording() -> live.Session {
+    let s = live.preview.connected()
+    assert s.ask(.Start)
+    s.apply(.Started)
+    s
+}
+
+test "records samples from the start to the finish" {
+    let s = live.preview.connected()
+    // Still in flight from an earlier measurement.
+    s.apply(.Notification { bytes: frame(0, [9.0]) })
+    assert s.recording.samples.is_empty()
+    assert s.ask(.Start)
+    assert !s.ask(.Start)
+    s.apply(.Started)
+    s.apply(.Notification { bytes: frame(5000, [1.0, 7.5, 3.0]) })
+    assert s.current_kg == .Some(3.0)
+    assert s.recording.peak == .Some(crimpdeq.Point { x: 0.001, y: 7.5 })
+    assert s.ask(.Stop)
+    s.apply(.Notification { bytes: frame(8000, [50.0]) })
+    assert s.stage is .Finished
+    assert s.recording.samples.len() == 3
+    assert s.recording.attempts.ended.len() == 1
+    assert s.can_start()
+}
+
+test "drops malformed notifications alone" {
+    let s = recording()
+    s.apply(.Notification { bytes: [1, 8, 0] })
+    s.apply(.Notification { bytes: [1, 7, 0, 0, 0, 0, 0, 0, 0] })
+    s.apply(.Notification { bytes: [] })
+    s.apply(.Notification { bytes: frame(0, [4.0]) })
+    assert s.malformed == 3
+    assert s.recording.samples.len() == 1
+}
+
+test "a clock that restarts continues the recording, and one that wraps does not jump" {
+    let s = recording()
+    // In flight from a measurement 50 minutes in: the jump back is over half of the 32 bits.
+    s.apply(.Notification { bytes: frame(3_000_000_000, [1.0, 1.0]) })
+    s.apply(.Notification { bytes: frame(0, [2.0, 2.0]) })
+    assert s.recording.samples.len() == 4
+    assert s.seconds() < 0.01
+
+    let w = recording()
+    // 40 minutes in, so the jump back is the wrap of the 32 bits.
+    w.apply(.Notification { bytes: frame(1_800_000_000, [1.0]) })
+    w.apply(.Notification { bytes: frame(4_294_967_000, [1.0]) })
+    w.apply(.Notification { bytes: frame(704, [1.0]) })
+    let last = w.recording.samples[2].us - w.recording.samples[1].us
+    assert last == 1000
+}
+
+test "a start after a tare restarts the clock late in a recording" {
+    // 40 and 90 minutes in: the second one has already wrapped once.
+    for wraps in 0..2u64 {
+        let s = recording()
+        s.apply(.Notification { bytes: frame(0, [1.0]) })
+        s.apply(.Notification { bytes: frame(2_400_000_000, [1.0]) })
+        if wraps == 1 {
+            s.apply(.Notification { bytes: frame(4_294_967_000, [1.0]) })
+            s.apply(.Notification { bytes: frame(1_100_000_000, [1.0]) })
+            s.apply(.Notification { bytes: frame(2_400_000_000, [1.0]) })
+        }
+        let before = s.seconds()
+        s.apply(.Restarted)
+        s.apply(.Notification { bytes: frame(0, [1.0, 1.0]) })
+        assert s.seconds() >= before
+        assert s.seconds() < before + 0.1
+    }
+}
+
+test "samples from before a tare do not show that the device measures again" {
+    let second: u64 = 1_000_000_000
+    let tare = 100 * second
+    let at = tare + second
+    let weight = frame(0, [1.0])
+    assert !live.shows_resumed(weight, tare, at)
+    assert !live.shows_resumed(weight, tare + second / 10, at)
+    assert live.shows_resumed(weight, tare + second / 2, at)
+    assert !live.shows_resumed([4, 0], tare + second / 2, at)
+    assert !live.shows_resumed([], tare + second / 2, at)
+}
+
+test "a failed command shows until the next one or a restart" {
+    let s = recording()
+    s.apply(.Failed { what: "No answer." })
+    assert s.problem == "No answer."
+    assert s.stage is .Recording
+    assert s.status == "Connected to Crimpdeq"
+    s.apply(.Restarted)
+    assert s.problem == ""
+    s.apply(.Failed { what: "No answer." })
+    assert s.ask(.Tare)
+    assert s.problem == ""
+}
+
+test "a scan waits for the permission and can be stopped" {
+    let s = live.Session.new()
+    assert s.ask(.Scan)
+    s.apply(.Asking)
+    assert s.link is .Scanning
+    assert s.status == "Allow Bluetooth in the macOS prompt to scan."
+    s.apply(.Scanning)
+    s.apply(.Found { index: 0, name: "Crimpdeq" })
+    assert s.found.len() == 1
+}
+
+test "a lost connection keeps the recording" {
+    let s = recording()
+    s.apply(.Notification { bytes: frame(0, [4.0]) })
+    s.apply(.Idle { why: "The Crimpdeq disconnected." })
+    assert s.stage is .Finished
+    assert s.link is .Idle
+    assert !s.can_start()
+
+    let waiting = live.preview.connected()
+    let _ = waiting.ask(.Start)
+    waiting.apply(.Failed { what: "no" })
+    assert waiting.stage is .Ready
+    assert waiting.link is .Connected
+}
+
+test "simulated pulls become attempts" {
+    let s = live.preview.recorded(37)
+    let _ = s.ask(.Stop)
+    assert s.malformed == 0
+    assert s.recording.samples.len() == 37000
+    let attempts = s.recording.attempts.ended
+    assert attempts.len() == 5
+    for i in 0..4u64 {
+        assert (attempts[i].peak_kg - (18.0 + 2.0 * i.to_f64())).abs() < 0.5
+        assert (attempts[i].seconds - 4.9).abs() < 0.2
+    }
+}
+
+test "the graph's line stays inside its window" {
+    let s = live.preview.recorded(37)
+    let points = s.recording.trace.points()
+    let a = live.Axes.of(points, s.recording.peak, 456.0, 400.0)
+    let line = a.line(points)
+    assert line.len() > 250
+    assert (line[0].x - a.x(a.from_s)).abs() < 0.01
+    for p in line { assert p.x >= 43.9 && p.x <= 456.1 && p.y >= 0.0 && p.y <= a.h }
+    assert a.line([]).is_empty()
+}
+
+test "axis steps and texts" {
+    assert live.step_kg(10.0) == 2.0
+    assert live.step_kg(28.0) == 5.0
+    assert live.step_kg(90.0) == 20.0
+    assert live.format_kg(-0.04) == "0.0 kg"
+    assert live.format_kg(-1.26) == "-1.3 kg"
+    assert live.format_clock(65.9) == "01:05"
+    assert live.format_clock(3600.0) == "60:00"
+}
+
+priv struct Screen { session: live.Session, asked: Vec<live.Msg> = [] }
+
+test "the buttons send what they say" {
+    let app = Screen { session: live.preview.connected() }
+    let scene = ui.Scene.open<live.Msg>(1024, live.WIDTH, live.HEIGHT)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(app, mut shell, ui.OutlineText {}, draw_screen)
+    let page = ui.key("page")
+    scene.input_with(mut app, .Activate { id: page.child("start").child("start") }, draw_screen, record)
+    app.session = live.preview.recorded(12)
+    scene.invalidate()
+    let _ = scene.step_with(app, mut shell, ui.OutlineText {}, draw_screen)
+    let card = page.child("live")
+    scene.input_with(mut app, .Activate { id: card.child("force").child("tare") }, draw_screen, record)
+    scene.input_with(mut app, .Activate { id: card.child("controls").child("reset") }, draw_screen, record)
+    scene.input_with(mut app, .Activate { id: card.child("controls").child("finish") }, draw_screen, record)
+    assert app.asked == [.Ask(.Start), .Ask(.Tare), .ResetMax, .Ask(.Stop)]
+}
+
+priv fn draw_screen(s: Screen, mut v: ui.View<live.Msg>) { live.draw(s.session, mut v) }
+
+priv fn record(mut s: Screen, move msg: live.Msg, move cmds: ui.Cmds<live.Msg>) -> ui.Cmds<live.Msg> {
+    s.asked.push(msg)
+    move cmds
+}

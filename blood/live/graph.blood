@@ -1,0 +1,166 @@
+/// The force of the latest seconds, as the Flutter app's `LiveForceGraph` shows it.
+namespace live
+
+const LEFT: f32 = 44.0
+const BOTTOM: f32 = 22.0
+
+/// Where forces and times are in the graph, in points.
+@derive(Copy, Eq, Show)
+pub struct Axes {
+    w: f32
+    h: f32
+    from_s: f64
+    to_s: f64
+    low_kg: f64
+    high_kg: f64
+}
+
+/// The window ends at the newest point, so it scrolls with the force.
+pub fn Axes.of(points: [crimpdeq.Point], peak: Option<crimpdeq.Point>, w: f32, h: f32) -> Axes {
+    let to_s = crimpdeq.WINDOW_SECONDS
+    if points.len > 0 { to_s = std.f64.maximum(to_s, points[points.len - 1].x) }
+    let highest = if peak is .Some(p) { std.f64.maximum(p.y, 0.0) } else { 0.0 }
+    let lowest: f64 = 0.0
+    for i in first_shown(points, to_s - crimpdeq.WINDOW_SECONDS)..points.len {
+        highest = std.f64.maximum(highest, points[i].y)
+        lowest = std.f64.minimum(lowest, points[i].y)
+    }
+    let high_kg = std.f64.maximum(10.0, highest * 1.1)
+    let low_kg = if lowest < 0.0 { lowest - high_kg * 0.02 } else { 0.0 }
+    Axes { w: w - LEFT, h: h - BOTTOM, from_s: to_s - crimpdeq.WINDOW_SECONDS, to_s, low_kg, high_kg }
+}
+
+pub fn Axes.x(a: Axes, s: f64) -> f32 { LEFT + ((s - a.from_s) / (a.to_s - a.from_s)).to_f32() * a.w }
+
+pub fn Axes.y(a: Axes, kg: f64) -> f32 { ((a.high_kg - kg) / (a.high_kg - a.low_kg)).to_f32() * a.h }
+
+/// The last point at or before `from_s`, so the line reaches the left edge.
+pub fn first_shown(points: [crimpdeq.Point], from_s: f64) -> u64 {
+    let i = points.len
+    while i > 0 {
+        i -= 1
+        if points[i].x <= from_s { return i }
+    }
+    0
+}
+
+/// The line of the window on the screen. It starts at the left edge once the trace is longer than
+/// the window.
+pub fn Axes.line(a: Axes, points: [crimpdeq.Point]) -> Vec<ui.canvas.Pt> {
+    let first = first_shown(points, a.from_s)
+    let line: Vec<ui.canvas.Pt> = Vec.with_capacity(points.len - first)
+    for i in first..points.len {
+        let p = points[i]
+        if p.x < a.from_s && i + 1 < points.len {
+            let next = points[i + 1]
+            let part = (a.from_s - p.x) / (next.x - p.x)
+            p = crimpdeq.Point { x: a.from_s, y: p.y + (next.y - p.y) * part }
+        }
+        line.push(ui.canvas.Pt.new(a.x(p.x), a.y(p.y)))
+    }
+    line
+}
+
+/// The distance between the force lines: 1, 2 or 5 times a power of ten, for at most 6 of them.
+pub fn step_kg(range: f64) -> f64 {
+    let unit: f64 = 1.0
+    loop {
+        for times in [1.0f64, 2.0, 5.0] {
+            if range / (unit * times) <= 6.0 { return unit * times }
+        }
+        unit *= 10.0
+    }
+}
+
+pub fn draw_graph(mut v: ui.View<Msg>, points: [crimpdeq.Point], peak: Option<crimpdeq.Point>, w: f32, h: f32) {
+    let a = Axes.of(points, peak, w, h)
+    let line = a.line(points)
+    v.stack("graph", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+        fill(mut v, a, line)
+        v.canvas("grid", ui.Size { w, h }) { mut c, _ => paint_grid(a, mut c) }
+        // A canvas draws 256 strokes at most, and the window has about 300 segments.
+        let from: u64 = 0
+        let part: u64 = 0
+        while from + 1 < line.len() {
+            let to = std.num.min(from + 250, line.len() - 1)
+            v.canvas("line$part", ui.Size { w, h }) { mut c, _ =>
+                let style = ui.canvas.StrokeStyle { width: 2.5, ink: accent(), caps: ui.CAP_ROUND }
+                for i in from..to { c.line(line[i], line[i + 1], style) }
+            }
+            from = to
+            part += 1
+        }
+        if peak is .Some(p) { peak_line(mut v, a, p, w, h) }
+        axis_labels(mut v, a)
+    }
+}
+
+priv fn fill(mut v: ui.View<Msg>, a: Axes, line: [ui.canvas.Pt]) {
+    if line.len < 2 { return }
+    let ink = fill_color()
+    let tris: Vec<ui.engine.TriInst> = Vec.with_capacity(2 * line.len)
+    for i in 0..line.len - 1 {
+        let (p, q) = (line[i], line[i + 1])
+        // Opaque and overlapping, so no seams show between the slices.
+        q.x += 0.5
+        tris.push(ui.engine.tri_solid(p.x, p.y, q.x, q.y, p.x, a.h, ink, 1.0, ui.engine.NO_CLIP, 0))
+        tris.push(ui.engine.tri_solid(q.x, q.y, q.x, a.h, p.x, a.h, ink, 1.0, ui.engine.NO_CLIP, 0))
+    }
+    v.tris(tris)
+}
+
+priv fn paint_grid(a: Axes, mut c: ui.canvas.Ctx) {
+    let style = ui.canvas.StrokeStyle.plain(grid_color())
+    let step = step_kg(a.high_kg - a.low_kg)
+    let kg: f64 = 0.0
+    while kg <= a.high_kg {
+        c.line(ui.canvas.Pt.new(LEFT, a.y(kg)), ui.canvas.Pt.new(LEFT + a.w, a.y(kg)), style)
+        kg += step
+    }
+    let s = std.f64.ceil(a.from_s / 5.0) * 5.0
+    while s <= a.to_s {
+        c.line(ui.canvas.Pt.new(a.x(s), 0.0), ui.canvas.Pt.new(a.x(s), a.h), style)
+        s += 5.0
+    }
+}
+
+/// The highest force: a dashed line across with its value, and a dot where it was.
+priv fn peak_line(mut v: ui.View<Msg>, a: Axes, peak: crimpdeq.Point, w: f32, h: f32) {
+    let y = a.y(peak.y)
+    v.canvas("peak", ui.Size { w, h }) { mut c, _ =>
+        c.line(ui.canvas.Pt.new(LEFT, y), ui.canvas.Pt.new(LEFT + a.w, y), ui.canvas.StrokeStyle {
+            width: 1.5, ink: peak_color(), dash_period: 10.0, dash_duty: 0.6, caps: ui.CAP_DASH
+        })
+        if peak.x >= a.from_s {
+            let at = ui.canvas.Pt.new(a.x(peak.x), y)
+            // A round stroke of almost no length is a dot.
+            let end = ui.canvas.Pt.new(at.x + 0.01, y)
+            c.line(at, end, ui.canvas.StrokeStyle { width: 12.0, ink: text_color(), caps: ui.CAP_ROUND })
+            c.line(at, end, ui.canvas.StrokeStyle { width: 9.0, ink: peak_color(), caps: ui.CAP_ROUND })
+        }
+    }
+    place(mut v, "peak_kg", LEFT + 6.0, y - 18.0, "Max ${format_kg(peak.y)}", 12.0, peak_color())
+}
+
+priv fn axis_labels(mut v: ui.View<Msg>, a: Axes) {
+    let step = step_kg(a.high_kg - a.low_kg)
+    let kg: f64 = 0.0
+    while kg <= a.high_kg {
+        place(mut v, "kg${kg.to_u64()}", 0.0, std.f32.maximum(a.y(kg) - 8.0, 0.0), "${kg.to_u64()} kg", 11.0, muted())
+        kg += step
+    }
+    let s = std.f64.ceil(a.from_s / 5.0) * 5.0
+    while s < a.to_s - 0.5 {
+        let label = if a.to_s < 60.0 { "${s.to_u64()} s" } else { format_clock(s) }
+        place(mut v, "s${s.to_u64()}", a.x(s) + 2.0, a.h + 5.0, label, 11.0, muted())
+        s += 5.0
+    }
+}
+
+/// A text at a point of the graph.
+priv fn place(mut v: ui.View<Msg>, key: str, x: f32, y: f32, text: str, size: f32, color: ui.Color) {
+    v.col(key, ui.Box { pad: ui.Insets { left: x, top: std.f32.maximum(y, 0.0) } }) { mut v =>
+        let style = v.style(ui.Style { font: ui.Font.sized(size, ui.FACE_MEDIUM), color: .Some(color) })
+        v.text("text", text, style)
+    }
+}

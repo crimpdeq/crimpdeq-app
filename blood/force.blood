@@ -1,0 +1,350 @@
+namespace crimpdeq
+
+/// One weight at microseconds on a continuous timeline.
+@derive(Copy, Eq, Show)
+pub struct Sample { kg: f64, us: i64 }
+
+/// A point of a graph: seconds and kg.
+@derive(Copy, Eq, Show)
+pub struct Point { x: f64, y: f64 }
+
+const US_PER_S: f64 = 1000000.0
+
+@inline
+pub fn seconds(us: i64) -> f64 { us.to_f64() / US_PER_S }
+
+/// Extends the firmware's u32 microsecond timestamps, which wrap every
+/// ~71.6 minutes, into a continuous timeline.
+@derive(Copy, Eq, Show)
+pub struct Unwrapper { offset: i64 = 0, last: Option<i64> = .None }
+
+const CLOCK_RANGE: i64 = 0x1_0000_0000
+
+@inline
+pub fn Unwrapper.unwrap(mut u: Unwrapper, raw: u32) -> i64 {
+    let us = raw.to_i64()
+    // Only a jump back of more than half the range is a wrap.
+    if u.last is .Some(last) && last - us > CLOCK_RANGE / 2 { u.offset += CLOCK_RANGE }
+    u.last = .Some(us)
+    us + u.offset
+}
+
+/// Extremes and peak rate of force development (RFD) over a measurement.
+pub struct Stats {
+    min_kg: Option<f64>
+    peak_kg: Option<f64>
+    /// Steepest force increase, in kg/s.
+    peak_rfd: Option<f64>
+    priv recent: std.VecDeque<Sample>
+}
+
+/// RFD is the force change across at least this span. Shorter spans amplify
+/// the ADC noise at high sample rates.
+const RFD_SPAN_US: i64 = 50000
+
+pub fn Stats.new() -> Stats {
+    Stats { min_kg: .None, peak_kg: .None, peak_rfd: .None, recent: std.VecDeque.with_capacity(64) }
+}
+
+/// Whether the second oldest sample is at least `span` older than `us`, so
+/// the oldest is not needed.
+@inline
+priv fn covers(window: std.VecDeque<Sample>, us: i64, span: i64) -> bool {
+    window.get(1) is .Some(second) && us - second.us >= span
+}
+
+pub fn Stats.add(mut s: Stats, sample: Sample) {
+    let kg = sample.kg
+    s.min_kg = .Some(std.f64.minimum(s.min_kg ?? kg, kg))
+    s.peak_kg = .Some(std.f64.maximum(s.peak_kg ?? kg, kg))
+    s.recent.push_back(sample)
+    // Keep the newest sample that is at least the span older as the base.
+    while covers(s.recent, sample.us, RFD_SPAN_US) { let _ = s.recent.pop_front() }
+    let .Some(base) = s.recent.front() else { return }
+    let span = sample.us - base.us
+    if span < RFD_SPAN_US { return }
+    let rfd = (kg - base.kg) / seconds(span)
+    s.peak_rfd = .Some(std.f64.maximum(s.peak_rfd ?? rfd, rfd))
+}
+
+@derive(Copy, Eq, Show)
+pub enum TraceKind {
+    /// The mean of every 0.1 s over the latest `WINDOW_SECONDS`.
+    Live
+    /// The lowest and highest force of every 0.1 s, in time order.
+    Recording
+}
+
+pub const WINDOW_SECONDS: f64 = 15.0
+const POINT_US: i64 = 100000
+
+/// The force the force graphs show, over the seconds since the first sample.
+/// Adding a sample is O(1): the points are appended, never rebuilt.
+pub struct Trace {
+    kind: TraceKind
+    priv start_us: i64
+    priv last_us: i64
+    priv point_us: i64
+    priv has_samples: bool
+    priv kg: f64
+    priv count: i64
+    priv lowest: Sample
+    priv highest: Sample
+    priv list: Vec<Point>
+    // Points before it have left the live window.
+    priv from: u64
+}
+
+pub fn Trace.new(kind: TraceKind) -> Trace {
+    let zero = Sample { kg: 0.0, us: 0 }
+    Trace {
+        kind,
+        start_us: 0,
+        last_us: 0,
+        point_us: 0,
+        has_samples: false,
+        kg: 0.0,
+        count: 0,
+        lowest: zero,
+        highest: zero,
+        list: Vec.with_capacity(512),
+        from: 0,
+    }
+}
+
+pub fn Trace.points(t: Trace) -> [Point] { t.list.view_of()[t.from..t.list.len()] }
+
+/// Adds a sample, and returns it timed since the first one.
+pub fn Trace.add(mut t: Trace, sample: Sample) -> Sample {
+    let first = !t.has_samples
+    if first {
+        t.has_samples = true
+        t.start_us = sample.us
+    } else if sample.us < t.last_us {
+        // A tare or restart moves the timeline back: continue the trace.
+        t.start_us += sample.us - t.last_us
+    }
+    t.last_us = sample.us
+    let timed = Sample { kg: sample.kg, us: sample.us - t.start_us }
+    t.kg += sample.kg
+    if t.count == 0 || sample.kg < t.lowest.kg { t.lowest = timed }
+    if t.count == 0 || sample.kg > t.highest.kg { t.highest = timed }
+    t.count += 1
+    if first || timed.us - t.point_us >= POINT_US { t.close_point(timed.us) }
+    timed
+}
+
+priv fn Trace.close_point(mut t: Trace, us: i64) {
+    match t.kind {
+        .Live => {
+            t.list.push(Point { x: seconds(us), y: t.kg / t.count.to_f64() })
+            t.trim(seconds(us) - WINDOW_SECONDS)
+        }
+        .Recording => {
+            let low = Point { x: seconds(t.lowest.us), y: t.lowest.kg }
+            let high = Point { x: seconds(t.highest.us), y: t.highest.kg }
+            // Equal extremes are the same sample: the first of a flat slice.
+            if t.lowest.kg == t.highest.kg {
+                t.list.push(low)
+            } else if t.lowest.us <= t.highest.us {
+                t.list.push(low)
+                t.list.push(high)
+            } else {
+                t.list.push(high)
+                t.list.push(low)
+            }
+        }
+    }
+    t.point_us = us
+    t.kg = 0.0
+    t.count = 0
+}
+
+/// Drops the points before `x`, except the last one, so the line reaches the
+/// window's edge.
+priv fn Trace.trim(mut t: Trace, x: f64) {
+    while t.from + 1 < t.list.len() && t.list[t.from + 1].x <= x { t.from += 1 }
+    // Reclaim them once they are half of the list.
+    if t.from > 256 && t.from * 2 > t.list.len() {
+        t.list.drop_front(t.from)
+        t.from = 0
+    }
+}
+
+/// A pull above the threshold: when it rose above it, how long until it last
+/// was, and its highest force.
+@derive(Copy, Eq, Show)
+pub struct Attempt { start_s: f64, seconds: f64, peak_kg: f64 }
+
+/// Splits a recording into attempts: each starts when the force rises above
+/// the threshold, and ends when it drops to it or below for `RELEASE_US`: the
+/// noise of a force passing the threshold crosses it several times within
+/// milliseconds at 1000 SPS.
+pub struct Attempts {
+    threshold_kg: f64
+    /// The ended attempts, in order.
+    ended: Vec<Attempt>
+    priv start_us: Option<i64>
+    priv last_above_us: i64
+    priv peak_kg: f64
+}
+
+const RELEASE_US: i64 = 200000
+
+pub fn Attempts.new(threshold_kg: f64) -> Attempts {
+    Attempts { threshold_kg, ended: [], start_us: .None, last_above_us: 0, peak_kg: 0.0 }
+}
+
+/// The attempt still pulling, or released for less than `RELEASE_US`.
+pub fn Attempts.current(a: Attempts) -> Option<Attempt> {
+    let .Some(start) = a.start_us else { return .None }
+    .Some(Attempt {
+        start_s: seconds(start),
+        seconds: seconds(a.last_above_us - start),
+        peak_kg: a.peak_kg,
+    })
+}
+
+/// Adds a sample timed since the start of the recording.
+pub fn Attempts.add(mut a: Attempts, sample: Sample) {
+    if sample.kg > a.threshold_kg {
+        if a.start_us is .None {
+            a.start_us = .Some(sample.us)
+            a.peak_kg = sample.kg
+        }
+        a.peak_kg = std.f64.maximum(a.peak_kg, sample.kg)
+        a.last_above_us = sample.us
+    } else if sample.us - a.last_above_us >= RELEASE_US {
+        a.end()
+    }
+}
+
+/// Ends the current attempt, such as when the recording finishes.
+pub fn Attempts.end(mut a: Attempts) {
+    let .Some(attempt) = a.current() else { return }
+    a.ended.push(attempt)
+    a.start_us = .None
+}
+
+/// A recording's samples as they arrive: every one timed since the start, the
+/// trace, the highest force since the start or the last reset, and the
+/// attempts.
+pub struct Recording {
+    trace: Trace
+    attempts: Attempts
+    samples: Vec<Sample>
+    peak: Option<Point>
+}
+
+pub fn Recording.new(threshold_kg: f64) -> Recording {
+    Recording {
+        trace: Trace.new(.Recording),
+        attempts: Attempts.new(threshold_kg),
+        samples: Vec.with_capacity(4096),
+        peak: .None,
+    }
+}
+
+pub fn Recording.add(mut r: Recording, sample: Sample) {
+    let timed = r.trace.add(sample)
+    r.samples.push(timed)
+    r.attempts.add(timed)
+    if r.peak is .Some(peak) && timed.kg <= peak.y { return }
+    r.peak = .Some(Point { x: seconds(timed.us), y: timed.kg })
+}
+
+/// Detects a load that holds steady: every 100 ms slice of the last second has
+/// samples and their medians stay within 20 g or 0.3% of the load, whichever
+/// is larger. The median removes the ADC noise and ignores BLE transmissions,
+/// which offset the conversions they overlap, while they hit fewer than half
+/// of the slice, so the check catches swinging and creep. A hung weight never
+/// stops swinging completely: its rope tension varies by about 1.5·θ², so 0.3%
+/// allows a swing of about 2.6°.
+pub struct SteadyLoad {
+    /// Mean of the slice medians once the load is steady.
+    load_kg: Option<f64>
+    priv samples: Vec<Sample>
+    priv from: u64
+    priv sorted: Vec<f64>
+}
+
+const STEADY_US: i64 = 1000000
+const SLICE_US: i64 = 100000
+const SLICES: u64 = 10
+
+pub fn SteadyLoad.new() -> SteadyLoad {
+    SteadyLoad {
+        load_kg: .None,
+        samples: Vec.with_capacity(2048),
+        from: 0,
+        sorted: Vec.with_capacity(128),
+    }
+}
+
+pub fn SteadyLoad.push(mut s: SteadyLoad, sample: Sample) {
+    let n = s.samples.len()
+    // A restarted measurement moves the timeline back: start a new window.
+    if n > 0 && sample.us < s.samples[n - 1].us {
+        s.samples.clear()
+        s.from = 0
+    }
+    s.samples.push(sample)
+}
+
+/// Whether the load is steady at the latest sample. The samples are in time
+/// order, so each slice is a run of them and needs no map.
+pub fn SteadyLoad.check(mut s: SteadyLoad) -> bool {
+    let n = s.samples.len()
+    if s.from == n { return false }
+    let latest = s.samples[n - 1].us
+    let window_start = latest - STEADY_US
+    // Wait until the samples span the whole window.
+    if s.samples[s.from].us > window_start { return false }
+    while s.samples[s.from].us <= window_start { s.from += 1 }
+    if s.from > 1024 {
+        s.samples.drop_front(s.from)
+        s.from = 0
+    }
+
+    let slices: u64 = 0
+    let sum: f64 = 0.0
+    let low: f64 = std.f64.INFINITY
+    let high: f64 = std.f64.NEG_INFINITY
+    let at = s.from
+    while at < s.samples.len() {
+        let slice = (latest - s.samples[at].us) / SLICE_US
+        s.sorted.clear()
+        while at < s.samples.len() && (latest - s.samples[at].us) / SLICE_US == slice {
+            s.sorted.push(s.samples[at].kg)
+            at += 1
+        }
+        let median = median_of(mut s.sorted)
+        slices += 1
+        sum += median
+        low = std.f64.minimum(low, median)
+        high = std.f64.maximum(high, median)
+    }
+    // A gap in the samples hides the load during it.
+    if slices < SLICES { return false }
+    let load = sum / slices.to_f64()
+    if high - low > std.f64.maximum(0.02, 0.003 * load.abs()) { return false }
+    s.load_kg = .Some(load)
+    true
+}
+
+/// The median, sorting in place. Slices hold at most about 100 samples whose
+/// noise is small, which insertion sort handles without a callback.
+priv fn median_of(mut xs: Vec<f64>) -> f64 {
+    let n = xs.len()
+    for i in 1..n {
+        let x = xs[i]
+        let j = i
+        while j > 0 && xs[j - 1] > x {
+            xs[j] = xs[j - 1]
+            j -= 1
+        }
+        xs[j] = x
+    }
+    let middle = n / 2
+    if n % 2 == 1 { xs[middle] } else { (xs[middle - 1] + xs[middle]) / 2.0 }
+}

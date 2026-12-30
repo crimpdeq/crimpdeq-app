@@ -1,0 +1,624 @@
+namespace crimpdeq
+
+// Twin of `reference/reference.dart`, which prints what the app's Dart code
+// computes: the generator, the scenarios and the output format must stay the
+// same.
+
+const HELP: str = "usage: crimpdeq (protocol|force|calibration|training) SEED\n"
+
+/// Buffered output of space-separated fields.
+struct Out { text: std.bytes.Bytes, start: bool }
+
+priv fn Out.gap(mut o: Out) {
+    if !o.start { o.text.push_byte(' ') }
+    o.start = false
+}
+
+priv fn Out.word(mut o: Out, s: str) {
+    o.gap()
+    o.text.push_str(s)
+}
+
+priv fn Out.int(mut o: Out, n: i64) {
+    o.gap()
+    o.text.push_i64(n)
+}
+
+priv fn Out.count(mut o: Out, n: u64) { o.int(n.to_i64()) }
+
+/// The exact bits, so a difference in the last place shows.
+priv fn Out.bits(mut o: Out, v: f64) {
+    o.gap()
+    o.raw_bits(v)
+}
+
+priv fn Out.raw_bits(mut o: Out, v: f64) { o.text.push_hex(v.to_bits(), 16, .Lower) }
+
+/// Bits of a wire value, whose NaN has no fixed bits.
+priv fn Out.wire(mut o: Out, v: f64) {
+    if v.is_nan() { o.word("nan") } else { o.bits(v) }
+}
+
+priv fn Out.maybe(mut o: Out, v: Option<f64>) {
+    if v is .Some(x) { o.bits(x) } else { o.word("-") }
+}
+
+/// For results of exp, log and pow, which each language's math library may
+/// round differently in the last place.
+priv fn Out.nano(mut o: Out, v: f64) { o.int((v * 1000000000.0).round().to_i64()) }
+
+priv fn Out.flag(mut o: Out, b: bool) { o.int(if b { 1 } else { 0 }) }
+
+priv fn Out.end(mut o: Out) {
+    o.text.push_byte('\n')
+    o.start = true
+}
+
+// Protocol
+
+priv fn describe(mut o: Out, code: u8, payload: [u8]) {
+    let decoded: Option<Message> = try { Option.Some(decode(code, payload)?) } catch { Malformed { .. } => .None }
+    let .Some(message) = decoded else {
+        o.word("malformed")
+        return
+    }
+    match message {
+        .Response => {
+            o.word("response")
+            o.gap()
+            for i in 0..payload.len() {
+                if i > 0 { o.text.push_byte(',') }
+                o.text.push_u64(payload[i].to_u64())
+            }
+        }
+        .WeightSamples => {
+            o.word("samples")
+            for i in 0..payload.len() / SAMPLE_SIZE {
+                if weight_sample(payload, i) is .Some(s) {
+                    o.bits(s.kg)
+                    o.text.push_byte('@')
+                    o.text.push_u64(s.us.to_u64())
+                }
+            }
+        }
+        .LowPower => { o.word("low") }
+        .Factor(factor) => {
+            o.word("factor")
+            o.wire(factor)
+        }
+        .CalibrationPoint { raw, weight_kg } => {
+            o.word("point")
+            o.wire(raw)
+            o.wire(weight_kg)
+        }
+        .SampleRate(hz) => {
+            o.word("rate")
+            o.count(hz.to_u64())
+        }
+        .Battery { percent, charging } => {
+            o.word("battery")
+            o.count(percent.to_u64())
+            o.flag(charging)
+        }
+        .PointRemoved(removed) => {
+            o.word("removed")
+            o.flag(removed)
+        }
+        .Calibration(detail) => { describe_detail(mut o, detail) }
+    }
+}
+
+priv fn describe_detail(mut o: Out, detail: Detail) {
+    match detail {
+        .Info(info) => {
+            o.word("info")
+            o.count(info.version.to_u64())
+            o.count(info.supported.to_u64())
+            o.count(info.model.code().to_u64())
+            o.count(info.point_count.to_u64())
+            o.flag(info.has_fit)
+            o.count(info.pending.to_u64())
+            if info.last_command is .Some(last) {
+                o.count(last.op_code.to_u64())
+                o.int(match last.disposition {
+                    .Applied => 0
+                    .Pending => 1
+                    .Rejected => 2
+                })
+                o.count(last.error.to_u64())
+            } else {
+                o.word("-")
+            }
+        }
+        .Curve { model, coefficients } => {
+            o.word("curve")
+            o.count(model.code().to_u64())
+            o.wire(coefficients.a)
+            o.wire(coefficients.b)
+            o.wire(coefficients.c)
+            o.wire(coefficients.d)
+        }
+        .Coordinates(c) => {
+            o.word("coordinates")
+            o.maybe(c.reference_raw)
+            o.maybe(c.scale)
+            o.maybe(c.x_min)
+            o.maybe(c.x_max)
+        }
+        .Fit(f) => {
+            o.word("fit")
+            o.maybe(f.rms_kg)
+            o.maybe(f.max_abs_kg)
+            o.maybe(f.load_min_kg)
+            o.maybe(f.load_max_kg)
+        }
+        .Tare(t) => {
+            o.word("tare")
+            o.maybe(t.load_kg)
+            o.bits(t.zero_shift)
+        }
+        .Point { index, point } => {
+            o.word("fitted")
+            o.count(index.to_u64())
+            o.wire(point.raw)
+            o.wire(point.weight_kg)
+            o.maybe(point.fitted_kg)
+        }
+        .End(count) => {
+            o.word("end")
+            o.count(count.to_u64())
+        }
+    }
+}
+
+const RANDOM_DETAIL_LENGTHS: [u32; 7] = [10, 18, 17, 17, 9, 14, 2]
+
+/// A frame of any code, usually with a length the code can have.
+priv fn push_random_frame(mut r: Rng, mut out: Vec<u8>) {
+    let pick = r.below(24)
+    // Half of them calibration details, which have the most kinds.
+    let code: u32 = if pick < 13 { pick } else { 10 }
+    let kind = r.below(8)
+    let len: u32 = match code {
+        1 => 8 * r.below(4)
+        10 => if kind < 7 { RANDOM_DETAIL_LENGTHS[kind.to_u64()] } else { 1 + r.below(18) }
+        4 => 0
+        5 => 4
+        6 => 8
+        7 => 2
+        8 => 2
+        9 => 1
+        _ => r.below(12)
+    }
+    if r.below(40) == 0 { len += 1 }
+    out.push(code.to_u8())
+    out.push(len.to_u8())
+    let at = out.len()
+    for _ in 0..len { out.push(r.below(256).to_u8()) }
+    if code == 10 && len > 0 {
+        out[at] = kind.to_u8()
+        // Mostly codes that exist.
+        if kind == 0 && len == 10 {
+            out[at + 3] = r.below(4).to_u8()
+            out[at + 6] = r.below(17).to_u8()
+            out[at + 7] = r.below(3).to_u8()
+            out[at + 8] = r.below(4).to_u8()
+            out[at + 9] = r.below(17).to_u8()
+        }
+        if kind == 1 { out[at + 1] = r.below(4).to_u8() }
+    }
+    // Non-finite floats.
+    if len >= 4 && r.below(8) == 0 {
+        let end = out.len()
+        out[end - 1] = 0x7f
+        out[end - 2] = (0x80 + r.below(2) * 0x40).to_u8()
+    }
+}
+
+priv fn bytes_line(mut o: Out, bytes: Vec<u8>) {
+    o.gap()
+    for i in 0..bytes.len() {
+        if i > 0 { o.text.push_byte(',') }
+        o.text.push_u64(bytes[i].to_u64())
+    }
+    o.end()
+}
+
+priv fn replay_protocol(mut r: Rng, mut o: Out) {
+    let reader = FrameReader.new()
+    for _ in 0..400 {
+        let stream: Vec<u8> = []
+        for _ in 0..r.below(4) + 1 { push_random_frame(mut r, mut stream) }
+        o.word("parse")
+        if parse_frame(stream) is .Some(f) {
+            describe(mut o, f.code, stream.view_of()[f.from..f.to])
+        } else {
+            o.word("-")
+        }
+        o.end()
+        // Chunks like the ones Web Bluetooth may deliver.
+        let at: u64 = 0
+        while at < stream.len() {
+            let end = std.num.min(stream.len(), at + 1 + r.below(20).to_u64())
+            reader.push(stream.view_of()[at..end])
+            let frames: u64 = 0
+            let lines = Out { text: std.bytes.Bytes.new(), start: true }
+            while reader.next() is .Some(f) {
+                frames += 1
+                lines.count(f.code.to_u64())
+                describe(mut lines, f.code, reader.payload(f))
+                lines.end()
+            }
+            o.word("chunk")
+            o.count(frames)
+            o.end()
+            o.text.push_bytes(lines.text)
+            at = end
+        }
+    }
+    let values: [f64; 5] = [0.0, 1.5, -20.25, 0.001, 123456.789]
+    for value in values {
+        let bytes: Vec<u8> = []
+        push_f32(mut bytes, value)
+        bytes_line(mut o, bytes)
+    }
+    let rates: [u16; 4] = [0, 20, 1000, 65535]
+    for value in rates {
+        let bytes: Vec<u8> = []
+        bytes.push_u16_le(value)
+        bytes_line(mut o, bytes)
+    }
+    let battery: [u8; 4] = [0x74, 0x0e, 0, 0]
+    o.count((battery_millivolts(battery) ?? 0).to_u64())
+    o.end()
+}
+
+// Force
+
+priv fn spots(mut o: Out, points: [Point]) {
+    for p in points {
+        o.bits(p.x)
+        o.text.push_byte(',')
+        o.raw_bits(p.y)
+    }
+    o.end()
+}
+
+const RATES: [i64; 7] = [20, 45, 90, 175, 330, 600, 1000]
+
+/// Pulls with noise, rests, pauses, a wrapping clock, and tares that restart
+/// the timeline.
+priv fn replay_force(mut r: Rng, mut o: Out) {
+    let unwrapper = Unwrapper {}
+    let stats = Stats.new()
+    let trace = Trace.new(.Live)
+    let recording = Recording.new(2.0)
+    let steady = SteadyLoad.new()
+    let hold = Hold.new(2.0, r.below(2) == 1)
+    let rest = RestLoad { threshold_kg: 2.0 }
+    let five = FiveSecondMax.new()
+    let step_us = 1000000 / RATES[r.below(7).to_u64()]
+    // Close to the wrap of the 32-bit clock.
+    let clock: i64 = CLOCK_RANGE - 6000000 - r.below(4000000).to_i64()
+    let target: f64 = 0.0
+    let kg: f64 = 0.0
+    for _ in 0..600 {
+        if r.below(40) == 0 { target = if r.below(3) == 0 { 0.0 } else { r.between(1.0, 60.0) } }
+        let noise = if r.below(6) == 0 { 0.8 } else { 0.004 }
+        // A tare restarts the timeline.
+        if r.below(150) == 0 { clock = 0 }
+        // Lost samples.
+        if r.below(100) == 0 { clock += r.below(400000).to_i64() }
+        if hold.failed && r.below(10) == 0 { hold = Hold.new(2.0, r.below(2) == 1) }
+        let last: i64 = 0
+        for _ in 0..r.below(15) + 1 {
+            kg += (target - kg) * 0.2
+            clock = (clock + step_us) & 0xffffffff
+            let noisy = (kg + r.between(-noise, noise)).to_f32().to_f64()
+            // Some exactly at the threshold of the holds and attempts.
+            let at_threshold = r.below(25) == 0
+            let sample = Sample { kg: if at_threshold { 2.0 } else { noisy }, us: unwrapper.unwrap(clock.to_u32()) }
+            last = sample.us
+            stats.add(sample)
+            hold.add(sample)
+            rest.add(sample)
+            five.add(sample)
+            let _ = trace.add(sample)
+            recording.add(sample)
+            steady.push(sample)
+        }
+        if r.below(200) == 0 { recording.peak = .None }
+        let is_steady = steady.check()
+        o.int(last)
+        o.maybe(stats.min_kg)
+        o.maybe(stats.peak_kg)
+        o.maybe(stats.peak_rfd)
+        o.flag(is_steady)
+        o.maybe(steady.load_kg)
+        o.flag(hold.started)
+        o.flag(hold.failed)
+        o.bits(hold.held_seconds())
+        o.maybe(hold.mean_kg())
+        o.flag(rest.left_on())
+        o.maybe(five.best_kg)
+        o.int(five.elapsed_us)
+        o.count(trace.points().len())
+        o.count(recording.trace.points().len())
+        o.count(recording.samples.len())
+        o.count(recording.attempts.ended.len())
+        if recording.peak is .Some(peak) {
+            o.bits(peak.x)
+            o.bits(peak.y)
+        } else {
+            o.word("- -")
+        }
+        if recording.attempts.current() is .Some(attempt) {
+            o.bits(attempt.seconds)
+            o.bits(attempt.peak_kg)
+        } else {
+            o.word("- -")
+        }
+        o.end()
+    }
+    recording.attempts.end()
+    o.word("trace")
+    spots(mut o, trace.points())
+    o.word("recording")
+    spots(mut o, recording.trace.points())
+    for a in recording.attempts.ended {
+        o.word("attempt")
+        o.bits(a.start_s)
+        o.bits(a.seconds)
+        o.bits(a.peak_kg)
+        o.end()
+    }
+}
+
+// Calibration
+
+const MODELS: [Model; 3] = [.Linear, .Quadratic, .Piecewise]
+
+/// A value the firmware may not know.
+priv fn unknown(mut r: Rng, low: f64, high: f64) -> Option<f64> {
+    let value = r.between(low, high)
+    if r.below(12) == 0 { .None } else { .Some(value) }
+}
+
+priv fn replay_calibration(mut r: Rng, mut o: Out) {
+    let first_mv: i64 = 3250
+    for mv in first_mv..4251 {
+        o.int(state_of_charge(mv))
+        o.end()
+    }
+    for _ in 0..200 {
+        let points: Vec<CalibrationPoint> = []
+        for _ in 0..r.below(8) {
+            let raw = r.between(-200000.0, 900000.0)
+            let weight_kg = if r.below(3) == 0 { 0.0 } else { 5.0 * r.below(12).to_f64() }
+            points.push(CalibrationPoint { raw, weight_kg })
+        }
+        if check_calibration(points, r.between(0.01, 0.2)) is .Some(check) {
+            o.bits(check.max_error_kg)
+            o.bits(check.rms_error_kg)
+            o.flag(check.verifies_fit())
+            o.bits(check.max_error_percent())
+            for residual in check.residuals {
+                o.bits(residual.fitted_kg)
+                o.bits(residual.error_kg)
+            }
+        } else {
+            o.word("-")
+        }
+        o.end()
+        let previous = Reading { weight_kg: 5.0 * r.below(4).to_f64(), counts: r.between(0.0, 100000.0) }
+        let now = Reading { weight_kg: 5.0 * r.below(4).to_f64(), counts: r.between(0.0, 100000.0) }
+        o.flag(is_reading_unchanged(previous, now, r.between(-0.1, 0.1)))
+        o.end()
+    }
+    let reader = CalibrationReader.new()
+    for _ in 0..300 { replay_details(mut r, mut o, mut reader) }
+}
+
+priv fn replay_details(mut r: Rng, mut o: Out, mut reader: CalibrationReader) {
+    let model = MODELS[r.below(3).to_u64()]
+    let count = r.below(5)
+    let parts: Vec<Detail> = []
+    parts.push(.Info(CalibrationInfo {
+        version: 1,
+        supported: 7,
+        model,
+        point_count: count.to_u8(),
+        has_fit: r.below(5) != 0,
+        pending: 0,
+        last_command: .None,
+    }))
+    let a = r.between(-50.0, 50.0)
+    let b = r.between(-50.0, 50.0)
+    let c = r.between(-50.0, 50.0)
+    let d = r.between(-50.0, 50.0)
+    parts.push(.Curve { model, coefficients: Coefficients { a, b, c, d } })
+    let reference_raw = unknown(mut r, -1000.0, 1000.0)
+    let scale = unknown(mut r, 1000.0, 500000.0)
+    let x_min = unknown(mut r, -1.0, 0.0)
+    let x_max = unknown(mut r, 0.0, 2.0)
+    parts.push(.Coordinates(Coordinates { reference_raw, scale, x_min, x_max }))
+    let rms_kg = unknown(mut r, 0.0, 1.0)
+    let max_abs_kg = unknown(mut r, 0.0, 1.0)
+    let load_min_kg = unknown(mut r, 0.0, 5.0)
+    let load_max_kg = unknown(mut r, 5.0, 90.0)
+    parts.push(.Fit(FitSummary { rms_kg, max_abs_kg, load_min_kg, load_max_kg }))
+    let load_kg = unknown(mut r, 0.0, 20.0)
+    parts.push(.Tare(Tare { load_kg, zero_shift: r.between(-1.0, 1.0) }))
+    for i in 0..count {
+        let raw = r.between(0.0, 1000.0)
+        let weight_kg = r.between(0.0, 90.0)
+        let fitted_kg = unknown(mut r, 0.0, 90.0)
+        parts.push(.Point { index: i.to_u8(), point: FittedPoint { raw, weight_kg, fitted_kg } })
+    }
+    parts.push(.End(count.to_u8()))
+    // A dropped notification.
+    let dropped = parts.len()
+    if r.below(6) == 0 { dropped = r.below(parts.len().to_u32()).to_u64() }
+    let complete: Option<Calibration> = .None
+    for i in 0..parts.len() {
+        if i == dropped { continue }
+        let step = reader.add(parts[i])
+        if step.is_some() { complete = move step }
+    }
+    let .Some(calibration) = complete else {
+        o.word("incomplete")
+        o.end()
+        return
+    }
+    o.word("details")
+    o.count(calibration.points.len())
+    for p in calibration.points { o.maybe(p.fitted_kg) }
+    o.maybe(calibration.linear_factor())
+    o.maybe(calibration.grams_per_count())
+    if calibration.is_outside_range(r.between(-10.0, 100.0)) is .Some(outside) { o.flag(outside) } else { o.int(2) }
+    calibration.tare.load_kg = .None
+    if calibration.is_outside_range(1.0) is .Some(outside) { o.flag(outside) } else { o.int(2) }
+    o.end()
+    let .Some(curve) = calibration.curve() else { return }
+    let ends = curve.raw_range()
+    o.word("curve")
+    o.bits(ends.0)
+    o.bits(ends.1)
+    o.maybe(curve.breakpoint_raw())
+    for _ in 0..8 {
+        o.bits(curve.kg(r.between(-600000.0, 1500000.0)))
+        o.bits(curve.kg_at(r.between(-2.0, 3.0)))
+    }
+    o.end()
+}
+
+// Training
+
+priv fn replay_training(mut r: Rng, mut o: Out) {
+    for _ in 0..300 { replay_curve(mut r, mut o) }
+    for round in 0..100 {
+        let benchmarks: Vec<Benchmark> = []
+        for _ in 0..r.below(10) {
+            let date_us = r.below(4).to_i64()
+            let tool = TOOLS[r.below(2).to_u64()]
+            let hand = HANDS[r.below(2).to_u64()]
+            benchmarks.push(Benchmark { date_us, tool, hand, force_kg: 0.5 * (20 + r.below(8)).to_f64() })
+        }
+        o.word("best")
+        for tool in TOOLS {
+            for hand in HANDS {
+                if best_benchmark(benchmarks, tool, hand) is .Some(b) { o.int(b.date_us) } else { o.word("-") }
+            }
+        }
+        o.end()
+        o.word("missing")
+        for m in missing_benchmarks(benchmarks, TOOLS) {
+            o.gap()
+            grip(mut o, m.tool, m.hand)
+        }
+        o.end()
+        steps_line(mut o, (try training_warmup(benchmarks, .Photon, round % 2 == 1)).ok() ?? [])
+        steps_line(mut o, (try climbing_warmup(benchmarks)).ok() ?? [])
+        steps_line(mut o, (try readiness_check(benchmarks)).ok() ?? [])
+    }
+}
+
+priv fn grip(mut o: Out, tool: Tool, hand: Hand) {
+    o.text.push_byte(if tool == .Photon { '0' } else { '1' })
+    o.text.push_byte(if hand == .Left { '0' } else { '1' })
+}
+
+priv fn steps_line(mut o: Out, steps: Vec<WarmupStep>) {
+    if steps.is_empty() {
+        o.word("no benchmark")
+        o.end()
+        return
+    }
+    o.int(warmup_seconds(steps))
+    for s in steps {
+        o.gap()
+        grip(mut o, s.tool, s.hand)
+        o.text.push_byte(':')
+        o.raw_bits(s.benchmark_kg)
+        o.text.push_byte(':')
+        if s.force_kg is .Some(kg) { o.raw_bits(kg) } else { o.text.push_byte('-') }
+        o.text.push_byte(':')
+        o.text.push_i64(s.seconds)
+        o.text.push_byte(':')
+        o.text.push_i64(s.rest_seconds)
+    }
+    o.end()
+}
+
+priv fn replay_curve(mut r: Rng, mut o: Out) {
+    let benchmark = if r.below(20) == 0 { 0.0 } else { r.between(1.0, 90.0) }
+    let force = r.between(0.5, 90.0)
+    o.count(section_of(force, benchmark).index())
+    o.bits(curve_floor_kg(benchmark))
+    o.nano(ideal_force_kg(r.between(0.0, 250.0), benchmark))
+    o.int(ideal_first_hang(force, benchmark))
+    o.nano(derive_benchmark_kg(force, r.between(0.0, 200.0)))
+    o.end()
+    for section in SECTIONS {
+        if benchmark < 1.0 { continue }
+        let range = section.range_kg(benchmark)
+        o.bits(section.target_kg(benchmark))
+        o.bits(range.min)
+        o.bits(range.max)
+        o.end()
+    }
+    let section = SECTIONS[r.below(5).to_u64()]
+    let reps = 1 + r.below(9).to_u64()
+    let first_hang = 5 + r.below(200).to_i64()
+    let actual: Option<f64> = .None
+    if r.below(3) != 0 { actual = .Some(r.between(0.0, 220.0)) }
+    let power = r.between(0.0, 1.0)
+    let power_endurance = r.between(0.0, 0.5)
+    let endurance = r.between(0.0, 0.3)
+    let systems = clamp_energy_systems(EnergySystems { power, power_endurance, endurance })
+    o.bits(systems.power)
+    o.bits(systems.power_endurance)
+    o.bits(systems.endurance)
+    o.end()
+    let configs: [Option<EnergySystems>; 3] = [.None, .Some(systems), .Some(section.info().energy_systems)]
+    for config in configs {
+        for target in rep_targets(section, reps, first_hang, actual, config) { o.int(target) }
+        o.end()
+    }
+    let history: Vec<CurvePoint> = []
+    for _ in 0..r.below(14) {
+        let force_kg = r.between(1.0, std.f64.maximum(2.0, benchmark))
+        history.push(CurvePoint { force_kg, first_hang_seconds: r.between(1.0, 220.0) })
+    }
+    let axis = force_axis_kg(benchmark, history)
+    o.count(suggest_section(history, benchmark).index())
+    o.bits(axis.min)
+    o.bits(axis.max)
+    o.end()
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } fails { std.sys.IoError } {
+    let args = std.os.args()
+    if args.len() != 2 {
+        std.sys.Stdio.eprintln(HELP)
+        return 2
+    }
+    let seed = std.num.parse_u64(args[1]) ?? 0
+    let r = Rng.new(seed)
+    let o = Out { text: std.bytes.Bytes.with_capacity(1 << 20), start: true }
+    let name: view str = args[0]
+    if name == "protocol" {
+        replay_protocol(mut r, mut o)
+    } else if name == "force" {
+        replay_force(mut r, mut o)
+    } else if name == "calibration" {
+        replay_calibration(mut r, mut o)
+    } else if name == "training" {
+        replay_training(mut r, mut o)
+    } else {
+        std.sys.Stdio.eprintln(HELP)
+        return 2
+    }
+    std.sys.Stdio.write_out(o.text)?
+    0
+}

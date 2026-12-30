@@ -1,0 +1,13 @@
+/// The live force screen for macOS: `ui` draws it and `bleed` reads the Crimpdeq.
+Package {
+    name: "live"
+    version: "4.1.0"
+    entry: "live.main"
+    deps: [
+        Dep { name: "crimpdeq", source: .Path { path: ".." }, caps: [.Env, .Stdio], allow_ffi: true }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+        Dep { name: "ui.tokens", source: .Blood }
+        Dep { name: "bleed", source: .Git { url: "https://github.com/RaulSimpetru/bleed.git", tag: "v0.6.2" }, caps: [.Clock, .Env, .Net], allow_ffi: true, allow_callbacks: ["ble_characteristics", "ble_connected", "ble_descriptors", "ble_dropped", "ble_failed", "ble_found", "ble_happened", "ble_room", "ble_services", "ble_signal", "ble_state", "ble_subscribed", "ble_value", "ble_written"] }
+    ]
+}
