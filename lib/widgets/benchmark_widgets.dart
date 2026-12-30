@@ -13,6 +13,7 @@ import 'app_body.dart';
 import 'connection_widgets.dart';
 import 'training_charts.dart';
 import 'training_common.dart';
+import 'zero_widgets.dart';
 
 /// The lightest benchmark with a workout whose holds count: the Power target,
 /// the balanced force, must pull more than the hold threshold.
@@ -155,6 +156,7 @@ class _AddBenchmarkState extends ConsumerState<_AddBenchmark> {
   }
 
   Future<void> _start() async {
+    if (!await zeroFirst(context) || !mounted) return;
     setState(() => _starting = true);
     try {
       await ref.read(benchmarkRecorderProvider.notifier).start();
@@ -305,8 +307,8 @@ class _AddBenchmarkState extends ConsumerState<_AddBenchmark> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            'Tare the Crimpdeq unloaded, then pull as hard as you can for at '
-            'least 5 s. The recording stops once you release.',
+            'Start, let go until it reads zero, then pull as hard as you can '
+            'for at least 5 s. The recording stops once you release.',
             style: textTheme.bodySmall,
           ),
           const SizedBox(height: 12),
@@ -344,8 +346,8 @@ class _AddBenchmarkState extends ConsumerState<_AddBenchmark> {
               ),
             ),
             const SizedBox(height: 12),
-            TareAnd(
-              recording.recording
+            Center(
+              child: recording.recording
                   ? FilledButton.icon(
                       onPressed: recorder.stop,
                       icon: const Icon(Icons.stop),

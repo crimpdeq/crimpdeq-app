@@ -14,6 +14,7 @@ import 'app_body.dart';
 import 'connection_widgets.dart';
 import 'training_charts.dart';
 import 'training_common.dart';
+import 'zero_widgets.dart';
 
 const _tall = Size.fromHeight(56);
 
@@ -66,6 +67,12 @@ class _LiveTabState extends ConsumerState<LiveTab> {
 
   /// Starts a recording, null when it cannot start.
   VoidCallback? _start;
+
+  Future<void> _zeroAndStart() async {
+    if (await zeroFirst(context)) {
+      await ref.read(liveRecorderProvider.notifier).start();
+    }
+  }
 
   /// Shares the samples of the finished recording as a CSV file, or downloads
   /// it on the web. Returns whether it did, and says why when it fails.
@@ -143,9 +150,7 @@ class _LiveTabState extends ConsumerState<LiveTab> {
     final blocked = training
         ? 'Finish the workout or warm-up to start.'
         : watchStartBlocked(ref);
-    final start = _start = blocked == null
-        ? ref.read(liveRecorderProvider.notifier).start
-        : null;
+    final start = _start = blocked == null ? _zeroAndStart : null;
     final current = live.current;
     final saveError = live.saveError;
     final temporary = _isTemporary(ref.watch(recordingsDirectoryProvider));
@@ -177,8 +182,8 @@ class _LiveTabState extends ConsumerState<LiveTab> {
                   Text(
                     'See the force as you pull, with the highest one marked. '
                     'Each pull above ${formatKg(watchHoldThreshold(ref))} '
-                    'counts as an attempt. Once started, tare the Crimpdeq '
-                    'unloaded. Once finished, export every sample as CSV.'
+                    'counts as an attempt. Once finished, export every sample '
+                    'as CSV.'
                     '${temporary ? ' Only the latest recording is kept, until '
                               'you close this page.' : ''}',
                     style: theme.textTheme.bodySmall,

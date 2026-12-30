@@ -902,8 +902,9 @@ class ProgressorNotifier extends _$ProgressorNotifier {
   }
 
   /// Tares on the device, which keeps measuring, and starts a new window.
-  Future<void> tareScale() async {
-    if (!await _send(ControlOpCode.tareScale)) return;
+  /// Returns whether the device got it.
+  Future<bool> tareScale() async {
+    if (!await _send(ControlOpCode.tareScale)) return false;
     // The load at the tare places the readings in the calibrated range.
     if (state.calibration.supportsModels ?? false) {
       _forgetTareLoad();
@@ -919,10 +920,11 @@ class ProgressorNotifier extends _$ProgressorNotifier {
     for (var attempt = 0; attempt < _tareResumeAttempts; attempt++) {
       final packets = _packetCount;
       await Future<void>.delayed(_tareResumeTimeout);
-      if (!state.measurement.isMeasuring || _packetCount != packets) return;
+      if (!state.measurement.isMeasuring || _packetCount != packets) break;
       _log('No samples after the tare, restarting the measurement');
       await startMeasurement();
     }
+    return true;
   }
 
   /// Starts a new measurement window without changing the device.
