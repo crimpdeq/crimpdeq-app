@@ -1,5 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/foundation.dart';
@@ -62,8 +64,15 @@ class SavedRecordingsNotifier extends AsyncNotifier<List<SavedRecording>> {
       seconds: recording.samples.last.timestampSec,
       peak: recording.peak,
     );
-    await File('${directory.path}/$id.csv')
-        .writeAsString(forceCsv(recording.samples, exact: true));
+    final csv = await File('${directory.path}/$id.csv')
+        .open(mode: FileMode.write);
+    try {
+      for (final part in forceCsv(recording.samples, exact: true)) {
+        await csv.writeString(part);
+      }
+    } finally {
+      await csv.close();
+    }
     // Last, so a recording is listed only once its samples are written, and
     // renamed, so a save cut short leaves no partial JSON to list.
     final json = await File('${directory.path}/$id.json.tmp')
@@ -74,21 +83,34 @@ class SavedRecordingsNotifier extends AsyncNotifier<List<SavedRecording>> {
     return id;
   }
 
-  /// The samples of the saved recording [id].
-  Future<List<WeightMeasurement>> samples(String id) async {
+  /// The samples of the saved recording [id], in parts, as they are read: a
+  /// long one at once would freeze the app.
+  Stream<List<WeightMeasurement>> samples(String id) async* {
     final directory = await ref.read(recordingsDirectoryProvider.future);
-    final lines = await File('${directory!.path}/$id.csv').readAsLines();
-    return [
-      for (final line in lines.skip(1))
-        if (line.split(',') case [final seconds, final kg])
-          WeightMeasurement(
-            weightKg: double.parse(kg),
-            timestampUs:
-                (double.parse(seconds) * Duration.microsecondsPerSecond)
-                    .round(),
-          ),
-    ];
+    // The line a part of the file ends in goes on in the next one.
+    var rest = '';
+    var header = true;
+    await for (final text in File(
+      '${directory!.path}/$id.csv',
+    ).openRead().transform(utf8.decoder)) {
+      final lines = '$rest$text'.split('\n');
+      rest = lines.removeLast();
+      yield _parse(header ? lines.skip(1) : lines);
+      if (lines.isNotEmpty) header = false;
+    }
+    // Without a line break after it, such as in a file cut short.
+    if (!header) yield _parse([rest]);
   }
+
+  static List<WeightMeasurement> _parse(Iterable<String> lines) => [
+    for (final line in lines)
+      if (line.split(',') case [final seconds, final kg])
+        WeightMeasurement(
+          weightKg: double.parse(kg),
+          timestampUs: (double.parse(seconds) * Duration.microsecondsPerSecond)
+              .round(),
+        ),
+  ];
 
   Future<void> delete(String id) async {
     final directory = await ref.read(recordingsDirectoryProvider.future);
@@ -124,18 +146,43 @@ class SavedRecordingsNotifier extends AsyncNotifier<List<SavedRecording>> {
   );
 }
 
+/// Samples in each part of a CSV: a few milliseconds of work on a phone, less
+/// than a frame.
+const _csvPartSamples = 4096;
+
 /// [samples] as CSV: the time since the start, in seconds, and the force, to
 /// the gram, or [exact], so a saved recording reads back the same, such as
-/// a pull just above the threshold.
-String forceCsv(List<WeightMeasurement> samples, {bool exact = false}) {
-  final csv = StringBuffer('time_s,force_kg\n');
-  for (final sample in samples) {
-    csv
-      ..write(sample.timestampSec.toStringAsFixed(6))
-      ..write(',')
-      ..writeln(
-        exact ? sample.weightKg.toString() : sample.weightKg.toStringAsFixed(3),
-      );
+/// a pull just above the threshold. In parts, each made when it is asked for,
+/// so a long recording can leave the app time between them.
+Iterable<String> forceCsv(
+  List<WeightMeasurement> samples, {
+  bool exact = false,
+}) sync* {
+  yield 'time_s,force_kg\n';
+  for (var first = 0; first < samples.length; first += _csvPartSamples) {
+    final csv = StringBuffer();
+    final end = min(first + _csvPartSamples, samples.length);
+    for (var i = first; i < end; i++) {
+      final sample = samples[i];
+      csv
+        ..write(sample.timestampSec.toStringAsFixed(6))
+        ..write(',')
+        ..writeln(
+          exact
+              ? sample.weightKg.toString()
+              : sample.weightKg.toStringAsFixed(3),
+        );
+    }
+    yield csv.toString();
   }
-  return csv.toString();
+}
+
+/// The bytes of [forceCsv], to export, made between frames.
+Future<Uint8List> forceCsvBytes(List<WeightMeasurement> samples) async {
+  final bytes = BytesBuilder(copy: false);
+  for (final part in forceCsv(samples)) {
+    bytes.add(utf8.encode(part));
+    await Future<void>.delayed(Duration.zero);
+  }
+  return bytes.takeBytes();
 }

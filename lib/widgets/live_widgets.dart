@@ -1,11 +1,9 @@
-import 'dart:convert';
 import 'dart:math';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../analysis/attempts.dart';
-import '../analysis/force_trace.dart';
 import '../models/live_models.dart';
 import '../providers/live_provider.dart';
 import '../providers/progressor_provider.dart';
@@ -144,7 +142,7 @@ class _LiveRecordingCard extends ConsumerWidget {
             const SizedBox(height: 12),
             Expanded(
               child: LiveForceGraph(
-                trace: ForceTrace.latestWindow(recording.trace),
+                trace: recording.trace,
                 currentKg: currentKg,
                 peak: peak,
                 fill: true,
@@ -242,15 +240,7 @@ class _RecordingResult extends StatelessWidget {
             ),
           ],
           const SizedBox(height: 16),
-          // Its own context, where the share sheet points on a tablet.
-          Builder(
-            builder: (context) => FilledButton.icon(
-              onPressed: () => _export(context),
-              icon: const Icon(Icons.ios_share),
-              label: const Text('Export CSV'),
-              style: FilledButton.styleFrom(minimumSize: _tall),
-            ),
-          ),
+          _ExportButton(recording: recording),
           const SizedBox(height: 8),
           OutlinedButton.icon(
             onPressed: onNewRecording,
@@ -262,16 +252,42 @@ class _RecordingResult extends StatelessWidget {
       ),
     );
   }
+}
 
-  /// Shares the samples as a CSV file, or downloads it on the web.
-  Future<void> _export(BuildContext context) async {
+/// Shares the samples as a CSV file, or downloads it on the web. The share
+/// sheet points at it on a tablet.
+class _ExportButton extends StatefulWidget {
+  const _ExportButton({required this.recording});
+
+  final LiveRecording recording;
+
+  @override
+  State<_ExportButton> createState() => _ExportButtonState();
+}
+
+class _ExportButtonState extends State<_ExportButton> {
+  // A long recording takes a moment, in which a second tap would share twice.
+  bool _exporting = false;
+
+  @override
+  Widget build(BuildContext context) => FilledButton.icon(
+    onPressed: _exporting ? null : _export,
+    icon: const Icon(Icons.ios_share),
+    label: const Text('Export CSV'),
+    style: FilledButton.styleFrom(minimumSize: _tall),
+  );
+
+  Future<void> _export() async {
     final messenger = ScaffoldMessenger.of(context);
-    final started = recording.startedAt;
+    final started = widget.recording.startedAt;
     String two(int value) => value.toString().padLeft(2, '0');
+    setState(() => _exporting = true);
     try {
+      final csv = await forceCsvBytes(widget.recording.samples);
+      if (!mounted) return;
       await shareFile(
         context,
-        utf8.encode(forceCsv(recording.samples)),
+        csv,
         name:
             'crimpdeq-${formatFileDate(started)}-'
             '${two(started.hour)}${two(started.minute)}${two(started.second)}'
@@ -284,6 +300,8 @@ class _RecordingResult extends StatelessWidget {
         ..showSnackBar(
           SnackBar(content: Text('Could not export the recording: $e')),
         );
+    } finally {
+      if (mounted) setState(() => _exporting = false);
     }
   }
 }

@@ -2317,8 +2317,8 @@ void main() {
         current: LiveRecording(
           startedAt: DateTime(2026, 10, 27, 7, 20),
           thresholdKg: 2,
-          // 72.3 s in, at 30 kg after a 32.5 kg peak.
-          trace: [for (var i = 0; i <= 723; i++) FlSpot(i / 10, 30)],
+          // The latest 15 s, 72.3 s in, at 30 kg after a 32.5 kg peak.
+          trace: [for (var i = 573; i <= 723; i++) FlSpot(i / 10, 30)],
           peak: const FlSpot(40, 32.5),
           attempts: const [(startSeconds: 35, seconds: 9.2, peakKg: 32.5)],
           attempt: const (startSeconds: 60, seconds: 12.3, peakKg: 30.4),
@@ -2333,10 +2333,8 @@ void main() {
     // The attempt still pulling, the second.
     expect(find.text('Attempt 2'), findsOne);
     expect(find.text('30.4 kg · 12.3 s'), findsOne);
-    // The latest 15 s, with the peak marked though it is before them.
+    // The peak is marked though it is before the latest 15 s.
     final graph = tester.widget<LiveForceGraph>(find.byType(LiveForceGraph));
-    expect(graph.trace.first.x, lessThanOrEqualTo(72.3 - 15));
-    expect(graph.trace.length, lessThan(160));
     expect(graph.peak, const FlSpot(40, 32.5));
 
     await tester.tap(find.text('Reset Max'));

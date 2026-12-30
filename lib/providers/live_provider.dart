@@ -28,6 +28,8 @@ class LiveRecorder extends Notifier<LiveState> {
   // element by element.
   List<FlSpot> _publishedTrace = const [];
   bool _startedMeasurement = false;
+  // The id of the saved recording to open, while its file is read.
+  String? _opening;
   // A failed restart sets the measurement off again, which would restart it.
   bool _restarting = false;
 
@@ -87,6 +89,7 @@ class LiveRecorder extends Notifier<LiveState> {
     // Recording starts after the measurement does: a second tap meanwhile
     // would subscribe twice, and leaving the screen would hide it.
     if (state.recording || state.starting) return;
+    _opening = null;
     state = state.copyWith(starting: true);
     try {
       final thresholdKg = await ref.read(holdThresholdProvider.future);
@@ -192,14 +195,16 @@ class LiveRecorder extends Notifier<LiveState> {
   /// Shows a saved recording, with its samples, attempts and highest force.
   Future<void> open(SavedRecording saved) async {
     if (state.recording || state.starting) return;
-    final samples = await ref
-        .read(savedRecordingsProvider.notifier)
-        .samples(saved.id);
-    // A recording started while the file was read stays.
-    if (state.recording || state.starting) return;
-    final recording = ForceRecording(thresholdKg: saved.thresholdKg)
-      ..addAll(samples)
-      ..end();
+    final recording = ForceRecording(thresholdKg: saved.thresholdKg);
+    _opening = saved.id;
+    await for (final samples
+        in ref.read(savedRecordingsProvider.notifier).samples(saved.id)) {
+      recording.addAll(samples);
+    }
+    // Another one was started or opened meanwhile, or this one deleted.
+    if (_opening != saved.id) return;
+    _opening = null;
+    recording.end();
     state = LiveState(
       current: LiveRecording(
         id: saved.id,
@@ -216,6 +221,7 @@ class LiveRecorder extends Notifier<LiveState> {
 
   /// Deletes a saved recording, and closes it when shown.
   Future<void> delete(SavedRecording saved) async {
+    if (_opening == saved.id) _opening = null;
     await ref.read(savedRecordingsProvider.notifier).delete(saved.id);
     if (!state.recording && state.current?.id == saved.id) {
       state = const LiveState();

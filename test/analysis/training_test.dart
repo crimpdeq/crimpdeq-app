@@ -452,6 +452,15 @@ void main() {
       ]);
       expect(timed.first.timestampUs, 0);
       expect(timed.last.timestampSec, closeTo(19.975, 1e-9));
+
+      // Only the latest 15 s until it ends, from the last point before them,
+      // so the line reaches the window's edge.
+      final window = trace.points;
+      final fromX = window.last.x - ForceTrace.windowSeconds;
+      expect(window.first.x, lessThanOrEqualTo(fromX));
+      expect(window[1].x, greaterThan(fromX));
+
+      trace.end();
       final points = trace.points;
       expect(points.first, const FlSpot(0, 10));
       expect(points, contains(const FlSpot(10.025, 40)));
@@ -461,11 +470,6 @@ void main() {
       expect([
         for (var i = 1; i < points.length; i++) points[i].x - points[i - 1].x,
       ], everyElement(greaterThan(0)));
-      // From the last point before the window, so the line reaches its edge.
-      final window = ForceTrace.latestWindow(points);
-      final fromX = window.last.x - ForceTrace.windowSeconds;
-      expect(window.first.x, lessThanOrEqualTo(fromX));
-      expect(window[1].x, greaterThan(fromX));
     });
 
     test('ends a recording at its last sample', () {

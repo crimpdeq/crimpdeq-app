@@ -1114,6 +1114,48 @@ void main() {
     expect(directory.listSync(), isEmpty);
   });
 
+  test('keeps every sample of a long live recording', () async {
+    SharedPreferences.setMockInitialValues({});
+    final directory = Directory.systemTemp.createTempSync('crimpdeq_test');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final container = _measuring(recordings: directory);
+    addTearDown(container.dispose);
+    final device =
+        container.read(progressorProvider.notifier) as _MeasuringProgressor;
+    final recorder = container.read(liveRecorderProvider.notifier);
+    LiveRecording current() => container.read(liveRecorderProvider).current!;
+    device.link();
+    await recorder.start();
+    // 40 s at 1000 samples/s, longer than a part of the file, written or
+    // read, whose ends fall within a line.
+    final samples = [
+      for (var ms = 0; ms < 40000; ms++)
+        WeightMeasurement(weightKg: ms % 997 / 7, timestampUs: ms * 1000),
+    ];
+    for (var i = 0; i < samples.length; i += 20) {
+      device.samples.add(samples.sublist(i, i + 20));
+      await Future<void>.delayed(Duration.zero);
+    }
+    // Two points every 0.1 s, only of the latest 15 s.
+    expect(current().trace.length, lessThan(310));
+    await recorder.finish();
+    final finished = current();
+    expect(finished.trace.length, closeTo(800, 3));
+
+    final saved = (await container.read(savedRecordingsProvider.future)).single;
+    await recorder.open(saved);
+    expect(current().samples, samples);
+    expect(current().trace, finished.trace);
+    expect(current().attempts, finished.attempts);
+    expect(utf8.decode(await forceCsvBytes(samples)), forceCsv(samples).join());
+
+    // Deleted while its file is read, it does not open.
+    final opening = recorder.open(saved);
+    await recorder.delete(saved);
+    await opening;
+    expect(container.read(liveRecorderProvider).current, isNull);
+  });
+
   test('lists the other live recordings when one is damaged', () async {
     final directory = Directory.systemTemp.createTempSync('crimpdeq_test');
     addTearDown(() => directory.deleteSync(recursive: true));
@@ -1170,7 +1212,7 @@ void main() {
       forceCsv(const [
         WeightMeasurement(weightKg: 0.5, timestampUs: 0),
         WeightMeasurement(weightKg: 12.34567, timestampUs: 1001500),
-      ]),
+      ]).join(),
       'time_s,force_kg\n'
       '0.000000,0.500\n'
       '1.001500,12.346\n',

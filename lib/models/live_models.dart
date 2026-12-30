@@ -17,7 +17,8 @@ sealed class LiveRecording with _$LiveRecording {
     /// The force an attempt starts above.
     required double thresholdKg,
 
-    /// Every 0.1 s since the start, as its lowest and highest force.
+    /// Every 0.1 s as its lowest and highest force: the latest seconds while
+    /// recording, and since the start once finished.
     @Default([]) List<FlSpot> trace,
 
     /// The highest force since the start or the last reset, and when.
