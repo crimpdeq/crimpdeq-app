@@ -231,17 +231,19 @@ void main() {
         stopOf((pulls) => pulls.pull(0, 1), hz: 50),
         ForceTestStop.tooFewSamples,
       );
-      expect(
-        stopOf((pulls) {
-          pulls
-            ..pull(0, 1.5)
-            ..force(0.05, fast)
-            ..us += 60000
-            ..pull(40, 1)
-            ..pull(0, 0.3);
-        }),
-        ForceTestStop.samplesLost,
-      );
+      for (final (hz, lostUs) in [(80.0, 12500), (1000.0, 15000)]) {
+        expect(
+          stopOf((pulls) {
+            pulls
+              ..pull(0, 1.5)
+              ..force(0.05, fast)
+              ..us += lostUs
+              ..pull(40, 1)
+              ..pull(0, 0.3);
+          }, hz: hz),
+          ForceTestStop.samplesLost,
+        );
+      }
     });
   });
 }

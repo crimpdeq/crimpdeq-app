@@ -183,9 +183,10 @@ class RfdRun extends ForceTestRun {
   /// Under the threshold for this long is letting go.
   static const releasedUs = 200000;
 
-  /// The longest time between two samples: more are missing in a longer one.
-  static const gapUs = 2 * Duration.microsecondsPerSecond ~/ _minHz;
-  static const _minHz = RfdResult.minSampleHz;
+  /// Samples are missing after this many times the usual time between two,
+  /// unless it is under [_minGapUs], which is too short to change a rate.
+  static const _gapIntervals = 1.5;
+  static const _minGapUs = 10000;
 
   /// A start under this much over the force at rest could be noise.
   static const _minStartKg = 0.2;
@@ -304,6 +305,10 @@ class RfdRun extends ForceTestRun {
     final usedUs = max(
       peak.timestampUs.toDouble(),
       startUs + RfdResult.timesMs.last * 1000,
+    );
+    final gapUs = max(
+      _minGapUs,
+      _gapIntervals * Duration.microsecondsPerSecond / _sampleHz,
     );
     for (final (index, sample) in pull.indexed.skip(1)) {
       final previousUs = pull[index - 1].timestampUs;
