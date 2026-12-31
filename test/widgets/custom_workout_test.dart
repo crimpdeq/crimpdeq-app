@@ -78,10 +78,10 @@ class _Progressor extends ProgressorNotifier {
   }
 
   /// Samples of [kg] every 100 ms.
-  void pull(double kg, double seconds) {
-    for (var i = 0; i < (seconds * 10).round(); i++) {
+  void pull(double kg, double seconds, {int stepMs = 100}) {
+    for (var i = 0; i < (seconds * 1000 / stepMs).round(); i++) {
       samples.add([WeightMeasurement(weightKg: kg, timestampUs: _ms * 1000)]);
-      _ms += 100;
+      _ms += stepMs;
     }
     state = state.copyWith.measurement(currentKg: kg);
   }
@@ -560,6 +560,50 @@ void main() {
     expect(find.text('You stopped it.'), findsOne);
     expect(find.text('1/24'), findsOne);
     expect(find.textContaining('Only a whole test'), findsOne);
+  });
+
+  testWidgets('tests the rate of force, with enough samples', (tester) async {
+    final (progressor, container) = await _pump(
+      tester,
+      stored: (
+        grips: training.grips,
+        maxes: training.maxes,
+        templates: const [],
+        sessions: const [],
+        forceTests: [rfdTest],
+      ),
+    );
+    await tester.tap(find.widgetWithText(NavigationDestination, 'Measure'));
+    await tester.pumpAndSettle();
+    await _tap(tester, find.text('Rate of force'));
+    await _tap(tester, find.text('Left'));
+    expect(find.text('210 kg/s from 20% to 80%'), findsOne);
+
+    await _startTest(tester, progressor);
+    expect(find.text('Stay still, then pull fast'), findsOne);
+    progressor.pull(0, 1);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('fewer than 60 times a second'), findsOne);
+
+    await _startTest(tester, progressor);
+    progressor.pull(0, 1.5, stepMs: 10);
+    for (var kg = 1; kg <= 30; kg++) {
+      progressor.pull(kg.toDouble(), 0.01, stepMs: 10);
+    }
+    progressor
+      ..pull(30, 0.5, stepMs: 10)
+      ..pull(0, 0.3, stepMs: 10);
+    await tester.pumpAndSettle();
+    expect(find.text('100 kg/s'), findsNWidgets(4));
+    // The earlier one had other samples.
+    expect(find.textContaining('Before:'), findsNothing);
+    await _tap(tester, _button('Save Result'));
+    final saved = container
+        .read(customTrainingProvider)
+        .requireValue
+        .forceTests
+        .last;
+    expect((saved.result as RfdResult).midRate, closeTo(100, 1));
   });
 
   testWidgets('measures a peak without a grip, then saves it as its max', (

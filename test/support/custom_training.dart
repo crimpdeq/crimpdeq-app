@@ -83,6 +83,19 @@ ForceTest criticalForceTest(List<double> repForcesKg, {int day = 1}) =>
       result: CriticalForceResult(repForcesKg: repForcesKg, missedReps: 0),
     );
 
+final rfdTest = ForceTest(
+  id: 'rfd',
+  gripId: 'edge',
+  hand: Hand.left,
+  date: DateTime(2026, 12),
+  result: const RfdResult(
+    peakKg: 40,
+    rates: [280, 220, null],
+    midRate: 210,
+    sampleHz: 983,
+  ),
+);
+
 /// The example of the feature: 10 holds of an edge, then a pocket.
 final CustomTraining training = (
   grips: [edge, pocket],

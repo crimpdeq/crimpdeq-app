@@ -39,6 +39,19 @@ void openCriticalForceTest(BuildContext context, WidgetRef ref) => _openTest(
   ),
 );
 
+void openRfdTest(BuildContext context, WidgetRef ref) => _openTest(
+  context,
+  ref,
+  _ForceTestPage(
+    title: 'Rate of force',
+    intro:
+        'How fast you build force. Let go and stay still for a second, then '
+        'pull as fast and as hard as you can, hold it for a second and let go.',
+    create: (thresholdKg) => RfdRun(thresholdKg: thresholdKg),
+    isShown: (result) => result is RfdResult,
+  ),
+);
+
 void _openTest(BuildContext context, WidgetRef ref, Widget page) {
   // Without the result of an earlier test.
   ref.read(forceTestProvider.notifier).clear();
@@ -380,6 +393,7 @@ class _RunningTest extends ConsumerWidget {
       ForceTestPhase.rest => ('Rest', theme.colorScheme.primary),
       _ => ('Ready', theme.colorScheme.onSurface),
     };
+    final secondsLeft = test.secondsLeft;
     final currentKg = ref.watch(
       progressorProvider.select((state) => state.measurement.currentKg),
     );
@@ -403,24 +417,26 @@ class _RunningTest extends ConsumerWidget {
               ],
             ),
             // As in the workout timer.
-            FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Text(
-                formatClock(test.secondsLeft),
-                textScaler: TextScaler.noScaling,
-                style: theme.textTheme.displayLarge?.copyWith(
-                  fontFamily: interFont,
-                  fontSize: 88,
-                  fontWeight: FontWeight.w800,
-                  color: color,
-                  fontFeatures: const [FontFeature.tabularFigures()],
+            if (secondsLeft != null)
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  formatClock(secondsLeft),
+                  textScaler: TextScaler.noScaling,
+                  style: theme.textTheme.displayLarge?.copyWith(
+                    fontFamily: interFont,
+                    fontSize: 88,
+                    fontWeight: FontWeight.w800,
+                    color: color,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
                 ),
               ),
-            ),
             Text(
               switch (test.phase) {
                 ForceTestPhase.pull => 'As hard as you can',
                 ForceTestPhase.rest => 'Let go',
+                _ when secondsLeft == null => 'Stay still, then pull fast',
                 _ => 'Pull to start',
               },
               textAlign: TextAlign.center,
@@ -445,6 +461,8 @@ class _RunningTest extends ConsumerWidget {
   }
 }
 
+String _rate(double? kgPerS) => kgPerS == null ? '—' : '${kgPerS.round()} kg/s';
+
 String _percent(double share) => '${(share * 100).round()}%';
 
 /// [result] in a line, such as in a list.
@@ -453,6 +471,7 @@ String _summary(ForceTestResult result) => switch (result) {
     '${formatKg(meanKg)} over $seconds s',
   CriticalForceResult(:final criticalKg?) => formatKg(criticalKg),
   CriticalForceResult() => 'Not a whole test',
+  RfdResult(:final midRate) => '${_rate(midRate)} from 20% to 80%',
 };
 
 /// What else [result] tells.
@@ -465,6 +484,9 @@ String _details(ForceTestResult result) => switch (result) {
       '${repForcesKg.length} of ${CriticalForceResult.reps} reps',
     if (missedReps > 0) '$missedReps missed',
   ].join(' · '),
+  RfdResult(:final peakKg, :final rates) =>
+    '${_rate(rates.first)} over ${RfdResult.timesMs.first} ms · '
+        '${formatKg(peakKg)} peak',
 };
 
 /// The values of [result], beside the [previous] one of the same test.
@@ -542,6 +564,34 @@ class _ResultStats extends StatelessWidget {
                 reps: CriticalForceResult.reps,
                 lastReps: CriticalForceResult.lastReps,
                 lastKg: criticalKg,
+              ),
+            ],
+          RfdResult(
+            :final peakKg,
+            :final rates,
+            :final midRate,
+            :final sampleHz,
+          ) =>
+            [
+              StatRow([
+                StatTile(
+                  label: '20% to 80%',
+                  value: _rate(midRate),
+                  color: Theme.of(context).colorScheme.primary,
+                ),
+                StatTile(label: 'Peak', value: formatKg(peakKg)),
+              ]),
+              const SizedBox(height: 12),
+              StatRow([
+                for (final (index, ms) in RfdResult.timesMs.indexed)
+                  StatTile(label: 'First $ms ms', value: _rate(rates[index])),
+              ]),
+              const SizedBox(height: 12),
+              Text(
+                'Mean rates, measured ${sampleHz.round()} times a second. They '
+                'may differ in other apps, which find the start of the pull '
+                'in another way.',
+                style: Theme.of(context).textTheme.bodySmall,
               ),
             ],
         },

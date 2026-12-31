@@ -77,6 +77,12 @@ A Flutter app for calibrating, testing and communicating with [Crimpdeq](https:/
     result is the mean of the last 6 pulls, each over its whole 7 s, with the force of every pull on
     a graph. A test stopped early, or with a pull missed, keeps its pulls but gives no Critical Force,
     and is not compared
+  - Rate of force test, from the Measure page: how fast a pull builds force (RFD), over its first 100,
+    150 and 200 ms, with a dash for a time it did not last, and from 20% to 80% of its peak. The pull
+    starts where the force last passes its mean at rest plus 5 standard deviations, or plus 0.2 kg if
+    more, so it needs a second at rest first. It refuses fewer than 60 samples a second, as Frez
+    does, and compares only results with the same start rule and a similar sample rate, which
+    are saved with each
   - My grips, on the Measure page and from the custom workouts: a name, active or passive, open hand, half
     crimp or full crimp if one fits, and any of the five fingers, with a max for each hand. A max
     is the highest reading of a max test, or entered by hand; the latest one counts, and the

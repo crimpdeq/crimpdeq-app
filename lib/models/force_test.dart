@@ -8,6 +8,7 @@ sealed class ForceTestResult {
       switch (json['kind']) {
         EnduranceResult.kindName => EnduranceResult.fromJson(json),
         CriticalForceResult.kindName => CriticalForceResult.fromJson(json),
+        RfdResult.kindName => RfdResult.fromJson(json),
         final kind => throw FormatException('Unknown force test: $kind.'),
       };
 
@@ -148,6 +149,82 @@ class CriticalForceResult extends ForceTestResult {
     'kind': kind,
     'repForcesKg': repForcesKg,
     'missedReps': missedReps,
+  };
+}
+
+/// The rate of force development of a pull: how fast its force builds, in
+/// kg/s.
+class RfdResult extends ForceTestResult {
+  const RfdResult({
+    required this.peakKg,
+    required this.rates,
+    required this.midRate,
+    required this.sampleHz,
+    this.startRule = currentStartRule,
+  });
+
+  RfdResult.fromJson(Map<String, Object?> json)
+    : peakKg = (json['peakKg']! as num).toDouble(),
+      rates = [
+        for (final rate in json['rates']! as List) (rate as num?)?.toDouble(),
+      ],
+      midRate = (json['midRate']! as num).toDouble(),
+      sampleHz = (json['sampleHz']! as num).toDouble(),
+      startRule = json['startRule']! as String;
+
+  static const kindName = 'rfd';
+
+  /// The first times of the pull measured, in ms.
+  static const timesMs = [100, 150, 200];
+
+  /// The start is where the force last passes, before the hold threshold, its
+  /// mean at rest plus 5 standard deviations, or plus 0.2 kg if more.
+  static const currentStartRule = 'rest+5sd';
+
+  /// As in Frez: with fewer samples the start could be anywhere.
+  static const minSampleHz = 60;
+
+  final double peakKg;
+
+  /// Mean rate over the first of each of the [timesMs], null when the pull
+  /// was shorter.
+  final List<double?> rates;
+
+  /// From 20% to 80% of the peak.
+  final double midRate;
+
+  final double sampleHz;
+
+  /// How the start of the pull was found.
+  final String startRule;
+
+  @override
+  String get kind => kindName;
+
+  @override
+  bool get isValid =>
+      _isForce(peakKg) &&
+      rates.length == timesMs.length &&
+      rates.every((rate) => rate?.isFinite ?? true) &&
+      _isForce(midRate) &&
+      _isForce(sampleHz);
+
+  /// The rate depends on where the start is and how finely it is sampled.
+  @override
+  bool comparesWith(ForceTestResult other) =>
+      other is RfdResult &&
+      other.startRule == startRule &&
+      other.sampleHz < sampleHz * 1.25 &&
+      sampleHz < other.sampleHz * 1.25;
+
+  @override
+  Map<String, Object?> toJson() => {
+    'kind': kind,
+    'peakKg': peakKg,
+    'rates': rates,
+    'midRate': midRate,
+    'sampleHz': sampleHz,
+    'startRule': startRule,
   };
 }
 

@@ -721,7 +721,11 @@ void main() {
       maxes: training.maxes,
       templates: training.templates,
       sessions: [session],
-      forceTests: [enduranceTest(20), criticalForceTest(List.filled(24, 12))],
+      forceTests: [
+        enduranceTest(20),
+        criticalForceTest(List.filled(24, 12)),
+        rfdTest,
+      ],
     );
     final text = encodeBackup((
       benchmarks: [],
@@ -739,7 +743,7 @@ void main() {
     addTearDown(container.dispose);
     final notifier = container.read(customTrainingProvider.notifier);
     await notifier.saveGrip(edge.copyWith(name: 'My edge'));
-    expect(await notifier.merge(read), 7);
+    expect(await notifier.merge(read), 8);
     expect(await notifier.merge(read), 0);
     final stored = await container.read(customTrainingProvider.future);
     expect(stored.grips.first.name, 'My edge');
