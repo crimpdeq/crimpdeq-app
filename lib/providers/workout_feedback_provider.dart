@@ -16,7 +16,13 @@ enum WorkoutCue {
   go('sounds/go.wav'),
 
   /// A warm-up hold pulls well over its target: two low beeps.
-  easeOff('sounds/ease_off.wav');
+  easeOff('sounds/ease_off.wav'),
+
+  /// A workout pull stays above its target: a tone that rises.
+  aboveTarget('sounds/above_target.wav'),
+
+  /// A workout pull stays below its target: a tone that falls.
+  belowTarget('sounds/below_target.wav');
 
   const WorkoutCue(this.asset);
 
@@ -73,5 +79,24 @@ class SoundsMutedNotifier extends AsyncNotifier<bool> {
     final muted = !await future;
     await (await SharedPreferences.getInstance()).setBool(_key, muted);
     state = AsyncData(muted);
+  }
+}
+
+/// Whether a workout pull sounds when its force leaves the target, stored on
+/// this device.
+final targetSoundsProvider = AsyncNotifierProvider<TargetSoundsNotifier, bool>(
+  TargetSoundsNotifier.new,
+);
+
+class TargetSoundsNotifier extends AsyncNotifier<bool> {
+  static const _key = 'training.targetSounds';
+
+  @override
+  Future<bool> build() async =>
+      (await SharedPreferences.getInstance()).getBool(_key) ?? false;
+
+  Future<void> set(bool on) async {
+    state = AsyncData(on);
+    await (await SharedPreferences.getInstance()).setBool(_key, on);
   }
 }
