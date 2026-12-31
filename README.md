@@ -94,9 +94,10 @@ A Flutter app for calibrating, testing and communicating with [Crimpdeq](https:/
 - Body weight, in the app bar menu: an optional log, one weight per day, stored on the device.
   Benchmarks and workout details show their force as a share of the latest body weight on or
   before their day, such as 64% BW
-- Settings, in the app bar menu: the theme (system, light or dark), the hold threshold, and
-  your data: an export of the benchmarks, grips, force tests, workouts, readiness checks and body weights as a
-  JSON file, through the share sheet or as a download, and its import, which adds what the
+- Settings, in the app bar menu: the theme (system, light or dark), the hold threshold, optional
+  sounds when a workout pull stays above its target (a rising tone) or below it (a falling one), and
+  your data: an export of the benchmarks, grips, force tests, workouts, readiness checks and body
+  weights as a JSON file, through the share sheet or as a download, and its import, which adds what the
   device does not have yet, such as on a new phone or in the web app, and nothing from a
   damaged file
 - Device tools, in the app bar menu: calibration and measurements

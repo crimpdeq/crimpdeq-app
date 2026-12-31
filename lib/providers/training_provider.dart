@@ -8,10 +8,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../analysis/calibration_curve.dart';
+import '../analysis/force_target.dart';
 import '../analysis/force_trace.dart';
 import '../analysis/hold_tracker.dart';
 import '../analysis/opengrips_curve.dart';
 import '../analysis/second_ticker.dart';
+import '../analysis/target_alert.dart';
 import '../models/backup.dart';
 import '../models/custom_models.dart';
 import '../models/progressor_models.dart';
@@ -763,6 +765,8 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
   final _restedSeconds = {for (final hand in Hand.values) hand: 0};
   StreamSubscription<List<WeightMeasurement>>? _samples;
   HoldTracker? _hold;
+  // Null without a target.
+  TargetAlert? _alert;
   ForceTrace _trace = ForceTrace();
   double _thresholdKg = HoldTracker.defaultThresholdKg;
   bool _startedMeasurement = false;
@@ -887,6 +891,7 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
     try {
       // Loaded before the first cue and hold, which read them.
       await ref.read(soundsMutedProvider.future);
+      await ref.read(targetSoundsProvider.future);
       final thresholdKg = await ref.read(holdThresholdProvider.future);
       bool otherRunning() =>
           ref.read(warmupProvider).isRunning ||
@@ -952,6 +957,16 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
     final endsAtTarget = state.custom != null;
     for (final (index, sample) in samples.indexed) {
       hold.add(sample);
+      if (hold.started && sample.weightKg > _thresholdKg) {
+        final side = _alert?.add(sample.weightKg, hold.heldUs);
+        // Can be turned on or off during the hold.
+        if (side != null && (ref.read(targetSoundsProvider).value ?? false)) {
+          _cue(switch (side) {
+            TargetSide.above => WorkoutCue.aboveTarget,
+            TargetSide.below => WorkoutCue.belowTarget,
+          });
+        }
+      }
       if (endsAtTarget && (hold.failed || hold.heldSeconds >= target)) {
         finishRep();
         // The next hold waits for a release: the sample that ended a released
@@ -1366,14 +1381,19 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
     final released = state.custom == null || (load?.released ?? false);
     _restLoad = null;
     if (state.measured) {
+      final target = switch (state.custom) {
+        final run? => run.blockOf(state.customHold).target,
+        null => null,
+      };
       _hold = HoldTracker(
         thresholdKg: _thresholdKg,
         waitForRelease: !afterRest || leftOn || !released,
-        target: switch (state.custom) {
-          final run? => run.blockOf(state.customHold).target,
-          null => null,
-        },
+        target: target,
       );
+      final alertTarget = state.custom == null
+          ? ForceTarget(state.plan.targetForceKg)
+          : target;
+      _alert = alertTarget == null ? null : TargetAlert(alertTarget);
     } else {
       // Its seconds count from now.
       _ticker.start();

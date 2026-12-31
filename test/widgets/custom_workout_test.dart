@@ -85,6 +85,9 @@ class _Progressor extends ProgressorNotifier {
     }
     state = state.copyWith.measurement(currentKg: kg);
   }
+
+  void stall() =>
+      state = state.copyWith.measurement(stalled: true, currentKg: null);
 }
 
 class _Silent extends WorkoutFeedback {
@@ -468,6 +471,15 @@ void main() {
     expect((tests().last.result as EnduranceResult).meanKg, closeTo(24, 1e-6));
     // On to the other hand.
     expect(find.text('18.0 kg over 10 s'), findsOne);
+
+    // The samples stop while the connection stays.
+    await _startTest(tester, progressor);
+    progressor
+      ..pull(24, 5)
+      ..stall();
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Some samples were lost.'), findsOne);
+    expect(container.read(progressorProvider).measurement.isMeasuring, isFalse);
 
     // Leaving stops a test.
     await _startTest(tester, progressor);

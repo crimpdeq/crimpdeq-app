@@ -82,6 +82,7 @@ class ForceTestRecorder extends Notifier<ForceTestState> {
         (state) => (
           isConnected: state.connection.isConnected,
           isMeasuring: state.measurement.isMeasuring,
+          stalled: state.measurement.stalled,
         ),
       ),
       (_, device) {
@@ -93,6 +94,8 @@ class ForceTestRecorder extends Notifier<ForceTestState> {
           stop(ForceTestStop.disconnected);
         } else if (!device.isMeasuring) {
           _startedMeasurement = false;
+          stop(ForceTestStop.samplesLost);
+        } else if (device.stalled) {
           stop(ForceTestStop.samplesLost);
         }
       },

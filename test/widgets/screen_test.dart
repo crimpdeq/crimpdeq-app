@@ -3698,7 +3698,20 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Hold threshold: 0.5 kg'), findsOne);
     expect(await container.read(holdThresholdProvider.future), 0.5);
+
+    // The sounds to learn show once they are on.
+    await tester.ensureVisible(find.text('Sound off target'));
+    expect(find.text('Above'), findsNothing);
+    await tester.tap(find.text('Sound off target'));
+    await tester.pumpAndSettle();
+    expect(find.text('Above'), findsOne);
+    expect(find.text('Below'), findsOne);
+    expect(
+      (await SharedPreferences.getInstance()).getBool('training.targetSounds'),
+      isTrue,
+    );
   });
+
   testWidgets('asks for every benchmark a warm-up needs', (tester) async {
     SharedPreferences.setMockInitialValues({
       'training.benchmarks': '[$_benchmark]',

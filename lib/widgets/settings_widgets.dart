@@ -9,10 +9,11 @@ import '../providers/custom_provider.dart';
 import '../providers/theme_mode_provider.dart';
 import '../providers/training_provider.dart';
 import '../providers/warmup_provider.dart';
+import '../providers/workout_feedback_provider.dart';
 import 'training_common.dart';
 
-/// The theme, the hold threshold, which every workout and warm-up share, and
-/// the backup of the training data.
+/// The theme, the hold threshold, which every workout and warm-up share, the
+/// sounds of a pull off its target, and the backup of the training data.
 class SettingsTab extends ConsumerWidget {
   const SettingsTab({super.key});
 
@@ -69,7 +70,59 @@ class SettingsTab extends ConsumerWidget {
             ),
           ),
           const SizedBox(height: 16),
+          const _TargetSoundsCard(),
+          const SizedBox(height: 16),
           const _BackupCard(),
+        ],
+      ),
+    );
+  }
+}
+
+/// Turns the sounds of a pull off its target on, and plays them to learn them.
+class _TargetSoundsCard extends ConsumerWidget {
+  const _TargetSoundsCard();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final on = ref.watch(targetSoundsProvider).value ?? false;
+    final play = ref.read(workoutFeedbackProvider).play;
+    return TitledCard(
+      title: 'Target sounds',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Sound off target'),
+            subtitle: const Text(
+              'In a workout, when a pull stays above or below its target.',
+            ),
+            value: on,
+            onChanged: ref.read(targetSoundsProvider.notifier).set,
+          ),
+          if (on) ...[
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: () => play(WorkoutCue.aboveTarget),
+                    icon: const Icon(Icons.north_east),
+                    label: const Text('Above'),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: () => play(WorkoutCue.belowTarget),
+                    icon: const Icon(Icons.south_east),
+                    label: const Text('Below'),
+                  ),
+                ),
+              ],
+            ),
+          ],
         ],
       ),
     );

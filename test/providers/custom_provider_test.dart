@@ -89,17 +89,18 @@ class _Device {
   }
 }
 
-WorkoutBlock _block({int reps = 2, int rest = 3, int sets = 1}) => WorkoutBlock(
-  gripId: 'edge',
-  hand: Hand.left,
-  sets: sets,
-  reps: reps,
-  holdSeconds: 2,
-  repRestSeconds: rest,
-  setRestSeconds: 5,
-  changeoverSeconds: 4,
-  percent: 70,
-);
+WorkoutBlock _block({int reps = 2, int rest = 3, int sets = 1, int hold = 2}) =>
+    WorkoutBlock(
+      gripId: 'edge',
+      hand: Hand.left,
+      sets: sets,
+      reps: reps,
+      holdSeconds: hold,
+      repRestSeconds: rest,
+      setRestSeconds: 5,
+      changeoverSeconds: 4,
+      percent: 70,
+    );
 
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
@@ -590,6 +591,63 @@ void main() {
       ..rep(28, 2);
     // The end of the first hold starts the second one.
     expect(feedback.cues, [WorkoutCue.go, WorkoutCue.go, WorkoutCue.go]);
+  });
+
+  testWidgets('sounds when a pull stays off its target', (tester) async {
+    final feedback = _Feedback();
+    final container = _container(feedback);
+    addTearDown(container.dispose);
+    final workout = container.read(workoutProvider.notifier);
+    final device = _Device(workout);
+    // 28 kg, with a band of 26.6 to 29.4 kg.
+    final run = runOf([_block(reps: 1, hold: 20)]);
+    Future<List<WorkoutCue>> hold() async {
+      feedback.cues.clear();
+      await workout.startCustom(run);
+      device
+        ..pull(0, 0.2)
+        // Settling, then on target.
+        ..pull(34, 1)
+        ..pull(28, 2)
+        // Within the margin, then above twice, with a pause.
+        ..pull(29.8, 1)
+        ..pull(34, 3)
+        ..pull(28, 1)
+        ..pull(20, 1)
+        // The release passes below the target.
+        ..pull(10, 0.3)
+        ..pull(0, 1.2);
+      final cues = [...feedback.cues];
+      await workout.stop();
+      return cues;
+    }
+
+    expect(await hold(), isNot(contains(WorkoutCue.aboveTarget)));
+    await container.read(targetSoundsProvider.notifier).set(true);
+    expect(await hold(), [
+      WorkoutCue.go,
+      WorkoutCue.aboveTarget,
+      WorkoutCue.aboveTarget,
+      WorkoutCue.belowTarget,
+      WorkoutCue.go,
+    ]);
+
+    // Turned off, then on, during a hold.
+    feedback.cues.clear();
+    await workout.startCustom(run);
+    device
+      ..pull(0, 0.2)
+      ..pull(34, 1);
+    await container.read(targetSoundsProvider.notifier).set(false);
+    device.pull(34, 3);
+    expect(feedback.cues, [WorkoutCue.go]);
+    await container.read(targetSoundsProvider.notifier).set(true);
+    device.pull(34, 2);
+    expect(feedback.cues, [WorkoutCue.go, WorkoutCue.aboveTarget]);
+    await workout.stop();
+
+    await container.read(soundsMutedProvider.notifier).toggle();
+    expect(await hold(), isEmpty);
   });
 
   testWidgets('measures the highest reading until stopped', (tester) async {
