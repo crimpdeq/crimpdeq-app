@@ -22,7 +22,7 @@ class ForceTestState {
     this.phase,
     this.rep = 1,
     this.reps = 1,
-    this.secondsLeft = 0,
+    this.secondsLeft,
     this.stop,
     this.result,
     this.missedRange,
@@ -34,8 +34,9 @@ class ForceTestState {
   final int rep;
   final int reps;
 
-  /// Whole seconds, rounded up, as a countdown shows them.
-  final int secondsLeft;
+  /// Whole seconds, rounded up, as a countdown shows them. Null for a pull
+  /// without an end.
+  final int? secondsLeft;
   final ForceTestStop? stop;
   final ForceTestResult? result;
 
@@ -154,7 +155,7 @@ class ForceTestRecorder extends Notifier<ForceTestState> {
 
   void _publish() {
     final run = _run!;
-    final secondsLeft = run.secondsLeft.ceil();
+    final secondsLeft = run.secondsLeft?.ceil();
     final missedRange = _range.missedRange;
     if (run.phase == state.phase &&
         run.phase != ForceTestPhase.done &&
@@ -185,7 +186,7 @@ class ForceTestRecorder extends Notifier<ForceTestState> {
       _cue(WorkoutCue.go);
     } else if (state.phase == ForceTestPhase.rest &&
         state.secondsLeft != previous.secondsLeft &&
-        state.secondsLeft <= 2) {
+        state.secondsLeft! <= 2) {
       _cue(WorkoutCue.countdown);
     }
   }

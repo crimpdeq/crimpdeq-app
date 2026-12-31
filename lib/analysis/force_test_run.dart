@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'dart:math';
 
 import '../models/force_test.dart';
@@ -17,7 +18,12 @@ enum ForceTestStop {
   released('You let go before the end.'),
   samplesLost('Some samples were lost.'),
   disconnected('The Crimpdeq disconnected.'),
-  stopped('You stopped it.');
+  stopped('You stopped it.'),
+  tooFewSamples(
+    'The Crimpdeq measures fewer than ${RfdResult.minSampleHz} times a second, '
+    'too few for this test.',
+  ),
+  notStill('The force was not steady for a second before the pull.');
 
   const ForceTestStop(this.reason);
 
@@ -35,8 +41,9 @@ abstract class ForceTestRun {
   int get rep => 1;
   int get reps => 1;
 
-  /// The time the pull or rest under way has left.
-  double get secondsLeft;
+  /// The time the pull or rest under way has left, null for one without an
+  /// end.
+  double? get secondsLeft;
 
   /// Null until the test is [ForceTestPhase.done], and for one that ended
   /// too early to give one.
@@ -156,6 +163,199 @@ class EnduranceRun extends ForceTestRun {
     } else if (_elapsedUs == _endUs) {
       phase = ForceTestPhase.done;
     }
+  }
+}
+
+/// A pull as fast and hard as possible, until it is let go or for [pullUs],
+/// after a rest that shows the force at rest and its noise.
+class RfdRun extends ForceTestRun {
+  RfdRun({required double thresholdKg})
+    : _pullStart = PullStart(thresholdKg: thresholdKg);
+
+  /// The longest pull: the peak comes before.
+  static const pullUs = 3000000;
+
+  /// The rest measured, which ends [restGapUs] before the threshold, when a
+  /// fast pull has not started yet.
+  static const restUs = 500000;
+  static const restGapUs = 250000;
+
+  /// Under the threshold for this long is letting go.
+  static const releasedUs = 200000;
+
+  /// The longest time between two samples: more are missing in a longer one.
+  static const gapUs = 2 * Duration.microsecondsPerSecond ~/ _minHz;
+  static const _minHz = RfdResult.minSampleHz;
+
+  /// A start under this much over the force at rest could be noise.
+  static const _minStartKg = 0.2;
+
+  /// Over this much it was not a rest, or the pull was already starting.
+  static const _maxStartKg = 0.5;
+
+  final PullStart _pullStart;
+
+  // The latest second before the pull, then all of it.
+  final _samples = ListQueue<WeightMeasurement>();
+  // Of the sample over the threshold, and of the first one under it since.
+  int? _triggerUs;
+  int? _releasedUs;
+  RfdResult? _result;
+
+  @override
+  double? get secondsLeft => null;
+
+  @override
+  ForceTestResult? get result => _result;
+
+  @override
+  void add(WeightMeasurement sample) {
+    if (phase == ForceTestPhase.done) return;
+    final timeUs = sample.timestampUs;
+    final triggerUs = _triggerUs;
+    if (_samples.isNotEmpty) {
+      final sampleUs = timeUs - _samples.last.timestampUs;
+      if (sampleUs < 0 || sampleUs > maxSampleGapUs) {
+        if (triggerUs != null) {
+          end(ForceTestStop.samplesLost);
+          return;
+        }
+        // The rest starts over.
+        _samples.clear();
+      }
+    }
+    _samples.add(sample);
+    if (triggerUs == null) {
+      while (timeUs - _samples.first.timestampUs >
+          Duration.microsecondsPerSecond) {
+        _samples.removeFirst();
+      }
+      if (_restedUs >= restUs && _sampleHz < RfdResult.minSampleHz) {
+        end(ForceTestStop.tooFewSamples);
+      } else if (_pullStart.add(sample.weightKg)) {
+        if (_restedUs < restUs + restGapUs) {
+          end(ForceTestStop.notStill);
+          return;
+        }
+        _triggerUs = timeUs;
+        phase = ForceTestPhase.pull;
+      }
+      return;
+    }
+    if (sample.weightKg > _pullStart.thresholdKg) {
+      _releasedUs = null;
+    } else {
+      _releasedUs ??= timeUs;
+    }
+    final releasedUs = _releasedUs;
+    if (timeUs - triggerUs >= pullUs ||
+        (releasedUs != null && timeUs - releasedUs >= RfdRun.releasedUs)) {
+      _measure(triggerUs, releasedUs ?? timeUs);
+    }
+  }
+
+  int get _restedUs => _samples.last.timestampUs - _samples.first.timestampUs;
+
+  double get _sampleHz =>
+      (_samples.length - 1) * Duration.microsecondsPerSecond / _restedUs;
+
+  /// Ends the test with the rates of the pull that passed the threshold at
+  /// [triggerUs] and was let go at [endUs].
+  void _measure(int triggerUs, int endUs) {
+    final samples = [..._samples];
+    final restEndUs = triggerUs - restGapUs;
+    final rest = [
+      for (final WeightMeasurement(:timestampUs, :weightKg) in samples)
+        if (timestampUs <= restEndUs && timestampUs > restEndUs - restUs)
+          weightKg,
+    ];
+    final restKg = rest.reduce((a, b) => a + b) / rest.length;
+    final variance =
+        rest.fold(0.0, (sum, kg) => sum + (kg - restKg) * (kg - restKg)) /
+        rest.length;
+    final overRestKg = max(_minStartKg, 5 * sqrt(variance));
+    final startKg = restKg + overRestKg;
+
+    // Back from the threshold to the last sample at or below the start.
+    var before = samples.indexWhere(
+      (sample) => sample.timestampUs >= triggerUs,
+    );
+    while (before >= 0 && samples[before].weightKg > startKg) {
+      before--;
+    }
+    if (overRestKg > _maxStartKg ||
+        startKg >= _pullStart.thresholdKg ||
+        before < 0 ||
+        samples[before].timestampUs < restEndUs) {
+      end(ForceTestStop.notStill);
+      return;
+    }
+    final startUs = _crossingUs(samples[before], samples[before + 1], startKg);
+
+    final pull = [
+      for (final sample in samples.skip(before))
+        if (sample.timestampUs <= endUs) sample,
+    ];
+    var peak = pull.first;
+    for (final sample in pull) {
+      if (sample.weightKg > peak.weightKg) peak = sample;
+    }
+    // Only what the rates use has to be whole.
+    final usedUs = max(
+      peak.timestampUs.toDouble(),
+      startUs + RfdResult.timesMs.last * 1000,
+    );
+    for (final (index, sample) in pull.indexed.skip(1)) {
+      final previousUs = pull[index - 1].timestampUs;
+      if (previousUs < usedUs && sample.timestampUs - previousUs > gapUs) {
+        end(ForceTestStop.samplesLost);
+        return;
+      }
+    }
+
+    double risesTo(double kg) {
+      // The first one is at the start, which 20% of a light peak can be under.
+      final index = max(1, pull.indexWhere((sample) => sample.weightKg >= kg));
+      return _crossingUs(pull[index - 1], pull[index], kg);
+    }
+
+    final riseKg = peak.weightKg - restKg;
+    final midUs =
+        risesTo(restKg + riseKg * 0.8) - risesTo(restKg + riseKg * 0.2);
+    _result = RfdResult(
+      peakKg: peak.weightKg,
+      rates: [
+        for (final ms in RfdResult.timesMs)
+          startUs + ms * 1000 > pull.last.timestampUs
+              ? null
+              : (_kgAt(pull, startUs + ms * 1000) - startKg) / (ms / 1000),
+      ],
+      midRate: riseKg * 0.6 / (midUs / Duration.microsecondsPerSecond),
+      sampleHz: _sampleHz,
+    );
+    phase = ForceTestPhase.done;
+  }
+
+  /// When the force passes [kg] between two samples.
+  static double _crossingUs(
+    WeightMeasurement from,
+    WeightMeasurement to,
+    double kg,
+  ) =>
+      from.timestampUs +
+      (to.timestampUs - from.timestampUs) *
+          (kg - from.weightKg) /
+          (to.weightKg - from.weightKg);
+
+  /// The force at [timeUs], between the samples around it.
+  static double _kgAt(List<WeightMeasurement> samples, double timeUs) {
+    final index = samples.indexWhere((sample) => sample.timestampUs >= timeUs);
+    final to = samples[index];
+    final from = samples[index - 1];
+    return from.weightKg +
+        (to.weightKg - from.weightKg) *
+            (timeUs - from.timestampUs) /
+            (to.timestampUs - from.timestampUs);
   }
 }
 

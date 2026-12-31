@@ -58,6 +58,12 @@ class MeasureTab extends ConsumerWidget {
                     'The force you can sustain over many pulls',
                     () => openCriticalForceTest(context, ref),
                   ),
+                  (
+                    Icons.bolt,
+                    'Rate of force',
+                    'How fast you build force',
+                    () => openRfdTest(context, ref),
+                  ),
                 ])
                   ListTile(
                     leading: Icon(icon),
