@@ -72,4 +72,72 @@ void main() {
       expect(run.result, isNull);
     });
   });
+
+  group('CriticalForceRun', () {
+    /// The reps of [kg], each on the clock that the first one started.
+    void reps(_Pulls pulls, Iterable<double> kg) {
+      for (final force in kg) {
+        pulls
+          ..pull(force, 7)
+          ..pull(0, 3);
+      }
+    }
+
+    test('means the last six reps on a fixed clock', () {
+      final run = CriticalForceRun(thresholdKg: 2);
+      final pulls = _Pulls(run)..pull(0, 5);
+      expect(run.phase, ForceTestPhase.ready);
+      expect(run.secondsLeft, 7);
+      pulls.pull(30, 2);
+      expect((run.phase, run.rep), (ForceTestPhase.pull, 1));
+      expect(run.secondsLeft, closeTo(5, 0.02));
+      pulls
+        ..pull(30, 5)
+        ..pull(0, 1);
+      expect((run.phase, run.rep), (ForceTestPhase.rest, 2));
+      expect(run.secondsLeft, closeTo(2, 0.02));
+      pulls.pull(0, 2);
+      reps(pulls, [
+        for (var rep = 2; rep <= 18; rep++) 30.0 - rep,
+        for (var rep = 19; rep <= 23; rep++) 10,
+      ]);
+      // Late, and let go early: the clock does not wait.
+      pulls
+        ..pull(0, 1)
+        ..pull(10, 5)
+        ..pull(0, 0.9);
+      expect(run.phase, ForceTestPhase.pull);
+      pulls.pull(0, 0.2);
+      expect(run.phase, ForceTestPhase.done);
+      expect(run.stop, isNull);
+      final result = run.result! as CriticalForceResult;
+      expect(result.repForcesKg, hasLength(24));
+      expect(result.repForcesKg.first, closeTo(30, 0.1));
+      expect(result.repForcesKg[9], closeTo(20, 0.1));
+      expect(result.missedReps, 0);
+      expect(result.criticalKg, closeTo((50 + 50 / 7) / 6, 0.05));
+      expect(result.isValid, isTrue);
+    });
+
+    test('keeps the reps of one ended early, without a Critical Force', () {
+      final run = CriticalForceRun(thresholdKg: 2);
+      final pulls = _Pulls(run)..pull(0, 0.1);
+      reps(pulls, [30, 0, 28]);
+      pulls.pull(28, 3);
+      run.end(ForceTestStop.stopped);
+      final result = run.result! as CriticalForceResult;
+      expect(result.repForcesKg, hasLength(3));
+      expect(result.missedReps, 1);
+      expect(result.criticalKg, isNull);
+      expect(result.comparesWith(result), isFalse);
+
+      // Nor any result within the first rep.
+      final short = CriticalForceRun(thresholdKg: 2);
+      _Pulls(short)
+        ..pull(0, 0.1)
+        ..pull(30, 5);
+      short.end(ForceTestStop.stopped);
+      expect(short.result, isNull);
+    });
+  });
 }

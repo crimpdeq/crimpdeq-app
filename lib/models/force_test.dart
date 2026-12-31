@@ -7,6 +7,7 @@ sealed class ForceTestResult {
   static ForceTestResult fromJson(Map<String, Object?> json) =>
       switch (json['kind']) {
         EnduranceResult.kindName => EnduranceResult.fromJson(json),
+        CriticalForceResult.kindName => CriticalForceResult.fromJson(json),
         final kind => throw FormatException('Unknown force test: $kind.'),
       };
 
@@ -84,6 +85,69 @@ class EnduranceResult extends ForceTestResult {
     'firstKg': firstKg,
     'lastKg': lastKg,
     'highestKg': highestKg,
+  };
+}
+
+/// Pulls of [pullSeconds] as hard as possible every [periodSeconds], up to
+/// [reps] of them. The force left at the end is the Critical Force: the most
+/// that repeated pulls can sustain.
+class CriticalForceResult extends ForceTestResult {
+  const CriticalForceResult({
+    required this.repForcesKg,
+    required this.missedReps,
+  });
+
+  CriticalForceResult.fromJson(Map<String, Object?> json)
+    : repForcesKg = [
+        for (final kg in json['repForcesKg']! as List) (kg as num).toDouble(),
+      ],
+      missedReps = json['missedReps']! as int;
+
+  static const kindName = 'criticalForce';
+
+  // The protocol of Frez and Tindeq.
+  static const reps = 24;
+  static const pullSeconds = 7;
+  static const restSeconds = 3;
+  static const periodSeconds = pullSeconds + restSeconds;
+
+  /// The last reps, whose mean is the Critical Force.
+  static const lastReps = 6;
+
+  /// Mean over the whole [pullSeconds] of each rep done.
+  final List<double> repForcesKg;
+
+  /// Reps without a pull.
+  final int missedReps;
+
+  /// Null for a test that was not done whole, which rested more.
+  double? get criticalKg => repForcesKg.length < reps || missedReps > 0
+      ? null
+      : repForcesKg.skip(reps - lastReps).reduce((a, b) => a + b) / lastReps;
+
+  @override
+  String get kind => kindName;
+
+  @override
+  bool get isValid =>
+      repForcesKg.isNotEmpty &&
+      repForcesKg.length <= reps &&
+      repForcesKg.every((kg) => kg.isFinite) &&
+      missedReps >= 0 &&
+      missedReps <= repForcesKg.length &&
+      (criticalKg == null || criticalKg! > 0);
+
+  @override
+  bool comparesWith(ForceTestResult other) =>
+      other is CriticalForceResult &&
+      criticalKg != null &&
+      other.criticalKg != null;
+
+  @override
+  Map<String, Object?> toJson() => {
+    'kind': kind,
+    'repForcesKg': repForcesKg,
+    'missedReps': missedReps,
   };
 }
 

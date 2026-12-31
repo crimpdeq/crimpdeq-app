@@ -495,6 +495,73 @@ void main() {
     expect(tests(), hasLength(3));
   });
 
+  testWidgets('tests the Critical Force, apart from tests cut short', (
+    tester,
+  ) async {
+    final (progressor, container) = await _pump(
+      tester,
+      stored: (
+        grips: training.grips,
+        maxes: training.maxes,
+        templates: const [],
+        sessions: const [],
+        forceTests: [
+          criticalForceTest([for (var rep = 0; rep < 24; rep++) 36.0 - rep]),
+          criticalForceTest([30, 29, 28], day: 2),
+        ],
+      ),
+    );
+    await tester.tap(find.widgetWithText(NavigationDestination, 'Measure'));
+    await tester.pumpAndSettle();
+    await _tap(tester, find.text('Critical Force'));
+    await _tap(tester, find.text('Left'));
+    expect(find.text('15.5 kg'), findsOne);
+    expect(find.text('Not a whole test'), findsOne);
+    expect(find.textContaining('3 of 24 reps'), findsOne);
+    await _tap(tester, find.text('15.5 kg'));
+    expect(find.text('Mean of the last 6'), findsOne);
+    await tester.tapAt(const Offset(180, 20));
+    await tester.pumpAndSettle();
+
+    await _startTest(tester, progressor);
+    progressor.pull(0, 0.2);
+    for (var rep = 0; rep < 24; rep++) {
+      progressor
+        ..pull(20, 7)
+        ..pull(0, 1);
+      if (rep == 3) {
+        await tester.pump();
+        expect(find.text('Rep 5 of 24'), findsOne);
+        expect(find.text('Let go'), findsOne);
+        expect(find.text('00:03'), findsOne);
+      }
+      progressor.pull(0, 2);
+    }
+    await tester.pumpAndSettle();
+    expect(find.text('24/24'), findsOne);
+    // Against the last whole one.
+    expect(find.textContaining('Before: 15.5 kg'), findsOne);
+    await _tap(tester, _button('Save Result'));
+    final saved = container
+        .read(customTrainingProvider)
+        .requireValue
+        .forceTests
+        .last;
+    expect((saved.result as CriticalForceResult).criticalKg, closeTo(20, 0.3));
+
+    // Stopped, it still shows its reps.
+    await _startTest(tester, progressor);
+    progressor
+      ..pull(0, 0.2)
+      ..pull(20, 7)
+      ..pull(0, 1);
+    await tester.pump();
+    await _tap(tester, _button('Stop'));
+    expect(find.text('You stopped it.'), findsOne);
+    expect(find.text('1/24'), findsOne);
+    expect(find.textContaining('Only a whole test'), findsOne);
+  });
+
   testWidgets('measures a peak without a grip, then saves it as its max', (
     tester,
   ) async {
