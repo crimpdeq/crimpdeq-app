@@ -180,6 +180,19 @@ void main() {
       expect(measured(80).comparesWith(measured(82)), isTrue);
     });
 
+    test('finds 20% of a light peak before the start', () {
+      final run = RfdRun(thresholdKg: 0.5);
+      _Pulls(run)
+        ..pull(0, 1.5)
+        ..pull(0.15, 0.01)
+        ..pull(0.19, 0.09)
+        ..pull(0.3, 0.01)
+        ..pull(0.6, 0.5)
+        ..pull(0, 0.3);
+      // 0.36 kg in 109 ms.
+      expect((run.result! as RfdResult).midRate, closeTo(3.3, 0.1));
+    });
+
     test('has no rate for a time the pull did not last', () {
       final run = RfdRun(thresholdKg: 2);
       _Pulls(run)

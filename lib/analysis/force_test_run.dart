@@ -319,9 +319,12 @@ class RfdRun extends ForceTestRun {
     }
 
     double risesTo(double kg) {
-      // The first one is at the start, which 20% of a light peak can be under.
-      final index = max(1, pull.indexWhere((sample) => sample.weightKg >= kg));
-      return _crossingUs(pull[index - 1], pull[index], kg);
+      var index = samples.indexWhere((sample) => sample.weightKg >= kg, before);
+      // 20% of a light peak can be under the start, so before it.
+      while (index > 1 && samples[index - 1].weightKg >= kg) {
+        index--;
+      }
+      return _crossingUs(samples[index - 1], samples[index], kg);
     }
 
     final riseKg = peak.weightKg - restKg;
