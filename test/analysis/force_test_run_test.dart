@@ -257,6 +257,15 @@ void main() {
           ForceTestStop.samplesLost,
         );
       }
+      // Before the start, which 20% of a light peak can be under.
+      final light = RfdRun(thresholdKg: 0.5);
+      _Pulls(light)
+        ..pull(0, 1.5)
+        ..us += 50000
+        ..pull(0.15, 0.01)
+        ..pull(0.6, 0.5)
+        ..pull(0, 0.3);
+      expect(light.stop, ForceTestStop.samplesLost);
     });
   });
 }

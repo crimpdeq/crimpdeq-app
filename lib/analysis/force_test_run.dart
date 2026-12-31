@@ -301,7 +301,7 @@ class RfdRun extends ForceTestRun {
     for (final sample in pull) {
       if (sample.weightKg > peak.weightKg) peak = sample;
     }
-    // Only what the rates use has to be whole.
+    // Only what the rates use has to be whole, with the rest before them.
     final usedUs = max(
       peak.timestampUs.toDouble(),
       startUs + RfdResult.timesMs.last * 1000,
@@ -310,8 +310,8 @@ class RfdRun extends ForceTestRun {
       _minGapUs,
       _gapIntervals * Duration.microsecondsPerSecond / _sampleHz,
     );
-    for (final (index, sample) in pull.indexed.skip(1)) {
-      final previousUs = pull[index - 1].timestampUs;
+    for (final (index, sample) in samples.indexed.skip(1)) {
+      final previousUs = samples[index - 1].timestampUs;
       if (previousUs < usedUs && sample.timestampUs - previousUs > gapUs) {
         end(ForceTestStop.samplesLost);
         return;
