@@ -106,7 +106,8 @@ AxisTitles _timeTitles(
   maxIncluded: false,
 );
 
-FlGridData _grid(ColorScheme colorScheme) => FlGridData(
+FlGridData _grid(ColorScheme colorScheme, {double? xInterval}) => FlGridData(
+  verticalInterval: xInterval,
   getDrawingHorizontalLine: (_) => FlLine(
     color: colorScheme.outlineVariant.withValues(alpha: 0.5),
     strokeWidth: 1,
@@ -880,6 +881,102 @@ class BenchmarkProgressGraph extends StatelessWidget {
         _Legend([
           for (final hand in Hand.values)
             (handColor(context, hand), hand.label),
+        ]),
+      ],
+    );
+  }
+}
+
+/// The force of each rep of a test of [reps], with the mean of the last
+/// [lastReps] of them, [lastKg], once it has one.
+class RepForcesGraph extends StatelessWidget {
+  const RepForcesGraph({
+    super.key,
+    required this.forcesKg,
+    required this.reps,
+    required this.lastReps,
+    required this.lastKg,
+  });
+
+  final List<double> forcesKg;
+  final int reps;
+  final int lastReps;
+  final double? lastKg;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final lastKg = this.lastKg;
+    final forces = LineChartBarData(
+      spots: _repSpots(forcesKg),
+      color: colorScheme.primary,
+      barWidth: 2.5,
+    );
+    return Column(
+      children: [
+        SizedBox(
+          height: 180,
+          child: LineChart(
+            duration: Duration.zero,
+            LineChartData(
+              minX: 1 - _repPadding,
+              maxX: reps + _repPadding,
+              minY: 0,
+              maxY: forcesKg.reduce(max) * 1.1,
+              lineBarsData: [
+                forces,
+                if (lastKg != null)
+                  LineChartBarData(
+                    spots: [
+                      FlSpot(reps - lastReps + 1, lastKg),
+                      FlSpot(reps.toDouble(), lastKg),
+                    ],
+                    color: peakColor(context),
+                    barWidth: 2.5,
+                    dashArray: [8, 6],
+                    dotData: const FlDotData(show: false),
+                  ),
+              ],
+              lineTouchData: LineTouchData(
+                touchTooltipData: LineTouchTooltipData(
+                  getTooltipColor: (_) => colorScheme.surfaceContainerHighest,
+                  getTooltipItems: (spots) => [
+                    for (final spot in spots)
+                      identical(spot.bar, forces) || spot.barIndex == 0
+                          ? _tooltip(
+                              context,
+                              'Rep ${spot.x.round()}: ${formatKg(spot.y)}',
+                            )
+                          : null,
+                  ],
+                ),
+              ),
+              titlesData: FlTitlesData(
+                topTitles: _hiddenTitles,
+                rightTitles: _hiddenTitles,
+                leftTitles: _titles(
+                  context,
+                  name: 'Force (kg)',
+                  left: true,
+                  maxIncluded: false,
+                ),
+                bottomTitles: _titles(
+                  context,
+                  name: 'Rep',
+                  interval: lastReps.toDouble(),
+                  minIncluded: false,
+                  maxIncluded: false,
+                ),
+              ),
+              gridData: _grid(colorScheme, xInterval: lastReps.toDouble()),
+              borderData: FlBorderData(show: false),
+            ),
+          ),
+        ),
+        _Legend([
+          (colorScheme.primary, 'Mean of each rep'),
+          if (lastKg != null)
+            (peakColor(context), 'Mean of the last $lastReps'),
         ]),
       ],
     );

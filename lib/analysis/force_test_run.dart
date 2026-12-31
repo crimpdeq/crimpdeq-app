@@ -158,3 +158,96 @@ class EnduranceRun extends ForceTestRun {
     }
   }
 }
+
+/// The reps of a Critical Force test, on a clock that the first pull starts,
+/// above [thresholdKg], and that waits for none of the others.
+class CriticalForceRun extends ForceTestRun {
+  CriticalForceRun({required double thresholdKg})
+    : _pullStart = PullStart(thresholdKg: thresholdKg);
+
+  static const _pullUs =
+      CriticalForceResult.pullSeconds * Duration.microsecondsPerSecond;
+  static const _periodUs =
+      CriticalForceResult.periodSeconds * Duration.microsecondsPerSecond;
+
+  /// The test ends with its last pull.
+  static const _endUs = (CriticalForceResult.reps - 1) * _periodUs + _pullUs;
+
+  final PullStart _pullStart;
+  int? _startUs;
+  int _elapsedUs = 0;
+  final _means = [
+    for (var rep = 0; rep < CriticalForceResult.reps; rep++)
+      WindowMean(rep * _periodUs, rep * _periodUs + _pullUs),
+  ];
+  // The reps with a pull.
+  final _pulled = <int>{};
+
+  int get _index => min(_elapsedUs ~/ _periodUs, reps - 1);
+  int get _inPeriodUs => _elapsedUs - _index * _periodUs;
+
+  /// During a rest, the next one.
+  @override
+  int get rep => _index + (_inPeriodUs < _pullUs ? 1 : 2);
+
+  @override
+  int get reps => CriticalForceResult.reps;
+
+  @override
+  double get secondsLeft {
+    final endUs = _inPeriodUs < _pullUs ? _pullUs : _periodUs;
+    return (endUs - _inPeriodUs) / Duration.microsecondsPerSecond;
+  }
+
+  /// With the reps done so far, once it ended early.
+  @override
+  ForceTestResult? get result {
+    if (phase != ForceTestPhase.done) return null;
+    final done = [
+      for (final mean in _means)
+        if (mean.toUs <= _elapsedUs) mean.kg,
+    ];
+    return done.isEmpty
+        ? null
+        : CriticalForceResult(
+            repForcesKg: done,
+            missedReps: [
+              for (var rep = 0; rep < done.length; rep++)
+                if (!_pulled.contains(rep)) rep,
+            ].length,
+          );
+  }
+
+  @override
+  void add(WeightMeasurement sample) {
+    if (phase == ForceTestPhase.done) return;
+    final kg = sample.weightKg;
+    final startUs = _startUs;
+    if (startUs == null) {
+      if (_pullStart.add(kg)) {
+        _startUs = sample.timestampUs;
+        _pulled.add(0);
+        phase = ForceTestPhase.pull;
+      }
+      return;
+    }
+    final elapsedUs = sample.timestampUs - startUs;
+    final sampleUs = elapsedUs - _elapsedUs;
+    if (sampleUs < 0 || sampleUs > maxSampleGapUs) {
+      end(ForceTestStop.samplesLost);
+      return;
+    }
+    // A sample reaches two periods at most.
+    for (final index in {_index, min(elapsedUs ~/ _periodUs, reps - 1)}) {
+      _means[index].add(kg, _elapsedUs, elapsedUs);
+    }
+    _elapsedUs = min(elapsedUs, _endUs);
+    final pulling = _inPeriodUs < _pullUs;
+    if (pulling && kg > _pullStart.thresholdKg) _pulled.add(_index);
+    phase = _elapsedUs == _endUs
+        ? ForceTestPhase.done
+        : pulling
+        ? ForceTestPhase.pull
+        : ForceTestPhase.rest;
+  }
+}

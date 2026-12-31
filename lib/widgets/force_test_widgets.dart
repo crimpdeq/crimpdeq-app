@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -19,6 +20,24 @@ import 'zero_widgets.dart';
 
 void openEnduranceTest(BuildContext context, WidgetRef ref) =>
     _openTest(context, ref, const _EndurancePage());
+
+void openCriticalForceTest(BuildContext context, WidgetRef ref) => _openTest(
+  context,
+  ref,
+  _ForceTestPage(
+    title: 'Critical Force',
+    intro:
+        '${CriticalForceResult.reps} pulls as hard as you can, each of '
+        '${CriticalForceResult.pullSeconds} s with '
+        '${CriticalForceResult.restSeconds} s of rest: 4 min in all. The '
+        'clock starts with your first pull and does not wait for the others. '
+        'Do not save strength: the mean of the last '
+        '${CriticalForceResult.lastReps} is the force you can sustain. Warm '
+        'up first.',
+    create: (thresholdKg) => CriticalForceRun(thresholdKg: thresholdKg),
+    isShown: (result) => result is CriticalForceResult,
+  ),
+);
 
 void _openTest(BuildContext context, WidgetRef ref, Widget page) {
   // Without the result of an earlier test.
@@ -231,9 +250,11 @@ class _ForceTestPageState extends ConsumerState<_ForceTestPage> {
                       const SizedBox(height: 16),
                     ],
                   ],
-                  if (stop != null && result == null) ...[
+                  if (stop != null) ...[
                     Text(
-                      '${stop.reason} There is no result.',
+                      result == null
+                          ? '${stop.reason} There is no result.'
+                          : stop.reason,
                       style: theme.textTheme.bodyMedium?.copyWith(
                         color: theme.colorScheme.error,
                       ),
@@ -298,6 +319,7 @@ class _ForceTestPageState extends ConsumerState<_ForceTestPage> {
                     for (final test in earlier)
                       ListTile(
                         contentPadding: EdgeInsets.zero,
+                        onTap: () => _openResult(context, test),
                         title: Text(_summary(test.result)),
                         subtitle: Text(
                           '${_details(test.result)}\n${formatDay(test.date)}',
@@ -318,6 +340,31 @@ class _ForceTestPageState extends ConsumerState<_ForceTestPage> {
     );
   }
 }
+
+/// Shows all of a saved [test].
+void _openResult(BuildContext context, ForceTest test) =>
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      constraints: const BoxConstraints(maxWidth: maxPageWidth),
+      builder: (context) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                '${test.hand.label} hand · ${formatDay(test.date)}',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              const SizedBox(height: 16),
+              _ResultStats(result: test.result, previous: null),
+            ],
+          ),
+        ),
+      ),
+    );
 
 /// The clock of a test over the force, to read from afar.
 class _RunningTest extends ConsumerWidget {
@@ -404,12 +451,20 @@ String _percent(double share) => '${(share * 100).round()}%';
 String _summary(ForceTestResult result) => switch (result) {
   EnduranceResult(:final meanKg, :final seconds) =>
     '${formatKg(meanKg)} over $seconds s',
+  CriticalForceResult(:final criticalKg?) => formatKg(criticalKg),
+  CriticalForceResult() => 'Not a whole test',
 };
 
 /// What else [result] tells.
 String _details(ForceTestResult result) => switch (result) {
   EnduranceResult(:final firstKg, :final lastKg, :final drop) =>
     '${formatKg(firstKg)} → ${formatKg(lastKg)} · ${_percent(drop)} drop',
+  CriticalForceResult(:final repForcesKg, :final missedReps) => [
+    'highest rep ${formatKg(repForcesKg.reduce(max))}',
+    if (repForcesKg.length < CriticalForceResult.reps)
+      '${repForcesKg.length} of ${CriticalForceResult.reps} reps',
+    if (missedReps > 0) '$missedReps missed',
+  ].join(' · '),
 };
 
 /// The values of [result], beside the [previous] one of the same test.
@@ -448,6 +503,46 @@ class _ResultStats extends StatelessWidget {
                 StatTile(label: 'Last 2 s', value: formatKg(lastKg)),
                 StatTile(label: 'Drop', value: _percent(drop)),
               ]),
+            ],
+          CriticalForceResult(
+            :final criticalKg,
+            :final repForcesKg,
+            :final missedReps,
+          ) =>
+            [
+              StatRow([
+                StatTile(
+                  label: 'Critical Force',
+                  value: criticalKg == null ? '—' : formatKg(criticalKg),
+                  color: criticalKg == null
+                      ? null
+                      : Theme.of(context).colorScheme.primary,
+                ),
+                StatTile(
+                  label: 'Highest rep',
+                  value: formatKg(repForcesKg.reduce(max)),
+                ),
+                StatTile(
+                  label: 'Reps',
+                  value:
+                      '${repForcesKg.length - missedReps}/'
+                      '${CriticalForceResult.reps}',
+                ),
+              ]),
+              if (criticalKg == null) ...[
+                const SizedBox(height: 12),
+                const Text(
+                  'Only a whole test, with every pull, gives a Critical Force: '
+                  'more rest would raise it.',
+                ),
+              ],
+              const SizedBox(height: 16),
+              RepForcesGraph(
+                forcesKg: repForcesKg,
+                reps: CriticalForceResult.reps,
+                lastReps: CriticalForceResult.lastReps,
+                lastKg: criticalKg,
+              ),
             ],
         },
         if (previous != null) ...[

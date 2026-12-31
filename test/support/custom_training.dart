@@ -74,6 +74,15 @@ ForceTest enduranceTest(
   ),
 );
 
+ForceTest criticalForceTest(List<double> repForcesKg, {int day = 1}) =>
+    ForceTest(
+      id: 'critical-$day',
+      gripId: 'edge',
+      hand: Hand.left,
+      date: DateTime(2026, 12, day),
+      result: CriticalForceResult(repForcesKg: repForcesKg, missedReps: 0),
+    );
+
 /// The example of the feature: 10 holds of an edge, then a pocket.
 final CustomTraining training = (
   grips: [edge, pocket],

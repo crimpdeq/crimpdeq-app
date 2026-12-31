@@ -72,6 +72,11 @@ A Flutter app for calibrating, testing and communicating with [Crimpdeq](https:/
     from when the force passes the hold threshold. It gives the mean and highest force, and the drop
     from the first 2 s to the last 2 s, and is saved for a hand on a grip, next to the earlier
     ones of the same grip, hand and time. Letting go for half a second, or lost samples, gives no result
+  - Critical Force test, from the Measure page: 24 pulls of 7 s as hard as you can, with 3 s of rest,
+    as in Frez and Tindeq. The first pull starts the clock, which waits for none of the others. The
+    result is the mean of the last 6 pulls, each over its whole 7 s, with the force of every pull on
+    a graph. A test stopped early, or with a pull missed, keeps its pulls but gives no Critical Force,
+    and is not compared
   - My grips, on the Measure page and from the custom workouts: a name, active or passive, open hand, half
     crimp or full crimp if one fits, and any of the five fingers, with a max for each hand. A max
     is the highest reading of a max test, or entered by hand; the latest one counts, and the
