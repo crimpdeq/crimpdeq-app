@@ -302,7 +302,8 @@ class _AddBenchmarkState extends ConsumerState<_AddBenchmark> {
     const tall = Size.fromHeight(48);
 
     return StopOnLeave(
-      recorder: benchmarkRecorderProvider,
+      recording: recording.recording,
+      stop: recorder.stop,
       starting: _starting,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,

@@ -1,4 +1,5 @@
 import 'package:crimpdeq/models/custom_models.dart';
+import 'package:crimpdeq/models/force_test.dart';
 import 'package:crimpdeq/models/training_models.dart';
 
 const edge = Grip(
@@ -54,12 +55,32 @@ GripMax gripMax(String gripId, Hand hand, double kg, {int day = 1}) => GripMax(
   date: DateTime(2026, 12, day),
 );
 
+ForceTest enduranceTest(
+  double meanKg, {
+  int seconds = 10,
+  Hand hand = Hand.left,
+  int day = 1,
+}) => ForceTest(
+  id: 'endurance-${hand.name}-$seconds-$day',
+  gripId: 'edge',
+  hand: hand,
+  date: DateTime(2026, 12, day),
+  result: EnduranceResult(
+    seconds: seconds,
+    meanKg: meanKg,
+    firstKg: meanKg + 2,
+    lastKg: meanKg - 2,
+    highestKg: meanKg + 3,
+  ),
+);
+
 /// The example of the feature: 10 holds of an edge, then a pocket.
 final CustomTraining training = (
   grips: [edge, pocket],
   maxes: [gripMax('edge', Hand.left, 40), gripMax('pocket', Hand.right, 25)],
   templates: [template],
   sessions: [],
+  forceTests: const [],
 );
 
 CustomRun runOf(

@@ -476,7 +476,8 @@ class _GripEditorState extends ConsumerState<_GripEditor> {
             training.sessions.any(
               (session) =>
                   session.run.blocks.any((block) => block.grip.id == grip.id),
-            ));
+            ) ||
+            training.forceTests.any((test) => test.gripId == grip.id));
     if (asNew) {
       if (!mounted) return;
       if (!await confirm(
@@ -953,7 +954,8 @@ class _PeakForcePageState extends ConsumerState<_PeakForcePage> {
     const tall = Size.fromHeight(48);
 
     return StopOnLeave(
-      recorder: gripMaxRecorderProvider,
+      recording: recording.recording,
+      stop: recorder.stop,
       starting: _starting,
       child: DetailPage(
         title: 'Peak force',

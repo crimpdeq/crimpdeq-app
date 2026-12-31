@@ -190,7 +190,8 @@ class _BackupCardState extends ConsumerState<_BackupCard> {
           backup.custom.grips.length +
           backup.custom.maxes.length +
           backup.custom.templates.length +
-          backup.custom.sessions.length;
+          backup.custom.sessions.length +
+          backup.custom.forceTests.length;
       final present = total - added;
       _show(
         'Imported $added ${added == 1 ? 'entry' : 'entries'}'
@@ -217,8 +218,8 @@ class _BackupCardState extends ConsumerState<_BackupCard> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            'Export your benchmarks, grips, workouts, readiness checks and '
-            'body weights as a file, to keep it or move it to another device. '
+            'Export your benchmarks, grips, force tests, workouts, readiness '
+            'checks and body weights as a file, to keep it or move it to another device. '
             'Importing one adds what this device does not have yet. Live '
             'recordings export on their own, as CSV.',
             style: Theme.of(context).textTheme.bodySmall,

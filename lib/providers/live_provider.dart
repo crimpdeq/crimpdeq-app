@@ -9,6 +9,7 @@ import '../analysis/calibration_curve.dart';
 import '../analysis/force_recording.dart';
 import '../models/live_models.dart';
 import '../models/progressor_models.dart';
+import 'force_test_provider.dart';
 import 'progressor_provider.dart';
 import 'recordings_provider.dart';
 import 'training_provider.dart';
@@ -107,7 +108,8 @@ class LiveRecorder extends Notifier<LiveState> {
             ref.read(workoutProvider).isRunning ||
             ref.read(warmupProvider).isRunning ||
             ref.read(benchmarkRecorderProvider).recording ||
-            ref.read(gripMaxRecorderProvider).recording,
+            ref.read(gripMaxRecorderProvider).recording ||
+            ref.read(forceTestProvider).recording,
         begin: (started) {
           _startedMeasurement = started;
           _recording = ForceRecording(thresholdKg: thresholdKg);

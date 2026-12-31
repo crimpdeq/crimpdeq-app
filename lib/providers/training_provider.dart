@@ -19,6 +19,7 @@ import '../models/custom_models.dart';
 import '../models/progressor_models.dart';
 import '../models/training_models.dart';
 import 'custom_provider.dart';
+import 'force_test_provider.dart';
 import 'live_provider.dart';
 import 'progressor_provider.dart';
 import 'schedule_provider.dart';
@@ -661,6 +662,7 @@ class BenchmarkRecorder extends Notifier<BenchmarkRecording> {
             ref.read(workoutProvider).isRunning ||
             ref.read(warmupProvider).isRunning ||
             ref.read(liveRecorderProvider).recording ||
+            ref.read(forceTestProvider).recording ||
             ref
                 .read(
                   maxTest ? benchmarkRecorderProvider : gripMaxRecorderProvider,
@@ -895,7 +897,8 @@ class WorkoutNotifier extends Notifier<WorkoutState> {
           ref.read(warmupProvider).isRunning ||
           ref.read(benchmarkRecorderProvider).recording ||
           ref.read(gripMaxRecorderProvider).recording ||
-          ref.read(liveRecorderProvider).recording;
+          ref.read(liveRecorderProvider).recording ||
+          ref.read(forceTestProvider).recording;
       void begin(bool started) {
         _startedMeasurement = started;
         _thresholdKg = thresholdKg;

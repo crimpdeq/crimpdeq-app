@@ -65,9 +65,13 @@ A Flutter app for calibrating, testing and communicating with [Crimpdeq](https:/
     ran with. Without a Crimpdeq, a custom workout can run on its timer only, with a countdown
     before each hold, and is saved as not measured. A workout exports as a file of its own, with
     its grips but without maxes or history, for someone else to import
-  - Measure: live force, peak force and the 5-second benchmark, each on its own page, then your
-    grips. Peak force measures your hardest pull, with or without a grip, and saves it as the max of
+  - Measure: live force, peak force, the 5-second benchmark and the force tests, each on its own page,
+    then your grips. Peak force measures your hardest pull, with or without a grip, and saves it as the max of
     a hand on a grip
+  - Endurance test, from the Measure page: pull as hard as you can hold for 10, 20, 30 or 60 s,
+    from when the force passes the hold threshold. It gives the mean and highest force, and the drop
+    from the first 2 s to the last 2 s, and is saved for a hand on a grip, next to the earlier
+    ones of the same grip, hand and time. Letting go for half a second, or lost samples, gives no result
   - My grips, on the Measure page and from the custom workouts: a name, active or passive, open hand, half
     crimp or full crimp if one fits, and any of the five fingers, with a max for each hand. A max
     is the highest reading of a max test, or entered by hand; the latest one counts, and the
@@ -92,8 +96,8 @@ A Flutter app for calibrating, testing and communicating with [Crimpdeq](https:/
   before their day, such as 64% BW
 - Settings, in the app bar menu: the theme (system, light or dark), the hold threshold, optional
   sounds when a workout pull stays above its target (a rising tone) or below it (a falling one), and
-  your data: an export of the benchmarks, grips, workouts, readiness checks and body weights as a
-  JSON file, through the share sheet or as a download, and its import, which adds what the
+  your data: an export of the benchmarks, grips, force tests, workouts, readiness checks and body
+  weights as a JSON file, through the share sheet or as a download, and its import, which adds what the
   device does not have yet, such as on a new phone or in the web app, and nothing from a
   damaged file
 - Device tools, in the app bar menu: calibration and measurements

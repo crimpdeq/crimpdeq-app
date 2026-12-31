@@ -10,6 +10,7 @@ import '../analysis/force_target.dart';
 import '../analysis/hold_tracker.dart';
 import '../analysis/opengrips_curve.dart';
 import '../models/training_models.dart';
+import '../providers/force_test_provider.dart';
 import '../providers/progressor_provider.dart';
 import '../providers/training_provider.dart';
 import '../providers/warmup_provider.dart';
@@ -1059,7 +1060,8 @@ class TareButton extends ConsumerWidget {
         ) ||
         ref.watch(
           gripMaxRecorderProvider.select((recording) => recording.recording),
-        );
+        ) ||
+        ref.watch(forceTestProvider.select((test) => test.recording));
     return OutlinedButton.icon(
       onPressed: watchConnected(ref) && !holding
           ? ref.read(progressorProvider.notifier).tareScale
@@ -1088,31 +1090,30 @@ Future<void> startTimer(
   }
 }
 
-/// Stops the pull that [recorder] records when the user leaves the page, which
-/// waits for one that is [starting]: it would record out of sight.
-class StopOnLeave extends ConsumerWidget {
+/// Stops a pull that is [recording] when the user leaves the page, which waits
+/// for one that is [starting]: it would record out of sight.
+class StopOnLeave extends StatelessWidget {
   const StopOnLeave({
     super.key,
-    required this.recorder,
+    required this.recording,
+    required this.stop,
     required this.starting,
     required this.child,
   });
 
-  final NotifierProvider<BenchmarkRecorder, BenchmarkRecording> recorder;
+  final bool recording;
+  final Future<void> Function() stop;
   final bool starting;
   final Widget child;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final recording = ref.watch(
-      recorder.select((recording) => recording.recording),
-    );
+  Widget build(BuildContext context) {
     return PopScope(
       canPop: !recording && !starting,
       onPopInvokedWithResult: (didPop, _) async {
         if (didPop || starting) return;
         final route = ModalRoute.of(context);
-        await ref.read(recorder.notifier).stop();
+        await stop();
         // Unless a second back gesture closed it meanwhile.
         if (context.mounted && (route?.isCurrent ?? false)) {
           Navigator.pop(context);
